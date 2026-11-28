@@ -17,6 +17,8 @@ export function readEnvironment(env = process.env) {
     ['DRIVER_HUB_DISTRIBUTION_ADDRESS', null],
     ['DRIVER_HUB_WEB_DIR', fileURLToPath(new URL('../web/build', import.meta.url))],
     ['DRIVER_HUB_SITE_KEY_FILE', join(siteDir, 'site.key')],
+    ['DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT', null],
+    ['DRIVER_HUB_VIDEOIPATH_CA_FILE', null],
     ['DRIVER_HUB_BOOTSTRAP_USERNAME', 'admin'],
     ['DRIVER_HUB_BOOTSTRAP_PASSWORD_FILE', null],
     ['DRIVER_HUB_ALLOW_PLAIN_HTTP', 'true'],

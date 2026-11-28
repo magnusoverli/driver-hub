@@ -10,6 +10,7 @@ import { removeRelease } from './retention.js';
 import { nomadTiming } from './nomad.js';
 import { setupDownloadHost } from './image-distribution.js';
 import { checkVideoIPathEndpoint } from './videoipath-reachability.js';
+import { withSiteTrust } from './videoipath-trust.js';
 
 async function readSettings(request) {
   if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
@@ -127,7 +128,8 @@ async function route(request, catalog, store, services, access, coordinator) {
     expect(request.method === 'POST', 'Expected POST', 405);
     const endpoint = site?.state.videoipath?.url;
     expect(endpoint, 'Configure the VideoIPath target first', 409);
-    return checkVideoIPathEndpoint(endpoint);
+    const { caBundle } = await withSiteTrust({ url: endpoint });
+    return checkVideoIPathEndpoint(endpoint, undefined, caBundle);
   }
   const sitePath = /^\/api\/v1\/site(?:\/(nomad|videoipath|deployment|manager))?$/.exec(pathname);
   if (sitePath) {
@@ -265,7 +267,8 @@ async function route(request, catalog, store, services, access, coordinator) {
   const source = collection === 'retained' ? store : catalog;
   const release = await source.load(driverId, version);
   if (!release) throw new RequestError(404, 'Unknown driver release');
-  if (action === 'deploy-form') return deployForm(release.configuration, input, deployments?.profile);
+  if (action === 'deploy-form') return deployForm(release.configuration, input,
+    input.inheritSite === false ? null : await withSiteTrust(deployments?.profile));
   return action === 'validate' ? validateSettings(release.configuration, input) : release;
 }
 

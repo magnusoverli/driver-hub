@@ -1,5 +1,6 @@
 import { expect } from './errors.js';
-import { nodeEnv, resolveDeploymentInputs } from './deployment-inputs.js';
+import { caPath, nodeEnv, resolveDeploymentInputs } from './deployment-inputs.js';
+import { publicCaBundle } from './videoipath-trust.js';
 
 const second = 1e9; // Nomad JSON durations are nanoseconds.
 
@@ -12,6 +13,11 @@ function bindings(configuration, settings, nodeId, jobId, profile) {
   expect(validation.valid, 'Invalid deployment settings', 422, 'invalid_settings', { fields: validation.errors });
   const templates = [];
   const volumes = [];
+  if (profile?.caBundle) {
+    const file = 'secrets/videoipath-ca.pem';
+    templates.push({ DestPath: file, EmbeddedTmpl: publicCaBundle(profile.caBundle), Perms: '0444', ChangeMode: 'restart' });
+    volumes.push(`${file}:${caPath}:ro`);
+  }
   const envLines = [];
   for (const field of fields) {
     const value = Object.hasOwn(supplied, field.name) ? supplied[field.name] : field.default;

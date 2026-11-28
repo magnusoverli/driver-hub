@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { expect, RequestError } from './errors.js';
 import { createJob } from './job.js';
+import { withSiteTrust } from './videoipath-trust.js';
 import { imageKey } from './images.js';
 import { parseTag } from './release.js';
 import { placementIssues, requireSecureNomad } from './nomad.js';
@@ -332,6 +333,7 @@ export class Deployments {
     const image = `${this.registry}/driverhub/${key}@${release.record.image.digest}`;
     const job = createJob({ spec, previous, running, migrated, image, release, label,
       namespace: this.nomad.namespace, datacenters: this.datacenters, architectures: this.imageArchitectures });
+    if (revision === 0 && spec.videoIPath) this.site.checkAvailable(spec.videoIPath.id, spec.nodeId);
     if (stageFingerprint) job.Meta.stage_request = stageFingerprint;
     const journal = this.site?.journal, identity = this.identity(spec.nodeId);
     if (journal) job.Meta.hub_owner = journal.owner;
@@ -397,8 +399,7 @@ export class Deployments {
     if (profile) {
       expect(preview || key || migrated, 'Supply Idempotency-Key when staging a new site-managed device');
       requireSecureNomad(this.nomad.address, this.nomad.plainHttp);
-      this.site.checkAvailable(profile.id, nodeId);
-      spec.videoIPath = profile;
+      spec.videoIPath = await withSiteTrust(profile);
     }
     try {
       return await this.submit(spec, null, false, migrated, 0, preview, signature, undefined, label);
@@ -432,6 +433,13 @@ export class Deployments {
       return { nodeId, ...await this.nomad.submit(job, input.revision) };
     } else if (action === 'update') {
       const next = { ...spec, version: input.version, settings: input.settings ?? spec.settings };
+      if (spec.videoIPath) {
+        // Refresh trust only on an explicit update. Restarts, reschedules and rollback
+        // keep the material staged for that revision, even after the site changes.
+        const { caBundle, ...savedProfile } = spec.videoIPath;
+        const refreshed = await withSiteTrust(savedProfile);
+        if (refreshed.caBundle || savedProfile.url === this.profile?.url) next.videoIPath = refreshed;
+      }
       if (isDeepStrictEqual(next, spec) && !preview) return { nodeId, revision: job.JobModifyIndex, unchanged: true };
       previous = spec;
       spec = next;

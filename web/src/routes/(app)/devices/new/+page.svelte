@@ -416,7 +416,7 @@
 							{#each siteIssues as issue (issue.field)}
 								<p>{issue.field}: {fieldErrorText(issue.code)}</p>
 							{/each}
-							<a href={resolve('/(app)/settings/videoipath')}>{m.stage_problem_pool_link()}</a>
+							<a href={resolve('/(app)/settings/videoipath')}>{m.readiness_open_settings()}</a>
 						</Callout>
 					{/if}
 					{#if possiblyStaged}

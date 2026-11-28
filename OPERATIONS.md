@@ -196,7 +196,18 @@ The site endpoints below are admin-only; integration status is also readable by 
 
 **Stage:** Send a client-generated lowercase UUID in `Idempotency-Key` for new site-managed devices (the existing `nodeId` for migration). Omit VideoIPath connection settings. The driver receives `VIDEOIPATH_URL`, `VIDEOIPATH_TOKEN` and `VIDEOIPATH_NODE_ID`; the driver must support those bindings and establish the WebSocket itself. For different env/file bindings, a release can declare `"videoIPathInputs":{"url":"backendUrl","token":"backendToken"}` referencing a public string and a secret string input. Set `"inheritSite":false` at staging to use manual release settings. Existing jobs keep their saved target; changing sites does not migrate or stop them. Selecting a different configured Nomad address/namespace clears the VideoIPath defaults for future jobs.
 
-**Storage and access:** Give the manager read/write access to the task Variables at `nomad/jobs/driverhub-<uuid>/device/driver` in its namespace, in addition to its existing job rights. To let it remove that Variable when a deployment is deleted, also grant `destroy` on the same path; without it the deletion succeeds and reports the Variable as left behind. The job contains a reference; the allocation reads its token from Nomad independently of the manager. Use HTTPS to remote Nomad when delivering credentials. For a private CA, configure the manager's Node trust store (e.g. `NODE_EXTRA_CA_CERTS`); separately configure trust in driver images for VideoIPath.
+**Storage and access:** Give the manager read/write access to the task Variables at `nomad/jobs/driverhub-<uuid>/device/driver` in its namespace, in addition to its existing job rights. To let it remove that Variable when a deployment is deleted, also grant `destroy` on the same path; without it the deletion succeeds and reports the Variable as left behind. The job contains a reference; the allocation reads its token from Nomad independently of the manager. Use HTTPS to remote Nomad when delivering credentials.
+
+**Private VideoIPath CA:** Mount a PEM file containing only that site's public CA certificates read-only in the **manager**. If the manager already mounts the site's dedicated CA for `NODE_EXTRA_CA_CERTS`, reuse that same file. Set these manager environment variables (in `.env` with the supplied Compose file), then recreate the manager:
+
+```dotenv
+DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT=wss://10.69.24.24/x-driver/v1
+DRIVER_HUB_VIDEOIPATH_CA_FILE=/etc/driverhub/trust/videoipath-lab-ca.crt
+```
+
+The URL must match the secure driver endpoint in **Settings → VideoIPath**. Designate only a site-specific file, never a system or multi-site trust store. DriverHub verifies the endpoint against this bundle and checks its hostname/IP. In the new-device wizard, use the site connection. A release declaring a non-secret string path bound to `VIDEOIPATH_CA_BUNDLE` (including `rust-example:0.4.0`) receives the CA automatically; an incompatible release cannot be staged with this trust. Manual connections and other sites do not inherit the file.
+
+Nomad stores a snapshot of the public PEM with the job and renders a read-only file on whichever client runs the allocation. Replacing the manager's PEM does **not** change a running or rescheduled allocation. Make the new file visible inside the manager (recreate it if a single-file bind mount still points to the old inode), check the endpoint, then explicitly **update the deployment**, even at the same version. Rollback restores the previous revision's trust. The token stays in its Nomad Variable throughout.
 
 Example [Nomad ACL policy](https://developer.hashicorp.com/nomad/docs/other-specifications/acl-policy) (replace the namespace with the actual site namespace):
 

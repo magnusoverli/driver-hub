@@ -64,6 +64,9 @@ services:
       # created next to the settings in DRIVER_HUB_DATA_DIR. Set it before the first setup:
       # changing it later makes the saved settings unreadable.
       # DRIVER_HUB_SITE_KEY_FILE: /run/secrets/site-key
+      # Assign a dedicated public CA mount to one exact VideoIPath WSS endpoint.
+      DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT: ${DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT:-}
+      DRIVER_HUB_VIDEOIPATH_CA_FILE: ${DRIVER_HUB_VIDEOIPATH_CA_FILE:-}
 
       # --- First administrator -------------------------------------------------------------------
       # Used only while there are no accounts yet; it never resets an existing password.

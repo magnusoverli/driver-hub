@@ -4,6 +4,7 @@ import { isObject, validateSettings } from './settings.js';
 import { uuidPattern } from './request-key.js';
 
 export const nodeEnv = 'VIDEOIPATH_NODE_ID';
+export const caPath = '/etc/driverhub/videoipath-ca.pem';
 const secretKey = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
 export function validateNodeId(value) {
@@ -18,6 +19,17 @@ export function selectProfile(inheritSite, profile) {
 }
 
 function applyRegistration(configuration, fields, supplied, profile, errors) {
+  if (profile.caBundle) {
+    // This path binding is declared by rust-example 0.4.0. Other releases must opt in
+    // through their own declaration; runtime/language alone isn't a trust contract.
+    const field = fields.find(f => f.env === 'VIDEOIPATH_CA_BUNDLE');
+    expect(field?.type === 'string' && !field.secret && !fields.some(f => f.file === caPath),
+      'This site requires a private CA. Choose a driver release declaring a VIDEOIPATH_CA_BUNDLE path input.',
+      422, 'unsupported_site_trust');
+    if (Object.hasOwn(supplied, field.name)) errors.push({ field: field.name, code: 'site_input_override' });
+    field.source = 'site';
+    supplied[field.name] = caPath;
+  }
   for (const [role, env] of [['url', 'VIDEOIPATH_URL'], ['token', 'VIDEOIPATH_TOKEN']]) {
     const declaredName = configuration.videoIPathInputs?.[role];
     let field = fields.find(f => declaredName ? f.name === declaredName : f.env === env);
