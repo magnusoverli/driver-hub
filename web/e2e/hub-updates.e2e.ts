@@ -9,10 +9,12 @@ test('target notes render in Hub; ignore is reversible from About; start require
 		installed = 'v0.0.18';
 	let ignored = '',
 		phase = '',
+		enabled = false,
 		starts = 0;
 	await page.route('**/api/v1/hub-updates**', async (route) => {
 		const req = route.request(),
 			path = new URL(req.url()).pathname;
+		if (req.method() === 'POST' && path.endsWith('/enable')) enabled = true;
 		if (req.method() === 'POST' && /\/(start|ignore)$/.test(path)) {
 			expect(req.postDataJSON()).toEqual({ version });
 			if (path.endsWith('/ignore')) ignored = version;
@@ -25,7 +27,8 @@ test('target notes render in Hub; ignore is reversible from About; start require
 		return route.fulfill({
 			json: {
 				installed,
-				managed: true,
+				managed: enabled,
+				updater: enabled ? 'enabled' : 'available',
 				ignored,
 				checked: 1,
 				checkError: false,
@@ -39,6 +42,10 @@ test('target notes render in Hub; ignore is reversible from About; start require
 		});
 	});
 	await signIn(page, ADMIN, '/');
+	await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeHidden();
+	await page.getByRole('button', { name: 'Enable one-click updates' }).click();
+	await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
+	expect(starts).toBe(0);
 	await page.getByText('What’s new in v0.0.19').click();
 	await expect(page.getByRole('heading', { name: 'Changes' })).toBeVisible();
 	await expect(page.getByText('existing mounts', { exact: true })).toBeVisible();
@@ -50,4 +57,32 @@ test('target notes render in Hub; ignore is reversible from About; start require
 	await page.getByRole('dialog').getByRole('button', { name: 'Update', exact: true }).click();
 	await expect(page.getByText('Downloading update · v0.0.19')).toBeVisible();
 	expect(starts).toBe(1);
+});
+
+test('About can check eligibility before a release exists and explains a blocked setup', async ({
+	page
+}) => {
+	await page.route('**/api/v1/hub-updates**', (route) => {
+		if (route.request().url().endsWith('/enable'))
+			return route.fulfill({
+				status: 409,
+				json: { error: 'Missing rollback image', code: 'conflict' }
+			});
+		return route.fulfill({
+			json: {
+				installed: 'v0.0.20',
+				updater: 'available',
+				managed: false,
+				checked: 1,
+				checkError: false,
+				ignored: '',
+				operation: null,
+				candidate: null
+			}
+		});
+	});
+	await signIn(page, ADMIN, '/about');
+	await page.getByRole('button', { name: 'Enable one-click updates' }).click();
+	await expect(page.getByText('Missing rollback image')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeHidden();
 });

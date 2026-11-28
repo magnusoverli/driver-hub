@@ -41,8 +41,8 @@ test('a session ended by an admin change resumes in place with the new permissio
 	request
 }) => {
 	const operator = await createAccount(request, 'admin');
-	await signIn(page, operator, '/deployments');
-	await expect(page.getByRole('link', { name: 'Users' })).toBeVisible();
+	await signIn(page, operator, '/catalog');
+	await expect(page.getByRole('button', { name: 'Add custom driver' })).toBeVisible();
 
 	// Changing the role revokes every session of this operator on the manager.
 	await updateAccount(request, operator.username, { role: 'viewer' });
@@ -50,7 +50,7 @@ test('a session ended by an admin change resumes in place with the new permissio
 	// The next poll is rejected, and the app asks for the password without leaving the page.
 	const dialog = page.getByRole('dialog', { name: 'Your session has ended' });
 	await expect(dialog).toBeVisible({ timeout: 20_000 });
-	await expect(page).toHaveURL('/deployments');
+	await expect(page).toHaveURL('/catalog');
 	await expect(dialog.getByLabel('Username')).toHaveValue(operator.username);
 	await expect(dialog.getByLabel('Password')).toBeFocused();
 	await page.keyboard.press('Escape');
@@ -59,8 +59,8 @@ test('a session ended by an admin change resumes in place with the new permissio
 	await dialog.getByLabel('Password').fill(operator.password);
 	await dialog.getByRole('button', { name: 'Sign in and continue' }).click();
 	await expect(dialog).toBeHidden();
-	await expect(page).toHaveURL('/deployments');
-	await expect(page.getByRole('link', { name: 'Users' })).toHaveCount(0);
+	await expect(page).toHaveURL('/catalog');
+	await expect(page.getByRole('button', { name: 'Add custom driver' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: /^Account:.*Viewer$/ })).toBeVisible();
 });
 
@@ -95,14 +95,7 @@ test('viewers see no site administration and cannot open it directly', async ({
 	const viewer = await createAccount(request, 'viewer');
 	await signIn(page, viewer);
 	const nav = page.getByRole('navigation', { name: 'Main' });
-	await expect(nav.getByRole('link')).toHaveText([
-		'Overview',
-		'Deployments',
-		'Catalog',
-		'Activity'
-	]);
-	await expect(page.getByText('An administrator needs to complete the items below')).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Open settings' })).toHaveCount(0);
+	await expect(nav.getByRole('link', { name: 'Settings' })).toHaveCount(0);
 
 	await page.goto('/settings/users');
 	await expect(page.getByRole('heading', { name: 'Administrator access required' })).toBeVisible();

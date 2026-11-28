@@ -22,8 +22,8 @@ export function hostCall(socketPath, path, body) {
 }
 
 export class HubUpdates {
-  constructor({ root, version, revision, socket, lookup = findUpdate, host = hostCall }) {
-    Object.assign(this, { root, version, revision, socket, lookup, host });
+  constructor({ root, version, revision, socket, optIn = false, lookup = findUpdate, host = hostCall }) {
+    Object.assign(this, { root, version, revision, socket, optIn, lookup, host });
     this.expires = 0; this.lastCheck = 0; this.writes = 0; this.starting = false;
   }
   async check(force = false) {
@@ -46,13 +46,32 @@ export class HubUpdates {
   pref(user) { return join(this.root, createHash('sha256').update(user).digest('hex')); }
   async helper() {
     if (!this.socket) return null;
-    try { return await this.host(this.socket, '/state'); } catch { return null; }
+    try {
+      const state = await this.host(this.socket, '/state');
+      return updating(state) || ['idle', 'failed', 'succeeded', 'rolledBack', 'recoveryRequired'].includes(state?.phase) ? state : null;
+    } catch { return null; }
+  }
+  async enabled() {
+    if (!this.optIn) return !!this.socket;
+    try { return await readFile(join(this.root, 'enabled'), 'utf8') === '1'; }
+    catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+  }
+  async enable() {
+    expect(this.optIn && this.socket, 'This installation does not have a bundled updater', 409);
+    const result = await this.host(this.socket, '/preflight', { installed: this.version })
+      .catch(() => null);
+    expect(result?.ready === true, result?.problem || 'Updater unavailable. Check the Compose updater service.', 409);
+    await mkdir(this.root, { recursive: true });
+    const tmp = join(this.root, randomUUID());
+    await writeFile(tmp, '1', { mode: 0o600 });
+    await rename(tmp, join(this.root, 'enabled'));
   }
   async status(user, force) {
-    const [, state, ignored] = await Promise.all([this.check(force), this.helper(),
+    const [, state, enabled, ignored] = await Promise.all([this.check(force), this.helper(), this.enabled(),
       readFile(this.pref(user), 'utf8').catch(e => { if (e.code !== 'ENOENT') throw e; return ''; })]);
     return { installed: this.version, checked: this.lastCheck || null, checkError: !!this.checkError,
-      managed: !!state, operation: state?.phase === 'idle' ? null : state, ignored, candidate: this.candidate ?? null };
+      managed: !!state && enabled, updater: !this.socket ? 'manual' : !state ? 'unreachable' : enabled ? 'enabled' : 'available',
+      operation: state?.phase === 'idle' ? null : state, ignored, candidate: this.candidate ?? null };
   }
   async ignore(user, version) {
     expect(stable.test(version) && version === this.candidate?.version, 'Release changed; refresh updates', 409);
@@ -66,8 +85,9 @@ export class HubUpdates {
     this.writes++;
     try {
       expect(!this.starting, 'Driver Hub is updating; retry after restart', 503);
-      const state = this.socket ? await this.host(this.socket, '/state').catch(() => null) : null;
-      expect(!this.socket || state, 'Configured host updater is unavailable; cannot verify maintenance state', 503);
+      const enabled = await this.enabled();
+      const state = enabled ? await this.helper() : null;
+      expect(!enabled || state, 'Configured host updater is unavailable; cannot verify maintenance state', 503);
       expect(!this.starting && !updating(state), 'Driver Hub is updating; retry after restart', 503);
       return await fn();
     } finally { this.writes--; }
@@ -77,7 +97,8 @@ export class HubUpdates {
     this.starting = true;
     try {
       await this.check(true);
-      expect(this.socket && !this.checkError && this.candidate?.version === version && this.candidate.readiness === 'ready',
+      expect(await this.enabled(), 'Enable one-click updates first', 409);
+      expect(!this.checkError && this.candidate?.version === version && this.candidate.readiness === 'ready',
         'This release is not ready for managed update', 409);
       await this.host(this.socket, '/update', { version, installed: this.version, digest: this.candidate.digest });
     } finally { this.starting = false; }

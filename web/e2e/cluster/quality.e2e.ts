@@ -1,19 +1,8 @@
-import AxeBuilder from '@axe-core/playwright';
+import { accessibilityViolations as audit } from '../accessibility';
 import { expect, test, type Page } from '@playwright/test';
 import { ADMIN } from '../environment.mjs';
 import { signIn } from '../support';
 import { DEVICES, stubUpdates } from './fixture';
-
-async function audit(page: Page) {
-	// Measure dialogs at full opacity, after their opening animation.
-	await page.evaluate(() =>
-		Promise.all(document.getAnimations().map((animation) => animation.finished))
-	);
-	const { violations } = await new AxeBuilder({ page })
-		.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-		.analyze();
-	return violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
-}
 
 // Where scrollbars take up space (Linux and Windows by default), an area that overflows by a pixel
 // or two shows a scrollbar with nothing to scroll. Page-level scrolling is left out. On narrow
@@ -44,19 +33,17 @@ test('no tab bar, table or panel scrolls by a stray pixel', async ({ page }) => 
 		await page.setViewportSize({ width, height: 900 });
 		for (const path of [
 			'/',
-			'/deployments',
-			`/deployments/${DEVICES.studio.nodeId}`,
+			`/devices/${DEVICES.studio.nodeId}`,
+			'/devices/new',
 			'/catalog',
-			'/catalog?tab=retained',
-			'/catalog?tab=updates',
-			'/catalog?tab=build',
+			'/catalog/exampleco-meter',
 			'/catalog/exampleco-meter/1.4.0',
 			'/activity',
 			'/settings/users',
 			'/settings/nomad',
 			'/settings/videoipath',
 			'/settings/api-tokens',
-			'/settings/manager'
+			'/settings/advanced'
 		]) {
 			await page.goto(path);
 			await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
@@ -78,30 +65,28 @@ for (const colorScheme of ['light', 'dark'] as const) {
 				})
 			);
 			await signIn(page, ADMIN, '/catalog');
-			await expect(page.getByRole('table', { name: 'Published releases' })).toBeVisible();
+			await expect(page.getByRole('table', { name: 'Drivers' })).toBeVisible();
 			expect(await audit(page)).toEqual([]);
 
-			await page.getByRole('tab', { name: 'Retained releases' }).click();
 			await page
-				.getByRole('row')
-				.filter({ hasText: '1.4.0' })
-				.getByRole('button', { name: 'Set up driver' })
+				.getByRole('row', { name: /exampleco-meter/ })
+				.getByRole('link', { name: /Set up/ })
 				.click();
-			const stage = page.getByRole('dialog');
+			const stage = page.getByRole('main');
+			await stage.getByLabel('Device name').fill('Accessibility meter');
+			await stage.getByRole('button', { name: 'Continue' }).click();
 			await stage.getByRole('button', { name: 'Preview', exact: true }).click();
 			await expect(stage.getByText('Required.').first()).toBeVisible();
 			expect(await audit(page)).toEqual([]);
-			await page.keyboard.press('Escape');
 
 			for (const [path, heading] of [
-				['/', 'Overview'],
 				['/catalog/exampleco-meter/1.4.0', 'ExampleCo Meter'],
-				['/activity', 'Activity'],
+				['/activity', 'Download history'],
 				['/settings/users', 'Users'],
 				['/settings/nomad', 'Nomad cluster'],
 				['/settings/videoipath', 'VideoIPath'],
 				['/settings/api-tokens', 'API tokens'],
-				['/settings/manager', 'Manager']
+				['/settings/advanced', 'Advanced']
 			]) {
 				await page.goto(path);
 				await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
@@ -114,9 +99,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			await expect(page.getByRole('dialog')).toBeVisible();
 			expect(await audit(page)).toEqual([]);
 
-			await page.goto(`/deployments/${DEVICES.spare.nodeId}`);
+			await page.goto(`/devices/${DEVICES.spare.nodeId}`);
 			await page.getByRole('button', { name: 'More actions' }).click();
-			await page.getByRole('menuitem', { name: 'Delete deployment…' }).click();
+			await page.getByRole('menuitem', { name: 'Delete device…' }).click();
 			await expect(page.getByRole('dialog')).toBeVisible();
 			expect(await audit(page)).toEqual([]);
 			await page.keyboard.press('Escape');

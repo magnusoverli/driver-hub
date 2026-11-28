@@ -82,7 +82,9 @@ services:
 
       # The builder is available at startup; administrators opt in under Settings > Manager.
       BUILDX_BUILDER: hub-compose
+      DRIVER_HUB_COMPOSE_UPDATER: ${DRIVER_HUB_UPDATER_REPLICAS:-1}
     volumes:
+      - update-control:/run/driver-hub-update:ro
       - data:/data
       - host-route:/run/hub-route:ro
       - type: volume
@@ -107,6 +109,29 @@ services:
       - host-route:/run/hub-route
     restart: unless-stopped
 
+  # Docker access is host-administrator access. Only this helper receives the socket.
+  # Set DRIVER_HUB_UPDATER_REPLICAS=0 before deployment for manual-only updates.
+  updater:
+    image: ${DRIVER_HUB_IMAGE:-ghcr.io/magnusoverli/driver-hub:latest}
+    command: ["node", "/app/tools/manage-updates.mjs", "--compose"]
+    user: "0:0"
+    deploy:
+      replicas: ${DRIVER_HUB_UPDATER_REPLICAS:-1}
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/installation
+      - update-control:/run/driver-hub-update
+      - update-state:/var/lib/driver-hub-update
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get({socketPath:'/run/driver-hub-update/control.sock',path:'/state'},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 10s
+      start_period: 5s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
   buildkit:
     image: moby/buildkit:rootless # Latest stable BuildKit, running as an unprivileged user.
     pull_policy: always
@@ -128,6 +153,8 @@ services:
     restart: unless-stopped
 
 volumes:
+  update-control:
+  update-state:
   data:
   host-route:
   buildkit-socket:

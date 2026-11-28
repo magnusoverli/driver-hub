@@ -1,27 +1,15 @@
 import { expect, test } from '@playwright/test';
 import type { Site } from '../src/lib/site/settings';
 import { ADMIN, BASE_URL, SERVICE_TOKEN } from './environment.mjs';
-import { createAccount, signIn } from './support';
+import { signIn } from './support';
 
-test('the settings pages are listed under Settings, for administrators only', async ({
-	page,
-	browser,
-	request
-}) => {
+test('administrators can find site and access settings under Settings', async ({ page }) => {
 	await signIn(page, ADMIN);
 	const nav = page.getByRole('navigation', { name: 'Main' });
 	await expect(nav.getByText('Settings', { exact: true })).toBeVisible();
-	for (const name of ['Nomad cluster', 'VideoIPath', 'Users', 'API tokens', 'Manager'])
-		await expect(nav.getByRole('link', { name })).toBeVisible();
-
-	const viewer = await createAccount(request, 'viewer');
-	const context = await browser.newContext();
-	const other = await context.newPage();
-	await signIn(other, viewer);
-	await expect(
-		other.getByRole('navigation', { name: 'Main' }).getByText('Settings', { exact: true })
-	).toHaveCount(0);
-	await context.close();
+	const sections = page.getByRole('navigation', { name: 'Settings sections' });
+	for (const name of ['Nomad cluster', 'VideoIPath', 'Users', 'API tokens', 'Advanced'])
+		await expect(sections.getByRole('link', { name })).toBeVisible();
 });
 
 test('Nomad settings distinguish the Hub download address from the optional Nomad web link', async ({
@@ -33,7 +21,11 @@ test('Nomad settings distinguish the Hub download address from the optional Noma
 	await expect(images).toContainText('Not set up');
 	await expect(images).toContainText('Starts automatically when you save the Nomad connection.');
 
-	const jobs = page.getByRole('region', { name: 'Jobs', exact: true });
+	await page
+		.getByRole('navigation', { name: 'Settings sections' })
+		.getByRole('link', { name: 'Advanced' })
+		.click();
+	const jobs = page.getByRole('region', { name: 'Nomad jobs' });
 	const override = jobs.getByRole('checkbox', {
 		name: 'Use a different address for the Nomad web interface'
 	});
@@ -47,15 +39,13 @@ test('Nomad settings distinguish the Hub download address from the optional Noma
 	await ui.fill('http://nomad.site.example:4646/');
 	await jobs.getByRole('button', { name: 'Save' }).click();
 	await expect(saved).toBeVisible();
-	const current = page.getByRole('region', { name: 'Current connection' });
-	await expect(current).toContainText('http://nomad.site.example:4646');
 	await page.reload();
 	await expect(ui).toHaveValue('http://nomad.site.example:4646');
 
 	await override.uncheck();
 	await jobs.getByRole('button', { name: 'Save' }).click();
 	await expect(saved).toBeVisible();
-	await expect(current).not.toContainText('http://nomad.site.example:4646');
+	await expect(ui).toHaveCount(0);
 });
 
 test('a saved VideoIPath endpoint can be checked without a Nomad cluster or drivers', async ({
@@ -144,10 +134,10 @@ test('an API token is shown once, acts with its role, and stops working when rev
 	await script.dispose();
 });
 
-test('the Manager page lists the startup settings and where each comes from, without secrets', async ({
+test('Advanced lists the startup settings and where each comes from, without secrets', async ({
 	page
 }) => {
-	await signIn(page, ADMIN, '/settings/manager');
+	await signIn(page, ADMIN, '/settings/advanced');
 	const table = page.getByRole('table', { name: 'Startup settings' });
 	const dataDir = table.getByRole('row', { name: /DRIVER_HUB_DATA_DIR/ });
 	await expect(dataDir).toContainText('Data directory');

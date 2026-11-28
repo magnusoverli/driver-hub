@@ -26,11 +26,9 @@ test('the Nomad page reports the connection and saves only after reaching the le
 	page
 }) => {
 	await signIn(page, ADMIN, '/settings/nomad');
-	const current = page.getByRole('region', { name: 'Current connection' });
-	await expect(current).toContainText('Connected');
-	await expect(current).toContainText(FAKE_NOMAD_URL);
-
-	const form = page.getByRole('region', { name: 'Change the connection' });
+	const form = page.locator('form').filter({ has: page.getByLabel('Address', { exact: true }) });
+	await expect(form).toContainText('Connected');
+	await expect(form.getByLabel('Address', { exact: true })).toHaveValue(FAKE_NOMAD_URL);
 	// The fake cluster has ACLs disabled, so no token is saved and none can be kept.
 	await expect(form.getByLabel('Keep the saved token')).toBeDisabled();
 	await expect(form.getByLabel('No token')).toBeChecked();
@@ -43,14 +41,14 @@ test('the Nomad page reports the connection and saves only after reaching the le
 	await form.getByLabel('Datacenters').fill('dc1, dc2');
 	await form.getByRole('button', { name: 'Check and save' }).click();
 	await expect(form.getByText('Saved. Hub reached the Nomad leader.')).toBeVisible();
-	await expect(current).toContainText('dc1, dc2');
 	await page.reload();
+	await expect(form.getByLabel('Datacenters')).toHaveValue('dc1, dc2');
 	await expect(form.getByLabel('Hub download address')).toHaveValue('hub.site.example');
 
 	await form.getByLabel('Datacenters').fill('dc1');
 	await form.getByRole('button', { name: 'Check and save' }).click();
 	await expect(form.getByText('Saved. Hub reached the Nomad leader.')).toBeVisible();
-	await expect(current).not.toContainText('dc2');
+	await expect(form.getByLabel('Datacenters')).toHaveValue('dc1');
 });
 
 test('per-device tokens are added to a pool, and assignments show which device holds one', async ({
@@ -69,6 +67,9 @@ test('per-device tokens are added to a pool, and assignments show which device h
 		form.getByText('Drivers will connect to wss://vip.site.example/x-driver/v1.')
 	).toBeVisible();
 	const tokens = Array.from({ length: 3 }, (_, i) => `e2e-token-${Date.now()}-${i}`);
+	await form.getByRole('radio', { name: /One token per device/ }).check();
+	const add = form.getByRole('button', { name: 'Add tokens' });
+	if (await add.isVisible()) await add.click();
 	await form.getByLabel(/^Tokens/).fill(`${tokens.join('\n')}\n${tokens[0]}`);
 	await expect(form.getByText('3 token(s) to add.')).toBeVisible();
 	await form.getByLabel('Reader username').fill('test-reader');

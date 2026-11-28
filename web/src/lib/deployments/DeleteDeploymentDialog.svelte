@@ -61,7 +61,7 @@
 		<Callout tone="warn" title={m.delete_shared_writers_title()}>
 			<p>{m.delete_shared_writers_body()}</p>
 			<p>
-				<a href={resolve('/(app)/settings/nomad')}>{m.delete_shared_writers_link()}</a>
+				<a href={resolve('/(app)/settings/advanced')}>{m.delete_shared_writers_link()}</a>
 			</p>
 		</Callout>
 	{:else if !stopped}

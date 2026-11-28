@@ -1,11 +1,11 @@
-import AxeBuilder from '@axe-core/playwright';
+import { accessibilityViolations } from '../accessibility';
 import { expect, test, type Page } from '@playwright/test';
 import { ADMIN, FAKE_NOMAD_URL } from '../environment.mjs';
 import { createAccount, signIn } from '../support';
 import { changeElsewhere, DEVICES, resetCluster, stubUpdates } from './fixture';
 
 const { studio, gateway, control, truck, migrated } = DEVICES;
-const detail = (nodeId: string) => `/deployments/${nodeId}`;
+const detail = (nodeId: string) => `/devices/${nodeId}`;
 
 test.beforeEach(async ({ page }) => {
 	await resetCluster();
@@ -13,17 +13,13 @@ test.beforeEach(async ({ page }) => {
 });
 
 function statusOf(page: Page) {
-	return page.getByRole('region', { name: 'Status' });
+	return page.getByRole('region', { name: 'Status in detail' });
 }
 
 async function openAction(page: Page, button: string) {
 	await page.getByRole('button', { name: button, exact: true }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByText('Asking Nomad for a plan…')).toBeHidden();
-	// Let the opening animation finish, so contrast is measured at full opacity.
-	await dialog.evaluate((element) =>
-		Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished))
-	);
 	return dialog;
 }
 
@@ -72,9 +68,9 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 });
 
 test('a device explains each step to control and shows its Nomad history', async ({ page }) => {
-	await signIn(page, ADMIN, '/deployments');
+	await signIn(page, ADMIN);
 	await page.getByRole('link', { name: 'Rack B gateway' }).click();
-	await expect(page).toHaveURL(`/devices/${gateway.nodeId}`);
+	await expect(page).toHaveURL(detail(gateway.nodeId));
 	await expect(page.getByRole('heading', { level: 1, name: 'Rack B gateway' })).toBeVisible();
 
 	await page
@@ -121,9 +117,9 @@ test('an administrator stops and starts a driver, reviewing Nomad’s plan first
 	await dialog.getByRole('button', { name: 'Stop driver' }).click();
 	await expect(dialog).toBeHidden();
 	await expect(page.getByText(/^Stop submitted \(revision \d+\)$/)).toBeVisible();
-	await page.getByText('Diagnostics, configuration and device details').click();
+	await page.getByText(/^Diagnostics: status in detail/).click();
 	await expect(statusOf(page)).toContainText(
-		'No allocation is wanted while the deployment is stopped.'
+		'No allocation is wanted while the device is stopped.'
 	);
 
 	dialog = await openAction(page, 'Start');
@@ -136,15 +132,14 @@ test('an administrator stops and starts a driver, reviewing Nomad’s plan first
 
 test('an update keeps the previous version and configuration for rollback', async ({ page }) => {
 	await signIn(page, ADMIN, detail(studio.nodeId));
-	await page.getByRole('button', { name: 'Update…' }).click();
+	await page.getByRole('button', { name: 'Update to 1.4.0' }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByRole('radio', { name: /1\.4\.0/ })).toBeChecked();
 	await dialog.getByRole('button', { name: 'Preview update' }).click();
 	await expect(dialog.getByText('Nomad can place the driver now')).toBeVisible();
 	await dialog.getByRole('button', { name: 'Update to 1.4.0' }).click();
 	await expect(page.getByText(/^Update to 1\.4\.0 submitted/)).toBeVisible();
-	const device = page.getByRole('region', { name: 'Device' });
-	await page.getByText('Diagnostics, configuration and device details').click();
+	const device = page.getByRole('region', { name: 'Details', exact: true });
 	await expect(device).toContainText('Previous: 1.3.0');
 
 	await page.getByRole('button', { name: 'More actions' }).click();
@@ -160,18 +155,15 @@ test('an update that needs new configuration is refused with the missing fields'
 	page
 }) => {
 	await signIn(page, ADMIN, detail(gateway.nodeId));
-	await page.getByRole('button', { name: 'Update…' }).click();
+	await page.getByRole('button', { name: 'Update to 2.1.0' }).click();
 	const dialog = page.getByRole('dialog');
 	await dialog.getByRole('button', { name: 'Preview update' }).click();
-	await expect(dialog.getByRole('alert')).toContainText(
-		'The target version needs configuration this deployment does not have.'
-	);
 	await expect(dialog.getByRole('alert')).toContainText('region is required');
 	await expect(dialog.getByRole('button', { name: /Update to/ })).toHaveCount(0);
 
 	// Back to the configuration the new version needs, starting from the current one.
 	await dialog.getByRole('button', { name: 'Change configuration' }).click();
-	await expect(dialog.getByLabel('deviceHost')).toHaveValue('gw-rack-b.site.example');
+	await expect(dialog.getByLabel('Device host')).toHaveValue('gw-rack-b.site.example');
 	await expect(dialog.getByLabel('port (optional)')).toHaveValue('9001');
 	await expect(dialog.getByLabel('region')).toHaveAccessibleDescription(/Required\./);
 	await dialog.getByLabel('region').fill('eu-north');
@@ -179,7 +171,6 @@ test('an update that needs new configuration is refused with the missing fields'
 	await dialog.getByRole('button', { name: 'Update to 2.1.0' }).click();
 	await expect(page.getByText(/^Update to 2\.1\.0 submitted/)).toBeVisible();
 	const configuration = page.getByRole('region', { name: 'Configuration' });
-	await page.getByText('Diagnostics, configuration and device details').click();
 	await expect(configuration).toContainText('eu-north');
 	await expect(configuration).toContainText('9001');
 });
@@ -211,12 +202,14 @@ test('a change made elsewhere meanwhile is reported instead of overwritten', asy
 
 test('naming a device changes neither the driver nor its revision', async ({ page }) => {
 	await signIn(page, ADMIN, detail(studio.nodeId));
-	const revision = page.getByRole('region', { name: 'Device' }).getByRole('definition').last();
-	await page.getByText('Diagnostics, configuration and device details').click();
+	const revision = page
+		.getByRole('region', { name: 'Technical details' })
+		.getByRole('definition')
+		.last();
+	await page.getByText(/^Diagnostics: status in detail/).click();
 	const before = await revision.textContent();
 
-	await page.getByRole('button', { name: 'More actions' }).click();
-	await page.getByRole('menuitem', { name: 'Rename device' }).click();
+	await page.getByRole('button', { name: 'Rename device' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Name this device' });
 	await dialog.getByLabel('Device name').fill('   ');
 	await dialog.getByRole('button', { name: 'Save name' }).click();
@@ -227,8 +220,7 @@ test('naming a device changes neither the driver nor its revision', async ({ pag
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Studio 3 loudness meter');
 	await expect(revision).toHaveText(before ?? '');
 
-	await page.getByRole('button', { name: 'More actions' }).click();
-	await page.getByRole('menuitem', { name: 'Rename device' }).click();
+	await page.getByRole('button', { name: 'Rename device' }).click();
 	await dialog.getByRole('button', { name: 'Remove name' }).click();
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Unnamed device');
 });
@@ -239,24 +231,24 @@ test('viewers can preview changes, but not apply them or rename devices', async 
 }) => {
 	const viewer = await createAccount(request, 'viewer');
 	await signIn(page, viewer, detail(control.nodeId));
-	await page.getByText('Diagnostics, configuration and device details').click();
+	await page.getByText(/^Diagnostics: status in detail/).click();
 	await expect(statusOf(page)).toContainText('reported a failure');
 	const dialog = await openAction(page, 'Preview stop');
 	await expect(dialog).toContainText('You can preview changes; an administrator applies them.');
 	await expect(dialog.getByRole('button', { name: 'Stop driver' })).toHaveCount(0);
 	await page.keyboard.press('Escape');
 	await expect(dialog).toBeHidden();
-	await expect(page.getByRole('button', { name: 'More actions' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Rename device' })).toHaveCount(0);
 });
 
 test('unknown and unreadable devices are reported rather than left loading', async ({ page }) => {
-	await signIn(page, ADMIN, '/deployments/00000000-0000-4000-8000-000000000000');
-	await expect(page.getByRole('heading', { level: 1, name: 'Deployment not found' })).toBeVisible();
-	await page.goto('/deployments/not-a-node-id');
-	await expect(page.getByRole('heading', { level: 1, name: 'Deployment not found' })).toBeVisible();
+	await signIn(page, ADMIN, detail('00000000-0000-4000-8000-000000000000'));
+	await expect(page.getByRole('heading', { level: 1, name: 'Device not found' })).toBeVisible();
+	await page.goto(detail('not-a-node-id'));
+	await expect(page.getByRole('heading', { level: 1, name: 'Device not found' })).toBeVisible();
 
 	await page.goto(detail(truck.nodeId));
-	await expect(page.getByRole('alert')).toContainText('The deployment could not be loaded', {
+	await expect(page.getByRole('alert')).toContainText('The device could not be loaded', {
 		timeout: 20_000
 	});
 	await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
@@ -267,26 +259,18 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		test.use({ colorScheme });
 
 		test('deployment pages meet WCAG 2.2 AA', async ({ page }) => {
-			const audit = async () => {
-				const { violations } = await new AxeBuilder({ page })
-					.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-					.analyze();
-				return violations.map(
-					(v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`
-				);
-			};
-			await signIn(page, ADMIN, '/deployments');
-			await expect(page.getByRole('table', { name: 'Deployments' })).toBeVisible();
-			expect(await audit()).toEqual([]);
+			await signIn(page, ADMIN, '/');
+			await expect(page.getByRole('table', { name: 'Devices' })).toBeVisible();
+			expect(await accessibilityViolations(page)).toEqual([]);
 
 			await page.goto(detail(gateway.nodeId));
-			await page.getByText('Diagnostics, configuration and device details').click();
+			await page.getByText(/^Diagnostics: status in detail/).click();
 			await page.getByRole('tab', { name: /Scheduler evaluations/ }).click();
 			await expect(page.getByRole('table', { name: 'Scheduler evaluations' })).toBeVisible();
-			expect(await audit()).toEqual([]);
+			expect(await accessibilityViolations(page)).toEqual([]);
 
 			await openAction(page, 'Stop');
-			expect(await audit()).toEqual([]);
+			expect(await accessibilityViolations(page)).toEqual([]);
 		});
 	});
 }

@@ -76,6 +76,10 @@ async function route(request, catalog, store, services, access, coordinator) {
     if (request.method === 'GET' && pathname.endsWith('/hub-updates')) return updates.status(user);
     expect(request.method === 'POST', 'Expected POST', 405);
     if (pathname.endsWith('/check')) return updates.status(user, true);
+    if (pathname.endsWith('/enable')) {
+      await updates.enable();
+      return updates.status(user);
+    }
     const { version } = await readSettings(request);
     if (pathname.endsWith('/ignore')) await updates.ignore(user, version);
     else if (pathname.endsWith('/start')) await updates.start(version, operations);

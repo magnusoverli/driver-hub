@@ -123,6 +123,10 @@
 	{m.nav_catalog()}
 </a>
 
+{#each notices as item, index (index)}
+	<Callout tone={item.tone} title={item.title} live>{item.body}</Callout>
+{/each}
+
 {#if retained.error}
 	<PageHeader title={driverId} />
 	<Callout tone="fail" title={errorMessage(retained.error)} live />
@@ -162,9 +166,6 @@
 		{/snippet}
 	</PageHeader>
 
-	{#each notices as item, index (index)}
-		<Callout tone={item.tone} title={item.title} live>{item.body}</Callout>
-	{/each}
 	{#if acquisitions.problem}
 		<Callout tone="fail" title={acquisitions.problem} live />
 	{:else if acquisitions.outcome}

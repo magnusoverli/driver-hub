@@ -46,6 +46,10 @@ const changed = await fetch(`${api}/auth/password`, { method: 'POST', headers,
 assert.equal(changed.status, 200);
 assert.equal((await fetch(`${api}/site`, { headers })).status, 401);
 headers.Cookie = changed.headers.get('set-cookie').split(';')[0];
+assert.equal((await (await fetch(`${api}/hub-updates`, { headers })).json()).updater, 'available');
+await assert.rejects(stat('/var/run/docker.sock'), { code: 'ENOENT' });
+// A development image cannot opt in; enabling must not turn into an update.
+assert.equal((await fetch(`${api}/hub-updates/enable`, { method: 'POST', headers })).status, 409);
 const site = await (await fetch(`${api}/site`, { headers })).json();
 assert.equal(site.nomad.address, null, 'Only use a fresh smoke-test installation');
 assert.equal(site.manager.buildsAvailable, true);

@@ -5,13 +5,14 @@ on:
     paths:
       - '.github/workflows/release-image.yml'
       - '.github/tests/compose-smoke.mjs'
+      - '.github/tests/updater-migration.py'
       - '.dockerignore'
       - 'Dockerfile'
       - 'compose.yaml'
       - 'package*.json'
       - 'src/**'
       - 'test/**'
-      - 'tools/pack-image-service.js'
+      - 'tools/**'
       - 'web/**'
   release:
     types: [published]
@@ -31,6 +32,8 @@ jobs:
           docker run --rm -v "$PWD:/app" -w /app node:22-alpine sh -ec 'npm ci && npm test'
       - name: Build the runtime image
         run: docker build --target runtime --tag driver-hub:verify .
+      - name: Verify existing-install migration with a site override
+        run: python3 .github/tests/updater-migration.py driver-hub:verify
       - name: Start the packaged app with the release Compose file
         env:
           DRIVER_HUB_IMAGE: driver-hub:verify
@@ -47,7 +50,7 @@ jobs:
           }
           PROFILE
           docker compose pull buildkit
-          docker compose up --detach --no-build --pull never
+          docker compose up --detach --wait --no-build --pull never
           curl --fail --silent --show-error --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/ | grep -i '<!doctype html>'
           docker compose exec -T manager node --input-type=module - < .github/tests/compose-smoke.mjs
 
@@ -212,4 +215,5 @@ jobs:
           grep -qF "\${DRIVER_HUB_IMAGE:-$IMAGE@$DIGEST}" release/compose.yaml || { echo "::error::compose.yaml has no DRIVER_HUB_IMAGE line to pin"; exit 1; }
           resolved=$(cd release && docker compose config --images | grep '^ghcr\.io/' | sort -u)
           [ "$resolved" = "$IMAGE@$DIGEST" ] || { echo "::error::Resolved $resolved, expected $IMAGE@$DIGEST"; exit 1; }
-          gh release upload "$TAG" release/compose.yaml --repo "$GITHUB_REPOSITORY" --clobber
+          python3 tools/updates/package-installer.py "$IMAGE@$DIGEST" release/install-updater.py
+          gh release upload "$TAG" release/compose.yaml release/install-updater.py --repo "$GITHUB_REPOSITORY" --clobber

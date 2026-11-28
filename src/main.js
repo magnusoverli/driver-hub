@@ -30,7 +30,8 @@ const { dataDir, host, port, adminToken: token } = environment;
 const build = JSON.parse(await readFile(new URL('../build-info.json', import.meta.url), 'utf8')
   .catch(e => { if (e.code !== 'ENOENT') throw e; return '{"version":"development","revision":""}'; }));
 const updates = new HubUpdates({ ...build, root: join(dataDir, 'update-preferences'),
-  socket: process.env.DRIVER_HUB_UPDATE_SOCKET });
+  socket: process.env.DRIVER_HUB_UPDATE_SOCKET || (process.env.DRIVER_HUB_COMPOSE_UPDATER === '1' ? '/run/driver-hub-update/control.sock' : undefined),
+  optIn: !process.env.DRIVER_HUB_UPDATE_SOCKET && process.env.DRIVER_HUB_COMPOSE_UPDATER === '1' });
 const store = new ReleaseStore(join(dataDir, 'releases'));
 const imports = await Imports.open(store);
 const web = await WebApp.open(environment.webDir);

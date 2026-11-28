@@ -65,3 +65,5 @@ COPY --from=docker-tools /usr/local/libexec/docker/cli-plugins/docker-buildx /us
 RUN docker buildx create --name hub-compose --driver remote unix:///run/hub-buildkit/buildkit/buildkitd.sock
 
 FROM builder AS runtime
+COPY --from=docker-tools /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+COPY tools/manage-updates.mjs ./tools/

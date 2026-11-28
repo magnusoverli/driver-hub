@@ -41,7 +41,28 @@ The commands recreate the manager and sign operators out. Reconciliation rolls o
 
 The supplied project name remains `driver-hub-trial` for compatibility. For an installation previously built by `docker compose up --build`, add `DRIVER_HUB_IMAGE` to its existing `.env` before using the new Compose file. Keep any site-specific override file. Accounts are stored in the data volume; the new Compose file does not read the old `DRIVER_HUB_INITIAL_PASSWORD` variable. To continue building locally with the bundled Buildx tools, follow the [local image build](README.md#build-the-manager-image-locally).
 
-### Optional: managed updates from About
+### Managed updates from About
+
+**New Linux Docker Compose installations:** the supplied `compose.yaml` starts a separate `updater` using the release image's Node.js and Compose plugin. As an administrator, select **About → Enable one-click updates**. This checks the running project, active Compose files, rollback digest and writable image pin, without installing an update. The choice survives restarts in the manager data volume. When the next stable release is ready, review its notes and select **Update** to install it.
+
+The helper has host-administrator access through `/var/run/docker.sock` and read/write access to the installation directory. Only its control socket is shared with the manager. Use a dedicated installation directory with all active Compose files under it. For a manual-only deployment, set `DRIVER_HUB_UPDATER_REPLICAS=0` in `.env` and run `docker compose up -d`. Release notifications still work. For setups without a local Linux Docker socket, use manual updates.
+
+**Existing installations (including v0.0.19):** back up the manager data and site configuration. During a quiet window, run the following as the Compose owner **from the active installation directory** on the Docker host (Linux, Python 3.9+, Docker Compose). Use the installer asset from a release containing the bundled updater:
+
+```sh
+curl -fL https://github.com/magnusoverli/driver-hub/releases/latest/download/install-updater.py -o install-updater.py &&
+  python3 install-updater.py
+```
+
+The command opts the existing installation into managed updates, including older managers that have an **Update** button but no **Enable** button. It discovers the project and ordered files from the running manager, checks for unapplied changes, saves the original base file as `*.pre-updater`, and adds the helper and socket mount. It pulls the **helper** by release digest, and recreates the manager on its **current** image. Custom overrides, `.env`, the project name and data volume stay in place. Open **About → Check now**. Existing systemd installations can keep using their helper.
+
+**If setup is unavailable:** inspect `docker compose ps updater` and `docker compose logs updater`. A helper outage before opt-in does not prevent normal use; once enabled, Hub gates writes if it cannot verify the maintenance state. Preflight refuses unsupported image pins, missing rollback images, or a mismatch with the running Compose files. Apply pending site configuration using the original Compose command before retrying. Keep site settings in `.env` and the active Compose files instead of transient shell exports. Sites requiring private registry credentials in the helper must provision those credentials separately or upgrade manually.
+
+For a bundled helper, the update journal is in the `update-state` volume (`/var/lib/driver-hub-update/last.json` inside `updater`). After a failed update, read **About** for the outcome. If automatic recovery cannot be verified, restore the previous image and data as appropriate, then archive the journal before restarting the helper. `docker compose down -v` deletes the project volumes.
+
+To return a **migrated** installation to manual updates, wait for any update to finish, remove `DRIVER_HUB_UPDATE_SOCKET` from the manager environment, set `DRIVER_HUB_UPDATER_REPLICAS=0` in `.env`, and run the original `docker compose up -d` command. To re-enable the helper on a **new** installation, remove the zero-replica setting and run `docker compose up -d` again.
+
+#### Alternative: independently managed systemd helper
 
 The manager checks the **Driver Hub** release feed on demand, cached for six hours. **About → Check now** refreshes at most once a minute. Administrators see the *new version's* notes inside the application; **Ignore** hides that version for that administrator only. A development build does not pretend to be a released version. Notifications work without a host updater. Offline installations can continue to use the manual procedure.
 

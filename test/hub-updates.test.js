@@ -68,3 +68,32 @@ test('persistent pin preserves site settings rather than replacing Compose or .e
   assert.equal(withPin('A=B\n',previous),`A=B\nDRIVER_HUB_IMAGE=${previous}\n`);
   assert.throws(()=>withPin('DRIVER_HUB_IMAGE=a\nDRIVER_HUB_IMAGE=b',previous));
 });
+
+test('bundled updater requires successful site opt-in even after a manager restart', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'hub-opt-in-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let reachable = false, ready = false, starts = 0;
+  const options = { root, version: installed, socket: 'fixture', optIn: true, lookup: async () => release,
+    host: async (_socket, path) => {
+      if (!reachable) throw Error('offline');
+      if (path === '/preflight') return ready ? { ready } : { problem: 'Missing rollback image' };
+      if (path === '/update') starts++;
+      return { phase: 'idle' };
+    } };
+  const updates = new HubUpdates(options);
+  assert.equal((await updates.status('a')).updater, 'unreachable');
+  assert.equal(await updates.write(() => 'ok'), 'ok');
+  reachable = true;
+  assert.equal((await updates.status('a')).updater, 'available');
+  await assert.rejects(updates.enable(), /Missing rollback image/);
+  await assert.rejects(updates.start(version), /Enable one-click/);
+  ready = true;
+  await updates.enable();
+  assert.equal(starts, 0);
+  const restarted = new HubUpdates(options);
+  assert.equal((await restarted.status('b')).managed, true);
+  await restarted.start(version);
+  assert.equal(starts, 1);
+  reachable = false;
+  await assert.rejects(restarted.write(() => assert.fail()), /unavailable/);
+});

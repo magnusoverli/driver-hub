@@ -37,15 +37,14 @@ test('the command palette opens from the keyboard and navigates', async ({ page 
 test('every section deep-links, and unknown addresses get a not-found page', async ({ page }) => {
 	await signIn(page, ADMIN);
 	const sections: [string, string][] = [
-		['/', 'Overview'],
-		['/deployments', 'Deployments'],
+		['/settings', 'Site setup'],
 		['/catalog', 'Catalog'],
-		['/activity', 'Activity'],
+		['/activity', 'Download history'],
 		['/settings/nomad', 'Nomad cluster'],
 		['/settings/videoipath', 'VideoIPath'],
 		['/settings/users', 'Users'],
 		['/settings/api-tokens', 'API tokens'],
-		['/settings/manager', 'Manager']
+		['/settings/advanced', 'Advanced']
 	];
 	for (const [path, heading] of sections) {
 		await page.goto(path);
@@ -56,14 +55,14 @@ test('every section deep-links, and unknown addresses get a not-found page', asy
 	await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
 });
 
-test('the overview reports what the site still needs', async ({ page }) => {
+test('an unconfigured site opens setup and links to the missing connection', async ({ page }) => {
 	await signIn(page, ADMIN);
+	await expect(page).toHaveURL('/settings');
 	const readiness = page.getByRole('region', { name: 'Site readiness' });
 	await expect(readiness.getByText('No cluster address is configured yet.')).toBeVisible();
 	await expect(
 		readiness.getByText('Starts automatically when you save the Nomad connection.')
 	).toBeVisible();
-	await expect(page.getByText('Setup needs attention (3)')).toBeVisible();
 	await readiness.getByRole('link', { name: 'Open settings' }).first().click();
 	await expect(page).toHaveURL('/settings/nomad');
 });
@@ -83,7 +82,7 @@ test('on a narrow screen the navigation opens from a menu and closes after choos
 	expect(width).toBeLessThanOrEqual(420);
 });
 
-test('running downloads and builds are counted beside Activity on every page', async ({ page }) => {
+test('running downloads and builds are counted beside Catalog', async ({ page }) => {
 	await page.route('**/api/v1/operations', (route) =>
 		route.fulfill({
 			json: {
@@ -100,5 +99,5 @@ test('running downloads and builds are counted beside Activity on every page', a
 		})
 	);
 	await signIn(page, ADMIN, '/settings/users');
-	await expect(page.getByRole('link', { name: 'Activity 1 running' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Catalog 1 running' })).toBeVisible();
 });

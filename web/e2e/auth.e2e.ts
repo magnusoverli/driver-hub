@@ -30,7 +30,7 @@ test('refused credentials get one message that reveals nothing about the account
 });
 
 test('signing out returns to the sign-in page and protects the app again', async ({ page }) => {
-	await signIn(page, ADMIN, '/deployments');
+	await signIn(page, ADMIN, '/catalog');
 	await openAccountMenu(page);
 	await page.getByRole('menuitem', { name: 'Sign out' }).click();
 	await expect(page).toHaveURL(/\/login/);

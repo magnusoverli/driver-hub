@@ -18,7 +18,7 @@ On a fresh installation, open [http://localhost:8080](http://localhost:8080) on 
 
 ## Deploy with Docker Compose
 
-Administrators can check **About → Driver Hub updates**, read the newer release’s notes in the app, or ignore that version. To enable one-click verified updates and rollback for a Linux Compose installation, [set up the optional host updater](OPERATIONS.md#optional-managed-updates-from-about).
+On the official Linux Compose installation, open **About → Enable one-click updates** as an administrator. Hub checks that it can update and roll back; it only installs a release after you choose **Update**. The bundled `updater` service has privileged access to the host Docker socket and installation directory. The web manager has neither mount. For manual-only updates, set `DRIVER_HUB_UPDATER_REPLICAS=0` in `.env` **before** starting Compose. [Existing installations and troubleshooting](OPERATIONS.md#managed-updates-from-about).
 
 The standard installation is **Docker Compose**. The release image includes the manager, web app, Nomad image-service package, Docker CLI and Buildx. Compose starts a dedicated rootless BuildKit worker alongside the manager. **Driver source builds are off by default**; an administrator can turn them on under **Settings → Advanced**, without rebuilding Hub or exposing the host Docker socket.
 

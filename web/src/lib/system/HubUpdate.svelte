@@ -22,6 +22,8 @@
 		busy = $state(false),
 		problem = $state('');
 	let reviewed = $state('');
+	const installCommand =
+		'curl -fLO https://github.com/magnusoverli/driver-hub/releases/latest/download/install-updater.py && python3 install-updater.py';
 	const watchKey = $derived(`hub-update:${session.operator?.username}`);
 	$effect(() => {
 		const saved = sessionStorage.getItem(watchKey);
@@ -50,12 +52,14 @@
 		failed: m.update_failed,
 		succeeded: m.update_verified
 	};
-	async function act(action: 'ignore' | 'start' | 'check') {
+	async function act(action: 'ignore' | 'start' | 'check' | 'enable') {
 		busy = true;
 		problem = '';
 		const params = { header: { 'X-Driver-Hub-Request': '1' as const } };
 		try {
-			if (action === 'check')
+			if (action === 'enable')
+				client.setQueryData(key, await unwrap(api.POST('/hub-updates/enable', { params })));
+			else if (action === 'check')
 				client.setQueryData(key, await unwrap(api.POST('/hub-updates/check', { params })));
 			else {
 				const version = action === 'start' ? reviewed : release?.version;
@@ -107,6 +111,34 @@
 	</Callout>
 {/if}
 {#if problem}<Callout tone="warn" live>{problem}</Callout>{/if}
+{#if data && (about || visible) && !pending}
+	{#if data.updater === 'available'}
+		<Callout title={m.update_setup_title()}>
+			<p>{m.update_setup_hint()}</p>
+			<Button size="sm" {busy} onclick={() => act('enable')}>{m.update_enable()}</Button>
+		</Callout>
+	{:else if data.updater === 'unreachable'}
+		<Callout tone="warn" title={m.update_helper_unreachable()}>
+			{m.update_helper_check()}
+		</Callout>
+	{:else if data.updater === 'manual'}
+		<Callout title={m.update_manual_title()}>
+			<details>
+				<summary>{m.update_setup_guide()}</summary>
+				<p>{m.update_setup_reenable()}</p>
+				<p>{m.update_setup_existing()}</p>
+				<pre><code>{installCommand}</code></pre>
+				<a
+					href="https://github.com/magnusoverli/driver-hub/blob/main/OPERATIONS.md#managed-updates-from-about"
+				>
+					{m.update_setup_docs()}
+				</a>
+			</details>
+		</Callout>
+	{:else if about && data.managed}
+		<p>{m.update_enabled()}</p>
+	{/if}
+{/if}
 {#if visible && release && !pending}
 	<Callout title={m.update_available({ version: release.version })}>
 		<details>
@@ -116,7 +148,7 @@
 		</details>
 		{#if data?.checkError}<p>{m.update_unavailable()}</p>
 		{:else if release.readiness === 'publishing'}<p>{m.update_publishing()}</p>
-		{:else if !data?.managed || release.readiness === 'manual'}<p>{m.update_manual()}</p>{/if}
+		{:else if release.readiness === 'manual'}<p>{m.update_manual()}</p>{/if}
 		<div class="actions">
 			{#if data?.ignored !== release.version}<Button
 					size="sm"
@@ -125,21 +157,21 @@
 				>
 					{m.update_ignore()}
 				</Button>{/if}
-			<Button
-				size="sm"
-				variant="primary"
-				disabled={busy ||
-					data?.checkError ||
-					!data?.managed ||
-					release.readiness !== 'ready' ||
-					op?.phase === 'recoveryRequired'}
-				onclick={() => {
-					reviewed = release.version;
-					dialog = true;
-				}}
-			>
-				{m.update_button()}
-			</Button>
+			{#if data?.managed}<Button
+					size="sm"
+					variant="primary"
+					disabled={busy ||
+						data?.checkError ||
+						!data?.managed ||
+						release.readiness !== 'ready' ||
+						op?.phase === 'recoveryRequired'}
+					onclick={() => {
+						reviewed = release.version;
+						dialog = true;
+					}}
+				>
+					{m.update_button()}
+				</Button>{/if}
 		</div>
 	</Callout>
 {/if}
@@ -177,5 +209,9 @@
 		cursor: pointer;
 		font-weight: var(--weight-semibold);
 		padding-block: var(--space-2);
+	}
+	pre {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 	}
 </style>
