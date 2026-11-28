@@ -116,7 +116,7 @@ Also pictured: [a failing device in dark mode](docs/screenshots/device-dark.png)
 | **Start requested** | Hub asked Nomad to run one instance. |
 | **Running** | Nomad reports the driver running on a client. Scheduler evaluations under **Diagnostics** explain when it cannot place one. |
 | **Connected** | A recent successful control check on the current allocation reports communication with VideoIPath and the device. Without a declared check, this is not observable. |
-| **Approved in VideoIPath** | Approval happens in VideoIPath. Hub never marks it as verified; the device page shows the node ID to look for. |
+| **Added to VideoIPath** | An optional site Inventory reader checks the SPEC‑23 node ID against configured devices, even when the driver is stopped. The device page shows the reason if Hub cannot verify it. |
 
 **Image availability** is a separate site-level check. Setting up a device publishes the verified OCI image. Each eligible client runs an image service, and its drivers pull from `127.0.0.1:5480`. With the manager offline, an existing service can serve its own copy or fetch from a peer that has the image. See [image distribution and readiness](OPERATIONS.md#image-distribution) for package upgrades, port requirements and troubleshooting.
 

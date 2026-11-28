@@ -3,6 +3,7 @@
 	import type { CommunicationEvidence } from './queries';
 	import { HOPS, statusPath, type Hop, type HopState, type StatusInput } from './status-path';
 	import { hopExplanations } from './view';
+	import { formatTimestamp } from '#lib/time/format.js';
 
 	type Props = { input: StatusInput & { communicationEvidence: CommunicationEvidence } };
 
@@ -34,14 +35,19 @@
 				<p class="heading">
 					<span class="hop">{hopLabel[hop]()}</span>
 					<span class="state">
-						{hop === 'approval'
-							? m.device_status_manual()
+						{hop === 'approval' && path.approval === 'pending'
+							? m.inventory_not_added()
 							: hop === 'control' && input.communicationEvidence.reason === 'no_control_check'
 								? m.control_not_provided()
 								: stateLabel[path[hop]]()}
 					</span>
 				</p>
 				<p class="explanation">{explanations[hop]}</p>
+				{#if hop === 'approval' && input.approvalEvidence?.observedAt}
+					<p class="explanation">
+						{m.inventory_observed({ time: formatTimestamp(input.approvalEvidence.observedAt) })}
+					</p>
+				{/if}
 			</div>
 		</li>
 	{/each}

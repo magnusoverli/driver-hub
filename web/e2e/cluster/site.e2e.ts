@@ -57,7 +57,7 @@ test('per-device tokens are added to a pool, and assignments show which device h
 	page
 }) => {
 	await signIn(page, ADMIN, '/settings/videoipath');
-	const form = page.getByRole('region', { name: 'Change the target' });
+	const form = page.locator('form').filter({ has: page.getByLabel('VideoIPath address') });
 	await form.getByLabel('VideoIPath address').fill('vip.site.example');
 	await expect(form.getByLabel('Use TLS (secure WebSocket)')).toBeChecked();
 	await form.getByLabel('Use TLS (secure WebSocket)').uncheck();
@@ -71,6 +71,8 @@ test('per-device tokens are added to a pool, and assignments show which device h
 	const tokens = Array.from({ length: 3 }, (_, i) => `e2e-token-${Date.now()}-${i}`);
 	await form.getByLabel(/^Tokens/).fill(`${tokens.join('\n')}\n${tokens[0]}`);
 	await expect(form.getByText('3 token(s) to add.')).toBeVisible();
+	await form.getByLabel('Reader username').fill('test-reader');
+	await form.getByLabel('Reader password').fill('test-reader-credential');
 	await page.route('**/api/v1/site/videoipath/check', (route) =>
 		route.fulfill({
 			json: {
@@ -82,10 +84,14 @@ test('per-device tokens are added to a pool, and assignments show which device h
 	);
 	await form.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(form.getByText('VideoIPath settings saved. Tokens added: 3.')).toBeVisible();
-	const current = page.getByRole('region', { name: 'Current target' });
+	const current = form.getByRole('region', { name: 'Connection', exact: true });
 	await expect(current.getByRole('status')).toContainText(/could not reach|timed out/);
 	await expect(current).toContainText('wss://vip.site.example/x-driver/v1');
-	await expect(current).toContainText(/\d+ unused, \d+ assigned/);
+	await expect(form.getByRole('region', { name: 'Driver tokens' })).toContainText(
+		/\d+ unused, \d+ assigned/
+	);
+	await expect(form.getByLabel('Reader username')).toHaveValue('test-reader');
+	await expect(form.getByLabel('Reader password')).toHaveValue('');
 	// Saving again with nothing new is not offered.
 	await expect(form.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 

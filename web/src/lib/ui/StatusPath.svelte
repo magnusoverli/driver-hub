@@ -22,7 +22,7 @@
 	const description = $derived(
 		HOPS.map(
 			(hop) =>
-				`${hopLabel[hop]()}: ${hop === 'approval' ? m.device_status_manual() : stateLabel[path[hop]]()}`
+				`${hopLabel[hop]()}: ${hop === 'approval' && path[hop] === 'pending' ? m.inventory_not_added() : stateLabel[path[hop]]()}`
 		).join(', ')
 	);
 </script>

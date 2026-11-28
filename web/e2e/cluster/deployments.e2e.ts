@@ -39,7 +39,7 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 		}
 	]);
 	await signIn(page, ADMIN, '/deployments');
-	const rows = page.getByRole('table', { name: 'Deployments' }).getByRole('row');
+	const rows = page.getByRole('table', { name: 'Devices' }).getByRole('row');
 	await expect(rows).toHaveCount(7);
 
 	const row = (name: string | RegExp) => page.getByRole('row', { name });
@@ -52,38 +52,40 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	await expect(row(/Edit suite meter/)).toContainText('Replaces external driver');
 	await expect(row(/Unnamed device/)).toContainText('Stopped');
 	await expect(row(/Studio 3 meter/).getByRole('img')).toHaveAccessibleName(
-		'Requested: verified, Allocation: verified, Control: verified, VideoIPath device status: Check in Inspect → Devices'
+		'Requested: verified, Allocation: verified, Control: verified, Added to VideoIPath: not observable'
 	);
 
 	await page.getByRole('radio', { name: /Needs attention/ }).click();
 	await expect(rows).toHaveCount(3);
-	await expect(page).toHaveURL('/deployments?show=attention');
-	await page.getByLabel('Filter deployments').fill('truck');
+	await expect(page).toHaveURL('/?show=attention');
+	await page.getByLabel('Filter devices').fill('truck');
 	await expect(rows).toHaveCount(2);
 	await expect(page.getByText('Showing 1 of 6')).toBeVisible();
 
 	await page.reload();
-	await expect(page.getByLabel('Filter deployments')).toHaveValue('truck');
+	await expect(page.getByLabel('Filter devices')).toHaveValue('truck');
 	await expect(page.getByRole('radio', { name: /Needs attention/ })).toBeChecked();
-	await page.getByLabel('Filter deployments').fill('no such device');
-	await page.getByRole('button', { name: 'Show all deployments' }).click();
+	await page.getByLabel('Filter devices').fill('no such device');
+	await page.getByRole('button', { name: 'Show all devices' }).click();
 	await expect(rows).toHaveCount(7);
-	await expect(page).toHaveURL('/deployments');
+	await expect(page).toHaveURL('/');
 });
 
 test('a device explains each step to control and shows its Nomad history', async ({ page }) => {
 	await signIn(page, ADMIN, '/deployments');
 	await page.getByRole('link', { name: 'Rack B gateway' }).click();
-	await expect(page).toHaveURL(detail(gateway.nodeId));
+	await expect(page).toHaveURL(`/devices/${gateway.nodeId}`);
 	await expect(page.getByRole('heading', { level: 1, name: 'Rack B gateway' })).toBeVisible();
 
-	const status = statusOf(page);
-	await page.getByText('Diagnostics, configuration and device details').click();
+	await page
+		.getByText('Diagnostics: status in detail, allocations, versions and scheduling')
+		.click();
+	const status = page.getByRole('region', { name: 'Status in detail' });
 	await expect(status).toContainText(/Placed on nomad-client-\d, but not running yet \(pending\)/);
 	await expect(status).toContainText('No control check provided');
-	const deviceStatus = status.getByRole('listitem').filter({ hasText: 'VideoIPath device status' });
-	await expect(deviceStatus).toContainText('Check in Inspect → Devices');
-	await expect(deviceStatus).toContainText(gateway.nodeId);
+	const deviceStatus = status.getByRole('listitem').filter({ hasText: 'Added to VideoIPath' });
+	await expect(deviceStatus).toContainText('Could not verify');
+	await expect(page.getByText(gateway.nodeId, { exact: true }).first()).toBeVisible();
 	const allocation = page.getByRole('table', { name: 'Allocations' }).getByRole('row').nth(1);
 	const allocationId = await allocation.locator('code').getAttribute('title');
 	await expect(allocation.getByRole('link', { name: 'Nomad logs' })).toHaveAttribute(

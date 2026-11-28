@@ -56,7 +56,7 @@ The top bar's site-health indicator, **Settings → Site setup**, **Settings →
 
 ## Design
 
-The "Slate" direction: cool neutrals, teal accent, soft card surfaces, Hanken Grotesk with DM Mono for identifiers, light and dark themes from one set of `light-dark()` tokens. Status uses blue for verified and orange for failed (they differ in lightness, not only hue) and always pairs colour with shape and text. The four-part status path shows start requested, running, connected and approved in VideoIPath; approval lives in VideoIPath and is never shown as verified.
+The "Slate" direction: cool neutrals, teal accent, soft card surfaces, Hanken Grotesk with DM Mono for identifiers, light and dark themes from one set of `light-dark()` tokens. Status uses blue for verified and orange for failed (they differ in lightness, not only hue) and always pairs colour with shape and text. The four-part status path shows start requested, running, connected and added to VideoIPath Inventory. Inventory membership and driver-reported connectivity have independent evidence and expiry times.
 
 Each page holds what serves its own job. Devices shows device status only; site problems appear in the top bar and on Site setup, and on a device only when they can be why it does not start. Nomad internals such as the pinned image, job and revision are under a device's **Diagnostics**.
 

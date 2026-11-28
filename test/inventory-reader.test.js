@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { Deployments } from '../src/deployments.js';
+import { InventoryReader } from '../src/inventory-reader.js';
+
+// Sanitized projection from 2026.4.0 a63513d27299fbe111257fadf1b096fb1fed2c6d.
+// UUIDs, account and revisions are substituted; discovery-only and lifecycle states are simulated.
+const fixture = JSON.parse(await readFile(new URL('./fixtures/spec23-inventory.json', import.meta.url)));
+const records = fixture.data.config.devman.driverConfig._items;
+const nodeId = records[1].config.customSettings['com.nevion.spec23.node_id'];
+const profile = { id: 'lab', url: 'wss://inventory.test/x-driver/v1', mode: 'per-device' };
+const reader = { username: 'inventory-reader', password: 'reader-fixture' };
+
+function lab() {
+  const site = { state: { videoipath: { ...profile, reader } } };
+  const state = { rows: [records[0]], calls: [], authorized: true, valid: true, time: Date.now() };
+  const service = new InventoryReader(site, async (url, options) => {
+    state.calls.push(url);
+    if (url.pathname === '/api/_session') {
+      return { json: { ok: state.valid }, cookies: ['VipathSession=fixture; Secure', 'XSRF-TOKEN=fixture'] };
+    }
+    assert.equal(options.headers.cookie, 'VipathSession=fixture; XSRF-TOKEN=fixture');
+    const wrap = data => ({ json: { header: fixture.header, data } });
+    if (url.pathname.endsWith('/about/version')) return wrap({ status: { system: { about: { version: '2026.4.0' } } } });
+    if (url.pathname === '/api/getCurrentUser') {
+      assert.equal(options.headers['X-XSRF-TOKEN'], 'fixture');
+      return wrap({ user: { name: reader.username, isAdmin: false,
+        permissions: { type: 'adhoc', permissions: { global: { roleIds: state.authorized ? ['device_access'] : [] } } } } });
+    }
+    if (url.pathname.endsWith('/device/verbs/*')) return wrap({ config: { security: { users: { roles: {
+      _items: [{ _id: 'device_access', permissions: { byResourceType: { device: { verbs: ['read'] } } } }]
+    } } } } });
+    const collection = _items => wrap({ config: { devman: { driverConfig: { _items } } } });
+    if (url.pathname.endsWith('*/config/driver/name')) return collection(state.rows.map(({ _id, _rev }) =>
+      ({ _id, _rev, config: { driver: { name: 'spec23' } } })));
+    assert.ok(url.pathname.endsWith("/*%20where%20config.driver.name='spec23'/config/customSettings/com.nevion.spec23.node_id"));
+    return collection(state.projected ?? state.rows);
+  }, () => state.time);
+  return { state, site, service, observe: () => service.observe(profile, nodeId) };
+}
+
+test('Inventory membership follows configuration across discovery, connection, stop and removal', async () => {
+  const { state, service } = lab();
+  const job = { ID: `driverhub-${nodeId}`, Version: 1,
+    Meta: { spec: JSON.stringify({ nodeId, driverId: 'meter', version: '1.0.0', settings: {}, videoIPath: profile }) },
+    TaskGroups: [{ Count: 1, Tasks: [{ Services: [{}] }] }] };
+  const deployments = new Deployments({ inventory: service, nomad: { checks: async () => ({
+    check: { Check: 'driver-communication', Task: 'driver', Status: 'success', Timestamp: Math.floor(Date.now() / 1000) }
+  }) } });
+  let allocations = [];
+  const check = async (communication, approval) => {
+    state.time += 10_000;
+    const row = await deployments.observe(job, allocations);
+    assert.equal(row.communication, communication);
+    assert.equal(row.approval, approval);
+    assert.equal(Date.parse(row.approvalEvidence.observedAt), state.time);
+  };
+  await check('unknown', 'not-added');
+  allocations = [{ ID: 'current', JobVersion: 1, ClientStatus: 'running', DesiredStatus: 'run' }];
+  await check('driver-reports-connected', 'not-added');
+  state.rows = records;
+  await check('driver-reports-connected', 'verified');
+  state.authorized = false;
+  await check('driver-reports-connected', 'unknown');
+  state.authorized = true;
+  job.TaskGroups[0].Count = 0;
+  await check('unknown', 'verified');
+  state.rows = [];
+  await check('unknown', 'not-added');
+});
+
+test('one refresh for concurrent readers; credentials, missing profiles and different sites fence results', async () => {
+  const { state, site, service, observe } = lab();
+  state.rows = records;
+  const results = await Promise.all(Array.from({ length: 40 }, observe));
+  assert.ok(results.every(result => result.approval === 'verified'));
+  assert.equal(state.calls.filter(url => url.pathname.endsWith('/config/driver/name')).length, 1);
+  assert.equal((await service.observe(undefined, nodeId)).approval, 'unknown');
+  const other = { ...profile, url: 'wss://other.test/x-driver/v1' };
+  assert.equal((await service.observe(other, nodeId)).approval, 'unknown');
+  site.state.videoipath = { ...other, reader: { ...reader } };
+  state.rows = [];
+  assert.equal((await service.observe(other, nodeId)).approval, 'not-added');
+  assert.equal((await observe()).approval, 'unknown');
+  assert.equal(state.calls.at(-1).hostname, 'other.test');
+  site.state.videoipath.reader = { ...reader, password: 'expired' };
+  state.valid = false;
+  assert.equal((await service.observe(other, nodeId)).approvalEvidence.reason, 'authentication_failed');
+});
+
+test('reject incomplete projections, duplicate UUIDs and restricted visibility', async () => {
+  const { state, observe } = lab();
+  state.rows = records;
+  for (const projected of [[], records.slice(0, 1), [{ ...records[1], _rev: 'changed' }], [{}]]) {
+    state.time += 10_000;
+    state.projected = projected;
+    assert.equal((await observe()).approvalEvidence.reason, 'invalid_response');
+  }
+  state.projected = undefined;
+  state.time += 10_000;
+  state.rows = [records[1], { ...records[1], _id: 'duplicate' }];
+  assert.equal((await observe()).approvalEvidence.reason, 'duplicate_match');
+  state.time += 10_000;
+  state.rows = [];
+  state.authorized = false;
+  assert.equal((await observe()).approvalEvidence.reason, 'insufficient_visibility');
+});

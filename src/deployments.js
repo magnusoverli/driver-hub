@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { expect, RequestError } from './errors.js';
 import { createJob } from './job.js';
 import { withSiteTrust } from './videoipath-trust.js';
+import { approvalResult } from './inventory-reader.js';
 import { imageKey } from './images.js';
 import { parseTag } from './release.js';
 import { placementIssues, requireSecureNomad } from './nomad.js';
@@ -93,9 +94,9 @@ export class Deployments {
 
   // `imageArchitectures`: client architectures Hub's image service runs on; unset, any the image has.
   constructor({ nomad, store, images, registry, datacenters, site, profile, labels, nomadUi, sharedWriters,
-    imageArchitectures }) {
+    imageArchitectures, inventory }) {
     Object.assign(this, { nomad, store, images, registry, datacenters, site, profile, labels, nomadUi, sharedWriters,
-      imageArchitectures });
+      imageArchitectures, inventory });
   }
 
   label(nodeId) { return this.labels?.get(nodeId) ?? null; }
@@ -117,11 +118,13 @@ export class Deployments {
 
   // Requested state and verifiable evidence, shared by the list overview and the detail view.
   async observe(job, allocations) {
-    const evidence = await controlEvidence(this.nomad, job, allocations);
+    const { spec } = metadata(job);
+    const [evidence, approval] = await Promise.all([controlEvidence(this.nomad, job, allocations),
+      this.inventory?.observe(spec.videoIPath, spec.nodeId) ?? approvalResult('unknown', 'reader_not_configured')]);
     return {
       requested: running(job) ? 'running' : 'stopped',
       requiresOriginalStopped: job.Meta.migrated === 'true',
-      communication: evidence.state, communicationEvidence: evidence, approval: 'unknown'
+      communication: evidence.state, communicationEvidence: evidence, ...approval
     };
   }
 
@@ -134,7 +137,8 @@ export class Deployments {
       if (!uuidPattern.test(nodeId)) return null;
       const row = { nodeId, driverId: 'unknown', version: 'unknown', label: this.label(nodeId), status: stub.Status, revision: stub.JobModifyIndex };
       const unavailable = reason => ({ ...row, requested: null, requiresOriginalStopped: stub.Meta.migrated === 'true',
-        communication: 'unknown', communicationEvidence: { state: 'unknown', reason }, approval: 'unknown', allocation: null });
+        communication: 'unknown', communicationEvidence: { state: 'unknown', reason },
+        ...approvalResult('unknown', reason), allocation: null });
       try {
         const { spec } = metadata(stub);
         Object.assign(row, { driverId: spec.driverId, version: spec.version });
@@ -150,6 +154,9 @@ export class Deployments {
         throw error;
       }
     }).then(rows => rows.filter(Boolean).map(row => {
+      const approvalAt = row.approvalEvidence.observedAt;
+      if (approvalAt && Date.now() - Date.parse(approvalAt) >= 30000)
+        Object.assign(row, approvalResult('unknown', 'stale_observation', approvalAt));
       const at = row.communicationEvidence.observedAt;
       if (at && Date.now() - Date.parse(at) >= 30000)
         return { ...row, communication: 'unknown', communicationEvidence: { state: 'unknown', reason: 'stale_observation' } };

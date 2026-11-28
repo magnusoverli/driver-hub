@@ -234,7 +234,14 @@ export function hopExplanations(input: HopInput): Record<Hop, string> {
 					: m.hop_requested_unknown(),
 		allocation: allocationText,
 		control: evidenceText(communicationEvidence),
-		approval: m.hop_approval()
+		approval:
+			input.approval === 'verified'
+				? m.inventory_match()
+				: input.approval === 'not-added'
+					? m.inventory_absent()
+					: m.hop_approval({
+							reason: (input.approvalEvidence?.reason ?? 'unknown').replaceAll('_', ' ')
+						})
 	};
 }
 

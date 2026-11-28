@@ -1,10 +1,7 @@
-import type { DeploymentSummary } from './queries';
-import { freshStatus, OBSERVATION_TTL_MS } from './status-path';
+import { freshStatus, OBSERVATION_TTL_MS, type Observations } from './status-path';
 
 /** Recheck cached evidence only when the data changes or the next observation expires. */
-export function freshObservations<
-	T extends Pick<DeploymentSummary, 'communication' | 'communicationEvidence'>
->(read: () => T[]) {
+export function freshObservations<T extends Observations>(read: () => T[]) {
 	let expiry = $state(0);
 	const rows = $derived.by(() => {
 		const now = Math.max(Date.now(), expiry);
@@ -13,6 +10,9 @@ export function freshObservations<
 	$effect(() => {
 		let next = Infinity;
 		for (const row of rows) {
+			if (row.approval !== 'unknown' && row.approvalEvidence?.observedAt) {
+				next = Math.min(next, Date.parse(row.approvalEvidence.observedAt) + OBSERVATION_TTL_MS);
+			}
 			if (row.communication !== 'unknown' && row.communicationEvidence.observedAt) {
 				next = Math.min(
 					next,

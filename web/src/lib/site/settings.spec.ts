@@ -30,6 +30,7 @@ const site: Site = {
 	videoipath: {
 		url: null,
 		tokenMode: 'per-device',
+		inventoryReaderUsername: null,
 		tokenConfigured: false,
 		assignments: [],
 		availableTokens: null,

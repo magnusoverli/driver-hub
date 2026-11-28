@@ -21,6 +21,7 @@ import { ImageDistribution, packageRoute, readPackages } from './image-distribut
 import { imageHandler } from './distribution.js';
 import { dockerHostFor } from './host-route.js';
 import { HubUpdates } from './hub-updates.js';
+import { InventoryReader } from './inventory-reader.js';
 
 // Only what the manager needs before its web interface exists comes from the environment.
 // Everything else is saved in the site settings and changed in the web interface.
@@ -35,7 +36,7 @@ const imports = await Imports.open(store);
 const web = await WebApp.open(environment.webDir);
 const site = await Site.open(environment.siteDir, {},
   { keyFile: environment.siteKeyFile, buildsAvailable: await buildxAvailable() });
-const deploymentServices = { store, images: new Images(environment.imagesDir),
+const deploymentServices = { store, inventory: new InventoryReader(site), images: new Images(environment.imagesDir),
   labels: await DeploymentLabels.open(join(dataDir, 'labels')) };
 const localUsers = await LocalUsers.open(join(dataDir, 'auth'));
 const apiTokens = await ApiTokens.open(join(dataDir, 'auth'));

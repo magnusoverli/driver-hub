@@ -23,7 +23,8 @@
 	};
 
 	function state(hop: Hop): string {
-		if (hop === 'approval') return m.steps_approval_state();
+		if (hop === 'approval' && path.approval === 'pending') return m.inventory_not_added();
+		if (hop === 'approval' && path.approval === 'unknown') return m.steps_approval_state();
 		if (hop === 'control' && input.communicationEvidence?.reason === 'no_control_check') {
 			return m.control_not_provided();
 		}

@@ -82,6 +82,7 @@ test('deployment list reports labels, requested state, evidence and the current 
   assert.deepEqual(rows.get(ids[0]), {
     nodeId: ids[0], driverId: 'meter', version: '1.0.0', label: 'Studio 3 meter', status: 'running', revision: 43,
     requested: 'running', requiresOriginalStopped: false, communication: 'check-failed', approval: 'unknown',
+    approvalEvidence: { reason: 'reader_not_configured' },
     communicationEvidence: { state: 'check-failed', reason: 'fresh_observation', allocationId: 'current',
       observedAt: new Date(now * 1000).toISOString() },
     allocation: { id: 'current', host: 'client-3', desired: 'run', status: 'running', jobVersion: 3, taskState: 'running', restarts: 2 }

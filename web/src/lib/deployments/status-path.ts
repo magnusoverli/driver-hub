@@ -21,31 +21,52 @@ export type StatusPath = Record<Hop, HopState>;
 
 /** A cached observation expires even when a subsequent poll fails. */
 export const OBSERVATION_TTL_MS = 30_000;
-export function freshStatus<T extends Pick<Deployment, 'communication' | 'communicationEvidence'>>(
-	input: T,
-	now: number
-): T {
-	if (input.communication === 'unknown') return input;
-	const age = now - Date.parse(input.communicationEvidence.observedAt ?? '');
-	if (age >= 0 && age < OBSERVATION_TTL_MS) return input;
-	return {
-		...input,
-		communication: 'unknown',
-		communicationEvidence: { state: 'unknown', reason: 'stale_observation' }
+export type Observations = Pick<
+	Deployment,
+	'communication' | 'communicationEvidence' | 'approval' | 'approvalEvidence'
+>;
+export function freshStatus<T extends Observations>(input: T, now: number): T {
+	const fresh = (at?: string) => {
+		const age = now - Date.parse(at ?? '');
+		return age >= 0 && age < OBSERVATION_TTL_MS;
 	};
+	let result = input;
+	if (input.approval !== 'unknown' && !fresh(input.approvalEvidence?.observedAt)) {
+		result = {
+			...result,
+			approval: 'unknown',
+			approvalEvidence: { ...input.approvalEvidence, reason: 'stale_observation' }
+		};
+	}
+	if (input.communication !== 'unknown' && !fresh(input.communicationEvidence.observedAt))
+		result = {
+			...result,
+			communication: 'unknown',
+			communicationEvidence: { state: 'unknown', reason: 'stale_observation' }
+		};
+	return result;
 }
 
 /** What the status path is derived from, as both the list and the detail report it. */
-export type StatusInput = Pick<DeploymentSummary, 'requested' | 'allocation' | 'communication'>;
+export type StatusInput = Pick<
+	DeploymentSummary,
+	'requested' | 'allocation' | 'communication' | 'approval' | 'approvalEvidence'
+>;
 
 const failedClientStates = new Set(['failed', 'lost']);
 
 /**
  * Derives the status path from what the manager reports. A running allocation is not shown as
- * control, and approval lives in VideoIPath, so Hub never reports it as verified.
+ * control. Inventory membership is independent of the allocation and communication.
  */
-export function statusPath({ requested, allocation, communication }: StatusInput): StatusPath {
-	const approval: HopState = 'unknown';
+export function statusPath({
+	requested,
+	allocation,
+	communication,
+	approval: membership
+}: StatusInput): StatusPath {
+	const approval: HopState =
+		membership === 'verified' ? 'verified' : membership === 'not-added' ? 'pending' : 'unknown';
 	if (requested === null) {
 		return { requested: 'unknown', allocation: 'unknown', control: 'unknown', approval };
 	}
@@ -85,6 +106,8 @@ export function detailStatusInput(deployment: Deployment): StatusInput {
 	return {
 		requested: deployment.requested,
 		communication: deployment.communication,
+		approval: deployment.approval,
+		approvalEvidence: deployment.approvalEvidence,
 		allocation: currentAllocation(deployment.allocations)
 	};
 }

@@ -88,7 +88,7 @@ test('a saved VideoIPath endpoint can be checked without a Nomad cluster or driv
 		})
 	);
 	await signIn(page, ADMIN, '/settings/videoipath');
-	const current = page.getByRole('region', { name: 'Current target' });
+	const current = page.getByRole('region', { name: 'Connection', exact: true });
 	await expect(current).toContainText('Driver endpoint reachable');
 	await expect(current).toContainText('The saved driver token was not tested.');
 	missing = true;

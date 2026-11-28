@@ -22,6 +22,7 @@ const stopped: Deployment = {
 	previousVersion: null,
 	communication: 'unknown',
 	approval: 'unknown',
+	approvalEvidence: { reason: 'reader_not_configured' },
 	communicationEvidence: { state: 'unknown', reason: 'stopped' },
 	requested: 'stopped',
 	allocations: []

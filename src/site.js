@@ -41,7 +41,7 @@ const initialState = () => ({
 // The fields each part of the site settings accepts, besides the revision.
 const fields = {
   nomad: ['address', 'token', 'namespace', 'datacenters', 'plainHttp', 'distributionAddress'],
-  videoipath: ['address', 'token', 'tokenMode', 'tokens'],
+  videoipath: ['address', 'token', 'tokenMode', 'tokens', 'inventoryReader'],
   deployment: ['nomadUiOrigin', 'sharedWriters'],
   manager: ['buildsEnabled', 'timings']
 };
@@ -87,6 +87,18 @@ function videoProfile(old, input, url) {
     tokens.add(value);
   }
   return { mode, tokens: [...tokens], url, id: same && prior.url === url ? prior.id : randomUUID().replaceAll('-', '') };
+}
+
+function inventoryReader(input, prior, url) {
+  if (input === undefined) return prior?.url === url ? prior.reader : undefined;
+  if (input === null) return undefined;
+  expect(url.startsWith('wss://'), 'Inventory credentials require a secure VideoIPath endpoint');
+  expect(typeof input === 'object' && !Array.isArray(input) &&
+    Object.keys(input).every(k => ['username', 'password'].includes(k)) &&
+    typeof input.username === 'string' && /^[^\s\x00-\x1f]{1,128}$/u.test(input.username) &&
+    typeof input.password === 'string' && input.password.length > 0 && input.password.length <= 8192,
+  'Provide the Inventory reader username and password together');
+  return { username: input.username, password: input.password };
 }
 
 // Link publishes a completely written key without replacing a key won by another writer.
@@ -143,6 +155,7 @@ export class Site {
     deployment: { nomadUiOrigin: deployment.nomadUiOrigin, sharedWriters: deployment.sharedWriters },
     manager: { ...manager, buildsAvailable: this.buildsAvailable },
     videoipath: { url: videoipath?.url ?? null, tokenMode: videoipath?.mode ?? 'per-device',
+      inventoryReaderUsername: videoipath?.reader?.username ?? null,
       tokenConfigured: Boolean(videoipath?.token || tokens?.length),
       assignments: (tokens ?? []).map(tokenKey).filter(hash => used[hash]).map(hash => ({
         nodeId: used[hash], tokenFingerprint: hash
@@ -243,6 +256,8 @@ export class Site {
       }
     } else if (service === 'videoipath') {
       next.videoipath = videoProfile(old, input, address);
+      const reader = inventoryReader(input.inventoryReader, old.videoipath, address);
+      if (reader) next.videoipath.reader = reader;
       if (next.videoipath.mode === 'shared') next.used = { ...old.used, [tokenKey(next.videoipath.token)]: 'shared' };
     }
     await this.persist(next);

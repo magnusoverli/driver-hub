@@ -7,7 +7,7 @@
 	import { unwrap } from '#lib/api/client.js';
 	import type { ResponseBody } from '#lib/api/types.js';
 	import { ApiError } from '#lib/api/errors.js';
-	import { deploymentsQuery } from '#lib/deployments/queries.js';
+	import { deploymentKeys, deploymentsQuery } from '#lib/deployments/queries.js';
 	import { deviceName, shortId } from '#lib/deployments/view.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { siteProblem, type SiteProblem } from '#lib/site/problems.js';
@@ -55,6 +55,9 @@
 	let mode = $state<Mode>('per-device');
 	let tokens = $state('');
 	let sharedToken = $state('');
+	let readerUsername = $state('');
+	let readerPassword = $state('');
+	let removeReader = $state(false);
 	let revision = $state<number | null>(null);
 	let attempted = $state(false);
 	let busy = $state(false);
@@ -126,6 +129,9 @@
 		tls = !address || address.startsWith('wss://');
 		mode = settings.videoipath.tokenMode;
 		tokens = sharedToken = '';
+		readerUsername = settings.videoipath.inventoryReaderUsername ?? '';
+		readerPassword = '';
+		removeReader = false;
 		revision = settings.revision;
 		attempted = false;
 	}
@@ -161,8 +167,23 @@
 	const showTokenField = $derived(
 		!samePool || addingTokens || (current?.pool.length ?? 0) === 0 || newTokens.length > 0
 	);
+	const usernameChanged = $derived(
+		readerUsername.trim() !== (current?.inventoryReaderUsername ?? '')
+	);
+	const readerError = $derived(
+		attempted &&
+			secure &&
+			!removeReader &&
+			(usernameChanged || readerPassword !== '') &&
+			(!readerUsername.trim() || !readerPassword)
+			? m.inventory_reader_pair()
+			: null
+	);
 	const changed = $derived(
-		endpoint !== current?.url ||
+		removeReader ||
+			usernameChanged ||
+			readerPassword !== '' ||
+			endpoint !== current?.url ||
 			!samePool ||
 			(mode === 'per-device' ? newTokens.length > 0 : sharedToken.trim() !== '')
 	);
@@ -200,6 +221,9 @@
 		};
 		if (mode === 'per-device') body.tokens = newTokens;
 		else if (sharedToken.trim()) body.token = sharedToken.trim();
+		if (removeReader) body.inventoryReader = null;
+		else if (secure && readerPassword)
+			body.inventoryReader = { username: readerUsername.trim(), password: readerPassword };
 		return body;
 	}
 
@@ -207,7 +231,7 @@
 		event.preventDefault();
 		attempted = true;
 		problem = saved = null;
-		if (!endpoint || tokensError || sharedError || revision === null) return;
+		if (!endpoint || tokensError || sharedError || readerError || revision === null) return;
 		if (mode === 'per-device' && !samePool && newTokens.length === 0) return;
 		busy = true;
 		try {
@@ -218,6 +242,7 @@
 			const added = result.videoipath.pool.length - previousCount;
 			saved = added > 0 ? m.videoipath_saved_tokens({ count: added }) : m.videoipath_saved();
 			void queryClient.invalidateQueries({ queryKey: systemKeys.all });
+			void queryClient.invalidateQueries({ queryKey: deploymentKeys.all });
 			if (result.videoipath.url) await checkSavedTarget(result.videoipath.url);
 		} catch (error) {
 			problem = siteProblem(error);
@@ -412,6 +437,29 @@
 						{m.videoipath_new_pool_body()}
 					</Callout>
 				{/if}
+			</div>
+		</Card>
+
+		<Card title={m.inventory_reader_title()} description={m.inventory_reader_hint()}>
+			<div class="form">
+				<TextField
+					label={m.inventory_reader_user()}
+					bind:value={readerUsername}
+					autocomplete="off"
+					disabled={!secure || removeReader}
+					required={Boolean(readerPassword)}
+				/>
+				<TextField
+					label={m.inventory_reader_password()}
+					bind:value={readerPassword}
+					autocomplete="new-password"
+					type="password"
+					disabled={!secure || removeReader}
+					error={readerError}
+				/>
+				{#if current.inventoryReaderUsername}<Checkbox bind:checked={removeReader}>
+						{m.inventory_reader_clear()}
+					</Checkbox>{/if}
 			</div>
 		</Card>
 

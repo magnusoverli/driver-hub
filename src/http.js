@@ -370,8 +370,9 @@ export function createApi(catalog, store, services = {}) {
         // Never extend a check's validity by caching its response.
         let ttl = 1000;
         if (key === 'overview') for (const row of result) {
-          const at = row.communicationEvidence?.observedAt;
-          if (at) ttl = Math.min(ttl, Date.parse(at) + 30000 - Date.now());
+          for (const at of [row.communicationEvidence?.observedAt, row.approvalEvidence?.observedAt]) {
+            if (at) ttl = Math.min(ttl, Date.parse(at) + 30000 - Date.now());
+          }
         }
         entry.expires = Date.now() + ttl;
         return result;

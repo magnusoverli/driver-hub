@@ -30,6 +30,7 @@ const running: DeploymentSummary = {
 	communication: 'unknown',
 	communicationEvidence: { state: 'unknown', reason: 'no_control_check' },
 	approval: 'unknown',
+	approvalEvidence: { reason: 'reader_not_configured' },
 	allocation: { id: 'a', host: 'client-2', desired: 'run', status: 'running' }
 };
 
@@ -192,7 +193,7 @@ describe('evidence and hops', () => {
 			/an unknown client, but not running yet \(pending\)/
 		);
 		expect(hop({ requested: 'stopped' })).toMatch(/stopped/);
-		expect(hopExplanations(running).approval).toMatch(/does not read device status/);
+		expect(hopExplanations(running).approval).toMatch(/reader not configured/);
 	});
 });
 

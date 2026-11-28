@@ -64,6 +64,32 @@ test('API tokens are shown once, stored only as hashes, keep their role across r
   assert.equal((await ApiTokens.open(root)).list().length, 1);
 });
 
+test('Inventory credentials stay in encrypted site settings and are cleared on target change', async t => {
+  const root = await temporary(t);
+  const site = await Site.open(root);
+  const call = await serve(t, { site });
+  const put = (address, fields = {}) => call('PUT', '/site/videoipath', {
+    address, revision: site.state.revision, ...fields
+  });
+  const inventoryReader = { username: 'inventory-reader', password: 'reader-only-fixture' };
+  const address = 'wss://inventory.test/x-driver/v1';
+  assert.equal((await put(address.replace('wss:', 'ws:'), { inventoryReader })).status, 400);
+  const result = await put(address, { inventoryReader });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.videoipath.inventoryReaderUsername, inventoryReader.username);
+  assert.ok(!JSON.stringify(result.body).includes(inventoryReader.password));
+  assert.ok(!(await readFile(site.file)).includes(inventoryReader.password));
+  assert.deepEqual((await Site.open(root)).state.videoipath.reader, inventoryReader);
+  await put(address);
+  assert.deepEqual(site.state.videoipath.reader, inventoryReader);
+  assert.ok(!JSON.stringify(Deployments.forSite(site, {}).profile).includes(inventoryReader.username));
+  await put(address, { inventoryReader: null });
+  assert.equal(site.state.videoipath.reader, undefined);
+  await put(address, { inventoryReader });
+  await put('wss://another.test/x-driver/v1');
+  assert.equal(site.state.videoipath.reader, undefined);
+});
+
 test('deployment and manager settings are validated, saved with the site and used by deployments', async t => {
   const root = await temporary(t);
   const open = () => Site.open(root, {}, { client: () => ({ address: null, namespace: 'default' }) });

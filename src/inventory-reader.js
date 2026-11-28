@@ -1,0 +1,164 @@
+import { request } from 'node:https';
+import { withSiteTrust } from './videoipath-trust.js';
+import { uuidPattern } from './request-key.js';
+
+const identityKey = 'com.nevion.spec23.node_id';
+const dataPath = '/rest/v2/data/';
+const driverConfig = 'config/devman/driverConfig/';
+const configuredDrivers = `${driverConfig}*%20where%20config.driver.name='spec23'/config/customSettings/${identityKey}`;
+const rolePath = 'config/security/users/roles/device_access/permissions/byResourceType/device/verbs/*';
+const refreshMs = 10_000;
+const expiryMs = 30_000;
+
+class ObservationError extends Error {}
+function requireEvidence(condition, reason = 'invalid_response') {
+  if (!condition) throw new ObservationError(reason);
+}
+
+function inventoryRows(data) {
+  const collection = data?.config?.devman?.driverConfig;
+  requireEvidence(Array.isArray(collection?._items) && Object.keys(collection).length === 1);
+  return collection._items;
+}
+
+export function approvalResult(approval, reason, observedAt) {
+  return { approval, approvalEvidence: { reason, ...(observedAt && { observedAt }) } };
+}
+
+// Only the login POST and the fixed, read-only requests below use this transport.
+// Node HTTPS does not follow redirects. Never include a response body in an error.
+function exchange(url, { headers, body, ca, signal }) {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { method: body ? 'POST' : 'GET', headers, ca, signal,
+      rejectUnauthorized: true, agent: false }, res => {
+      let size = 0;
+      const chunks = [];
+      res.on('error', reject);
+      res.on('data', chunk => {
+        size += chunk.length;
+        if (size > 2 * 1024 * 1024) req.destroy(new ObservationError('response_too_large'));
+        else chunks.push(chunk);
+      });
+      res.on('end', () => {
+        try {
+          requireEvidence(res.statusCode !== 401, 'authentication_failed');
+          requireEvidence(res.statusCode !== 403, 'insufficient_visibility');
+          requireEvidence(res.statusCode === 200, 'inventory_unavailable');
+          resolve({ json: JSON.parse(Buffer.concat(chunks).toString()), cookies: res.headers['set-cookie'] ?? [] });
+        } catch (error) { reject(error); }
+      });
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+export class InventoryReader {
+  constructor(site, send = exchange, now = Date.now) {
+    Object.assign(this, { site, send, now });
+  }
+
+  async observe(profile, nodeId) {
+    const current = this.site.state.videoipath;
+    const unknown = reason => approvalResult('unknown', reason);
+    if (!current?.reader) {
+      this.context = null;
+      return unknown('reader_not_configured');
+    }
+    if (!profile || profile.url !== current.url) return unknown('target_mismatch');
+    if (!profile.url.startsWith('wss://')) return unknown('https_required');
+    try {
+      const { caBundle: ca } = await withSiteTrust({ url: current.url });
+      if (this.site.state.videoipath?.reader !== current.reader) return unknown('site_changed');
+      let ctx = this.context;
+      if (!ctx || ctx.reader !== current.reader || ctx.url !== current.url || ctx.ca !== ca) {
+        ctx = this.context = { reader: current.reader, url: current.url, ca,
+          origin: `https://${new URL(current.url).host}` };
+      }
+      if (!ctx.snapshot || this.now() < ctx.snapshot.time || this.now() - ctx.snapshot.time >= refreshMs) {
+        ctx.pending ??= this.refresh(ctx).then(snapshot => { ctx.snapshot = snapshot; }).finally(() => { ctx.pending = null; });
+        await ctx.pending;
+      }
+      if (ctx !== this.context || ctx.reader !== this.site.state.videoipath?.reader) return unknown('site_changed');
+      const { counts, reason, time } = ctx.snapshot;
+      const observedAt = new Date(time).toISOString();
+      if (reason) return approvalResult('unknown', reason, observedAt);
+      if (this.now() < time || this.now() - time >= expiryMs) return approvalResult('unknown', 'stale_observation', observedAt);
+      const count = counts.get(nodeId) ?? 0;
+      if (count > 1) return approvalResult('unknown', 'duplicate_match', observedAt);
+      return count ? approvalResult('verified', 'inventory_match', observedAt)
+        : approvalResult('not-added', 'no_inventory_match', observedAt);
+    } catch { return unknown('trust_unavailable'); }
+  }
+
+  async refresh(ctx) {
+    const signal = AbortSignal.timeout(4500);
+    const send = (path, options) => this.send(new URL(path, ctx.origin), { ca: ctx.ca, signal, ...options });
+    const { username, password } = ctx.reader;
+    try {
+      if (!ctx.cookie) {
+        const res = await send('/api/_session', { headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ name: username, password }).toString() });
+        requireEvidence(res.json.ok === true, 'authentication_failed');
+        const pairs = res.cookies.map(c => c.split(';', 1)[0]);
+        requireEvidence(pairs.some(p => /^VipathSession=.+/.test(p)), 'authentication_failed');
+        ctx.cookie = pairs.join('; ');
+        ctx.xsrf = pairs.find(p => p.startsWith('XSRF-TOKEN='))?.slice(11);
+      }
+      const read = async (path, options = {}) => {
+        const { json } = await send(path, { ...options, headers: { cookie: ctx.cookie, ...options.headers } });
+        if (path.startsWith(dataPath)) {
+          requireEvidence(json.header?.auth === true && json.header?.user === username, 'authentication_failed');
+          requireEvidence(json.header.code === 'OK' && Array.isArray(json.header.errorDetails) && !json.header.errorDetails.length);
+          requireEvidence(Array.isArray(json.header.msg) && !json.header.msg.length && !json.header.partial && !json.partial);
+        }
+        requireEvidence(json.header?.ok === true && Array.isArray(json.header.errorCodes) && !json.header.errorCodes.length);
+        return json.data;
+      };
+      const about = await read(`${dataPath}status/system/about/version`);
+      requireEvidence(about?.status?.system?.about?.version === '2026.4.0', 'unsupported_version');
+      const { user } = await read('/api/getCurrentUser', { body: JSON.stringify({ header: { id: 1 }, data: {} }),
+        headers: { 'content-type': 'application/json', 'X-XSRF-TOKEN': ctx.xsrf ?? '' } });
+      requireEvidence(user?.name === username, 'insufficient_visibility');
+      if (user.isAdmin !== true) {
+        const global = user.permissions?.type === 'adhoc' && user.permissions.permissions?.global;
+        const direct = global?.direct?.byResourceType?.device?.verbs;
+        if (!Array.isArray(direct) || !direct.includes('read')) {
+          requireEvidence(Array.isArray(global?.roleIds) && global.roleIds.includes('device_access'), 'insufficient_visibility');
+          const result = await read(`${dataPath}${rolePath}`);
+          const roles = result?.config?.security?.users?.roles?._items;
+          const verbs = roles?.[0]?.permissions?.byResourceType?.device?.verbs;
+          requireEvidence(roles?.length === 1 && roles[0]._id === 'device_access' &&
+            Array.isArray(verbs) && verbs.includes('read'), 'insufficient_visibility');
+        }
+      }
+      // A missing field can drop a record from a projection. Reconcile both sets
+      // of keys and revisions before interpreting an empty result as absence.
+      const [names, identities] = await Promise.all([
+        read(`${dataPath}${driverConfig}*/config/driver/name`), read(`${dataPath}${configuredDrivers}`)
+      ]);
+      const expected = new Map(), seen = new Set();
+      for (const row of inventoryRows(names)) {
+        requireEvidence(typeof row?._id === 'string' && row._id.length && !seen.has(row._id) &&
+          typeof row._rev === 'string' && row._rev.length && typeof row.config?.driver?.name === 'string' && row.config.driver.name.length);
+        seen.add(row._id);
+        if (row.config.driver.name === 'spec23') expected.set(row._id, row._rev);
+      }
+      const counts = new Map();
+      for (const row of inventoryRows(identities)) {
+        const id = row?.config?.customSettings?.[identityKey];
+        requireEvidence(expected.has(row?._id) && expected.get(row._id) === row._rev &&
+          typeof id === 'string' && uuidPattern.test(id));
+        expected.delete(row._id);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+      requireEvidence(!expected.size);
+      return { counts, time: this.now() };
+    } catch (error) {
+      ctx.cookie = ctx.xsrf = undefined;
+      const reason = error instanceof ObservationError ? error.message :
+        signal.aborted ? 'timeout' : error instanceof SyntaxError ? 'invalid_response' : 'inventory_unavailable';
+      return { reason, time: this.now() };
+    }
+  }
+}

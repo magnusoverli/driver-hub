@@ -19,6 +19,7 @@ const base: DeploymentSummary = {
 	communication: 'unknown',
 	communicationEvidence: { state: 'unknown', reason: 'no_control_check' },
 	approval: 'unknown',
+	approvalEvidence: { reason: 'reader_not_configured' },
 	allocation: { id: 'a', desired: 'run', status: 'running' }
 };
 
@@ -40,7 +41,17 @@ describe('status path', () => {
 			expect(freshStatus(row, now - 1).communication).toBe('unknown');
 		}
 	});
-	it('never claims control from a running allocation alone, nor approval at all', () => {
+	it('keeps Inventory evidence independent of whether a driver is running', () => {
+		const at = Date.now();
+		const stopped = {
+			...base,
+			requested: 'stopped' as const,
+			approval: 'verified' as const,
+			approvalEvidence: { reason: 'inventory_match', observedAt: new Date(at).toISOString() }
+		};
+		expect(statusPath(freshStatus(stopped, at)).approval).toBe('verified');
+		expect(statusPath(freshStatus(stopped, at + 30000)).approval).toBe('unknown');
+		expect(statusPath({ ...base, approval: 'not-added' }).approval).toBe('pending');
 		expect(statusPath(base)).toEqual({
 			requested: 'verified',
 			allocation: 'verified',

@@ -888,6 +888,7 @@ export interface components {
                 /** @enum {string} */
                 tokenMode: "per-device" | "shared";
                 tokenConfigured: boolean;
+                inventoryReaderUsername: string | null;
                 assignments: {
                     /** Format: uuid */
                     nodeId: string;
@@ -1099,8 +1100,13 @@ export interface components {
             previousVersion: string | null;
             /** @enum {string} */
             communication: "unknown" | "driver-reports-connected" | "check-failed";
-            /** @constant */
-            approval: "unknown";
+            /** @enum {string} */
+            approval: "verified" | "not-added" | "unknown";
+            approvalEvidence: {
+                reason: string;
+                /** Format: date-time */
+                observedAt?: string;
+            };
             communicationEvidence: {
                 state: string;
                 reason: string;
@@ -1135,8 +1141,13 @@ export interface components {
             requiresOriginalStopped: boolean;
             /** @enum {string} */
             communication: "unknown" | "driver-reports-connected" | "check-failed";
-            /** @constant */
-            approval: "unknown";
+            /** @enum {string} */
+            approval: "verified" | "not-added" | "unknown";
+            approvalEvidence: {
+                reason: string;
+                /** Format: date-time */
+                observedAt?: string;
+            };
             communicationEvidence: {
                 state: string;
                 reason: string;
@@ -1763,6 +1774,10 @@ export interface operations {
                     tokenMode?: "per-device" | "shared";
                     token?: string;
                     tokens?: string[];
+                    inventoryReader?: {
+                        username: string;
+                        password: string;
+                    } | null;
                 };
             };
         };

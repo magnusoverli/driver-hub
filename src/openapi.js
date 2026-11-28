@@ -24,7 +24,8 @@ const deviceLabel = { type: ['string', 'null'], maxLength: 80,
 const allocation = object({ id: str, host: str, desired: str, status: str, jobVersion: integer, taskState: str, restarts: integer, lastEvent: str, logsUrl: str },
   ['id', 'desired', 'status']);
 const observation = {
-  communication: values('unknown', 'driver-reports-connected', 'check-failed'), approval: { const: 'unknown' },
+  communication: values('unknown', 'driver-reports-connected', 'check-failed'), approval: values('verified', 'not-added', 'unknown'),
+  approvalEvidence: object({ reason: str, observedAt: date }, ['reason']),
   communicationEvidence: object({ state: str, reason: str, allocationId: str, observedAt: date }, ['state', 'reason'])
 };
 const fieldErrors = array(object({ field: str, code: str }));
@@ -86,6 +87,7 @@ const schemas = {
     manager: object({ buildsEnabled: bool, timings: bool,
       buildsAvailable: { type: 'boolean', description: 'Whether this manager can run source builds at all.' } }),
     videoipath: object({ url: { type: ['string', 'null'] }, tokenMode, tokenConfigured: bool,
+      inventoryReaderUsername: { type: ['string', 'null'] },
       assignments: array(object({ nodeId: uuid, tokenFingerprint: str })), availableTokens: { type: ['integer', 'null'] },
       pool: { ...array(object({ tokenFingerprint: str, nodeId: { type: ['string', 'null'], format: 'uuid' } })),
         description: 'Every per-device token by SHA-256 fingerprint, with the device it is reserved for, if any.' } })
@@ -169,7 +171,8 @@ const paths = {
     plainHttp: { type: 'boolean', description: 'Allow sending the token over plain HTTP. Only for trusted networks.' }
   }, ['revision', 'address']) }) },
   '/site/videoipath': { put: endpoint('configureVideoIPath', ref('Site'), { body: object({
-    revision: integer, address: str, tokenMode, token: secret, tokens: array(secret)
+    revision: integer, address: str, tokenMode, token: secret, tokens: array(secret),
+    inventoryReader: nullable(object({ username: str, password: secret }))
   }, ['revision', 'address']) }) },
   '/site/videoipath/check': { post: { ...endpoint('checkVideoIPathEndpoint', object({
     endpoint: str, state: values('auth_required', 'upgrade_required', 'not_found', 'unexpected', 'unreachable', 'tls_failed', 'timeout'),
