@@ -152,6 +152,24 @@
 	}
 
 	const nodeId = $derived(identity === 'replace' ? existingId.trim() : key);
+	const labelField = $derived(
+		form.data?.fields.find(
+			(f) =>
+				f.source === 'operator' &&
+				f.env === 'DRIVER_DEVICE_LABEL' &&
+				f.type === 'string' &&
+				!f.secret
+		)
+	);
+	const driverForm = $derived(
+		form.data && {
+			...form.data,
+			fields: form.data.fields.filter((f) => f.name !== labelField?.name)
+		}
+	);
+	const setupValues = $derived(
+		labelField ? { ...values, [labelField.name]: label.trim() } : values
+	);
 	const reported = $derived(problem?.kind === 'settings' ? problem.fields : []);
 	// Site-supplied inputs this release cannot accept: the site has to change, not the form.
 	const siteIssues = $derived(
@@ -159,17 +177,21 @@
 			form.data?.fields.some((f) => f.source === 'site' && f.name === issue.field)
 		) ?? []
 	);
-	const problems = $derived(form.data ? fieldProblems(form.data, values, reported) : new Map());
+	const problems = $derived(
+		form.data ? fieldProblems(form.data, setupValues, reported) : new Map<string, string>()
+	);
 	/** The API allows unnamed devices, but every device set up here gets a name. */
 	const nameProblem = (value: string) =>
 		value.trim() ? labelProblem(value) : m.stage_error_name_required();
-	const nameError = $derived(attempted ? nameProblem(label) : null);
+	const nameError = $derived(
+		attempted ? (nameProblem(label) ?? (labelField && problems.get(labelField.name))) : null
+	);
 	const idError = $derived(attempted && identity === 'replace' ? nodeIdProblem(existingId) : null);
 	const variable = $derived(`nomad/jobs/driverhub-${nodeId || '…'}`);
 	const releaseName = $derived(release?.displayName ?? driverId);
 
 	function body(): StageBody {
-		const settings = form.data ? settingsFromValues(form.data, values) : {};
+		const settings = form.data ? settingsFromValues(form.data, setupValues) : {};
 		return {
 			...path,
 			settings,
@@ -185,7 +207,7 @@
 		problem = null;
 		if (!form.data || busy || !release) return;
 		if (nameProblem(label) || (identity === 'replace' && nodeIdProblem(existingId))) return;
-		const issues = fieldProblems(form.data, values);
+		const issues = fieldProblems(form.data, setupValues);
 		if (issues.size) {
 			if (
 				form.data.fields.some((f) => issues.has(f.name) && (!f.required || f.default !== undefined))
@@ -281,7 +303,7 @@
 			!form.data ||
 			nameError ||
 			idError ||
-			fieldProblems(form.data, values).size
+			fieldProblems(form.data, setupValues).size
 		)
 			return;
 		busy = true;
@@ -422,7 +444,7 @@
 						label={m.stage_name()}
 						bind:value={label}
 						autocomplete="off"
-						hint={m.stage_name_hint()}
+						hint={labelField ? m.stage_advertised_name_hint() : m.stage_name_hint()}
 						error={nameError}
 					/>
 					<RadioGroup legend={m.stage_identity()} options={identityOptions} bind:value={identity} />
@@ -443,7 +465,7 @@
 			<Card title={m.add_device_section_configuration()}>
 				{#if form.error}
 					<Callout tone="fail" title={m.stage_form_error()} live>{form.error.message}</Callout>
-				{:else if !form.data}
+				{:else if !driverForm}
 					<Loading label={m.stage_form_loading()} />
 				{:else}
 					<div class="stack">
@@ -466,7 +488,7 @@
 						<fieldset class="settings">
 							<legend>{m.setup_driver_settings()}</legend>
 							<ConfigurationFields
-								form={form.data}
+								form={driverForm}
 								bind:values
 								{problems}
 								showProblems={attempted}
@@ -478,7 +500,7 @@
 							<summary>{m.stage_options()}</summary>
 							<div class="stack">
 								<ConfigurationFields
-									form={form.data}
+									form={driverForm}
 									bind:values
 									{problems}
 									showProblems={attempted}

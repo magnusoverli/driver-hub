@@ -10,6 +10,7 @@ import { observationDeadline, placementIssues, requireSecureNomad } from './noma
 import { fingerprint, uuidPattern } from './request-key.js';
 import { selectProfile, validateNodeId } from './deployment-inputs.js';
 import { normalizeLabel } from './labels.js';
+import { isObject } from './settings.js';
 import { backupImageClient, IMAGE_HOST } from './image-distribution.js';
 
 const managed = job => job?.Meta?.managed_by === 'driver-hub';
@@ -182,7 +183,8 @@ export class Deployments {
   }
 
   async savedView(record, detail) {
-    let state = 'unknown', job, allocations = [], observation, backup;
+    let state = 'unknown', job, allocations = [], evidence, backup;
+    const membership = this.inventory?.observe(record.device.spec.videoIPath, record.nodeId);
     try {
       if (!this.bound(record)) state = 'other_target';
       else {
@@ -192,8 +194,8 @@ export class Deployments {
         else {
           this.verifyRuntime(record, job);
           allocations = await this.nomad.allocations(job.ID);
-          observation = await this.observe(job, allocations);
           state = 'present';
+          evidence = await controlEvidence(this.nomad, job, allocations);
           if (detail && running(job) && Number.isSafeInteger(job.Version)) {
             const live = allocations.filter(a => !terminal(a));
             if (live.length === 1 && live[0].ClientStatus === 'running' && live[0].DesiredStatus === 'run' &&
@@ -208,9 +210,9 @@ export class Deployments {
     }
     const { device, nodeId } = record, { spec } = device;
     const reason = `runtime_${state}`;
-    const approval = observation ?? await this.inventory?.observe(spec.videoIPath, nodeId) ??
-      approvalResult('unknown', reason);
-    const base = { communication: 'unknown', communicationEvidence: { state: 'unknown', reason }, ...approval,
+    const approval = await membership ?? approvalResult('unknown', reason);
+    const base = { communication: evidence?.state ?? 'unknown',
+      communicationEvidence: evidence ?? { state: 'unknown', reason }, ...approval,
       nodeId, driverId: spec.driverId, version: spec.version, label: record.label ?? null,
       requested: device.running ? 'running' : 'stopped', requiresOriginalStopped: device.migrated,
       revision: record.runtimeRevision ?? 0, deviceRevision: record.deviceRevision, runtimeState: state,
@@ -526,6 +528,14 @@ export class Deployments {
     expect(this.registry, 'Image distribution is not configured', 503, 'image_host_missing');
     const release = await this.store.load(spec.driverId, spec.version);
     expect(release, 'Release must be retained before deployment', 404);
+    // Seed the advertised name at setup. Save it with the driver settings so recovery
+    // and rollback reproduce it independently of subsequent Hub-only renames.
+    if (revision === 0 && !repair && label && isObject(spec.settings)) {
+      const field = release.configuration.inputs.find(f => f.env === 'DRIVER_DEVICE_LABEL' && f.type === 'string' && !f.secret);
+      if (field && !Object.hasOwn(spec.settings, field.name)) {
+        spec = { ...spec, settings: { ...spec.settings, [field.name]: label } };
+      }
+    }
     const key = imageKey(release.record);
     const image = `${this.registry}/driverhub/${key}@${release.record.image.digest}`;
     const job = createJob({ spec, previous, running, migrated, image, release, label,

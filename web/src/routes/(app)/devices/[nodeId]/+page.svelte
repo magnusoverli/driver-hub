@@ -93,6 +93,13 @@
 	const loaded = $derived(validId && detail.data !== undefined);
 	const readRows = freshObservations(() => (detail.data ? [detail.data] : []));
 	const deployment = $derived(readRows()[0]);
+	const vip = $derived(deployment?.approvalEvidence?.device);
+	const displayStatus = (value: unknown) =>
+		value == null
+			? m.state_unknown()
+			: typeof value === 'string'
+				? value
+				: JSON.stringify(value, null, 2);
 	const issue = $derived(deployment && runtimeIssue(deployment));
 	let repairing = $state(false);
 	let repairError = $state('');
@@ -338,6 +345,8 @@
 			{/if}
 		{/snippet}
 		{#snippet meta()}
+			<span>VideoIPath: {vip?.stateName ?? m.state_unknown()}</span>
+			<span>Nomad:</span>
 			<span data-testid="device-state">
 				<StateIndicator
 					variant="pill"
@@ -609,6 +618,42 @@
 				</div>
 			{/if}
 
+			<section class="section" aria-labelledby="vip-status-heading">
+				<h2 id="vip-status-heading" class="section-title">{m.vip_device_status()}</h2>
+				<div class="section-body">
+					{#if vip}
+						<Facts>
+							<dt>{m.vip_inventory_id()}</dt>
+							<dd>{vip.id}</dd>
+							<dt>{m.vip_inventory_label()}</dt>
+							<dd>{displayStatus(vip.label)}</dd>
+							<dt>{m.vip_state_name()}</dt>
+							<dd>{displayStatus(vip.stateName)}</dd>
+							<dt>{m.vip_state_detail()}</dt>
+							<dd class="vip-detail">{displayStatus(vip.state)}</dd>
+							<dt>{m.vip_connectivity()}</dt>
+							<dd class="vip-detail">{displayStatus(vip.connectivity)}</dd>
+							<dt>{m.vip_device_alarms()}</dt>
+							<dd class="vip-detail">{displayStatus(vip.alarms)}</dd>
+							{#if deployment.approvalEvidence.observedAt}
+								<dt>{m.vip_status_observed()}</dt>
+								<dd>{formatTimestamp(deployment.approvalEvidence.observedAt)}</dd>
+							{/if}
+						</Facts>
+					{:else if deployment.approval === 'not-added'}
+						<p>{m.inventory_absent()}</p>
+					{:else if deployment.approvalEvidence.reason === 'reader_not_configured'}
+						<p>{m.hop_reader_missing()}</p>
+						{#if admin}<a href={resolve('/(app)/settings/videoipath')}>
+								{m.vip_status_settings()}
+							</a>{/if}
+					{:else}
+						<p>
+							{m.hop_approval({ reason: deployment.approvalEvidence.reason.replaceAll('_', ' ') })}
+						</p>
+					{/if}
+				</div>
+			</section>
 			<section class="section" aria-labelledby="conditions-heading">
 				<h2 id="conditions-heading" class="section-title">{m.conditions_table_label()}</h2>
 				<ConditionsTable
@@ -764,6 +809,10 @@
 {/if}
 
 <style>
+	.vip-detail {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
 	.overview {
 		display: flex;
 		flex-direction: column;

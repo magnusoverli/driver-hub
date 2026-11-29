@@ -154,6 +154,9 @@
 				</td>
 				<td data-column="inventory">
 					<StateIndicator tone={inventoryTone[inventory]} label={inventoryStateLabel(inventory)} />
+					{#if row.approvalEvidence?.device?.stateName}<span>
+							{row.approvalEvidence.device.stateName}
+						</span>{/if}
 				</td>
 				<td>
 					<div class="client">

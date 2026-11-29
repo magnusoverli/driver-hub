@@ -46,7 +46,10 @@ export function freshStatus<T extends Observations>(input: T, now: number): T {
 		result = {
 			...result,
 			approval: 'unknown',
-			approvalEvidence: { ...input.approvalEvidence, reason: 'stale_observation' }
+			approvalEvidence: {
+				observedAt: input.approvalEvidence?.observedAt,
+				reason: 'stale_observation'
+			}
 		};
 	}
 	if (input.communication !== 'unknown' && !fresh(input.communicationEvidence.observedAt))

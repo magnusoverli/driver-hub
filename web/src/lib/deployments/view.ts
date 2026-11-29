@@ -316,9 +316,11 @@ export function hopExplanations(input: HopInput): Record<Hop, string> {
 				? m.inventory_match()
 				: input.approval === 'not-added'
 					? m.inventory_absent()
-					: m.hop_approval({
-							reason: (input.approvalEvidence?.reason ?? 'unknown').replaceAll('_', ' ')
-						})
+					: input.approvalEvidence?.reason === 'reader_not_configured'
+						? m.hop_reader_missing()
+						: m.hop_approval({
+								reason: (input.approvalEvidence?.reason ?? 'unknown').replaceAll('_', ' ')
+							})
 	};
 }
 

@@ -6,6 +6,8 @@ const identityKey = 'com.nevion.spec23.node_id';
 const dataPath = '/rest/v2/data/';
 const driverConfig = 'config/devman/driverConfig/';
 const configuredDrivers = `${driverConfig}*%20where%20config.driver.name='spec23'/config/customSettings/${identityKey}`;
+// Same field projection as the VideoIPath Inventory summary. Never request a device's complete config.
+const deviceStatus = 'status/devices/*/state,stateName,connectivity,alarms,config/desc/label/**';
 const rolePath = 'config/security/users/roles/device_access/permissions/byResourceType/device/verbs/*';
 const refreshMs = 10_000;
 const expiryMs = 30_000;
@@ -80,14 +82,16 @@ export class InventoryReader {
         await ctx.pending;
       }
       if (ctx !== this.context || ctx.reader !== this.site.state.videoipath?.reader) return unknown('site_changed');
-      const { counts, reason, time } = ctx.snapshot;
+      const { deviceIds, statuses, reason, time } = ctx.snapshot;
       const observedAt = new Date(time).toISOString();
       if (reason) return approvalResult('unknown', reason, observedAt);
       if (this.now() < time || this.now() - time >= expiryMs) return approvalResult('unknown', 'stale_observation', observedAt);
-      const count = counts.get(nodeId) ?? 0;
-      if (count > 1) return approvalResult('unknown', 'duplicate_match', observedAt);
-      return count ? approvalResult('verified', 'inventory_match', observedAt)
-        : approvalResult('not-added', 'no_inventory_match', observedAt);
+      if (!deviceIds.has(nodeId)) return approvalResult('not-added', 'no_inventory_match', observedAt);
+      const id = deviceIds.get(nodeId);
+      if (id === null) return approvalResult('unknown', 'duplicate_match', observedAt);
+      const result = approvalResult('verified', 'inventory_match', observedAt);
+      result.approvalEvidence.device = { id, ...statuses?.get(id) };
+      return result;
     } catch { return unknown('trust_unavailable'); }
   }
 
@@ -144,16 +148,40 @@ export class InventoryReader {
         seen.add(row._id);
         if (row.config.driver.name === 'spec23') expected.set(row._id, row._rev);
       }
-      const counts = new Map();
+      const deviceIds = new Map();
       for (const row of inventoryRows(identities)) {
         const id = row?.config?.customSettings?.[identityKey];
         requireEvidence(expected.has(row?._id) && expected.get(row._id) === row._rev &&
           typeof id === 'string' && uuidPattern.test(id));
         expected.delete(row._id);
-        counts.set(id, (counts.get(id) ?? 0) + 1);
+        deviceIds.set(id, deviceIds.has(id) ? null : row._id);
       }
       requireEvidence(!expected.size);
-      return { counts, time: this.now() };
+      const time = this.now();
+      const ids = new Set(deviceIds.values());
+      let statuses;
+      if (ids.size) {
+        try {
+          const data = await read(`${dataPath}${deviceStatus}`);
+          const rows = data?.status?.devices?._items;
+          requireEvidence(Array.isArray(rows));
+          const matched = new Map();
+          for (const row of rows) {
+            if (!ids.has(row?._id) || typeof row._id !== 'string') continue;
+            requireEvidence(!matched.has(row._id));
+            matched.set(row._id, {
+              label: typeof row.config?.desc?.label === 'string' ? row.config.desc.label : undefined,
+              stateName: typeof row.stateName === 'string' ? row.stateName : undefined,
+              state: row.state, connectivity: row.connectivity, alarms: row.alarms
+            });
+          }
+          statuses = matched;
+        } catch {
+          // Membership was independently verified. Missing status must not imply healthy or absent.
+          ctx.cookie = ctx.xsrf = undefined;
+        }
+      }
+      return { deviceIds, statuses, time };
     } catch (error) {
       ctx.cookie = ctx.xsrf = undefined;
       const reason = error instanceof ObservationError ? error.message :

@@ -225,7 +225,7 @@ describe('evidence and hops', () => {
 			/an unknown client, but not running yet \(pending\)/
 		);
 		expect(hop({ requested: 'stopped' })).toMatch(/stopped/);
-		expect(hopExplanations(running).approval).toMatch(/reader not configured/);
+		expect(hopExplanations(running).approval).toContain('Settings → VideoIPath → Inventory reader');
 	});
 });
 

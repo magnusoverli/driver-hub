@@ -1234,6 +1234,14 @@ export interface components {
                 reason: string;
                 /** Format: date-time */
                 observedAt?: string;
+                device?: {
+                    id: string;
+                    label?: string;
+                    stateName?: string;
+                    state?: unknown;
+                    connectivity?: unknown;
+                    alarms?: unknown;
+                };
             };
             communicationEvidence: {
                 state: string;
@@ -1303,6 +1311,14 @@ export interface components {
                 reason: string;
                 /** Format: date-time */
                 observedAt?: string;
+                device?: {
+                    id: string;
+                    label?: string;
+                    stateName?: string;
+                    state?: unknown;
+                    connectivity?: unknown;
+                    alarms?: unknown;
+                };
             };
             communicationEvidence: {
                 state: string;

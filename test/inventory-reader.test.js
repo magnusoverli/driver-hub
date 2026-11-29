@@ -32,6 +32,9 @@ function lab() {
       _items: [{ _id: 'device_access', permissions: { byResourceType: { device: { verbs: ['read'] } } } }]
     } } } } });
     const collection = _items => wrap({ config: { devman: { driverConfig: { _items } } } });
+    if (url.pathname.endsWith('/status/devices/*/state,stateName,connectivity,alarms,config/desc/label/**')) {
+      return wrap({ status: { devices: { _items: state.statusRows ?? [] } } });
+    }
     if (url.pathname.endsWith('*/config/driver/name')) return collection(state.rows.map(({ _id, _rev }) =>
       ({ _id, _rev, config: { driver: { name: 'spec23' } } })));
     assert.ok(url.pathname.endsWith("/*%20where%20config.driver.name='spec23'/config/customSettings/com.nevion.spec23.node_id"));
@@ -105,4 +108,35 @@ test('reject incomplete projections, duplicate UUIDs and restricted visibility',
   state.rows = [];
   state.authorized = false;
   assert.equal((await observe()).approvalEvidence.reason, 'insufficient_visibility');
+});
+
+test('device status is joined by Inventory key, independent of allocation state or matching labels', async () => {
+  const { state, observe, service } = lab();
+  state.rows = records;
+  const id = records[1]._id;
+  state.statusRows = [
+    { _id: 'unrelated', stateName: 'Enabled', config: { desc: { label: 'Same label' } } },
+    { _id: id, stateName: 'Disabled', state: 2, connectivity: { reachable: false }, alarms: [],
+      config: { desc: { label: 'Same label' }, privateSetting: 'never returned' } }
+  ];
+  const result = await observe();
+  assert.deepEqual(result.approvalEvidence.device, {
+    id, label: 'Same label', stateName: 'Disabled', state: 2, connectivity: { reachable: false }, alarms: []
+  });
+  const hub = new Deployments({ inventory: service, nomad: {
+    address: 'https://nomad.test', namespace: 'default', get: async () => null
+  } });
+  const saved = await hub.savedView({ ...hub.identity(nodeId), device: { running: true,
+    spec: { nodeId, driverId: 'example', version: '0.6.0', videoIPath: profile } } }, false);
+  assert.equal(saved.runtimeState, 'missing');
+  assert.equal(saved.communication, 'unknown');
+  assert.deepEqual(saved.approvalEvidence, result.approvalEvidence);
+  state.time += 10_000;
+  state.statusRows = [];
+  const missing = await observe();
+  assert.equal(missing.approval, 'verified');
+  assert.deepEqual(missing.approvalEvidence.device, { id });
+  state.time += 10_000;
+  state.projected = [];
+  assert.equal((await observe()).approvalEvidence.device, undefined);
 });

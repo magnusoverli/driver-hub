@@ -122,12 +122,14 @@ test('isolated Nomad server persists a staged job and rejects stale writes', {
     const services = {
       store: { load: () => ({ record: { driverId: 'probe', version: '1.0.0',
         image: { platforms: ['linux/amd64'], digest: `sha256:${'1'.repeat(64)}` } },
-      configuration: { inputs: [] } }), archivePath: () => '' }, images: { publish: async () => {} }
+      configuration: { inputs: [{ name: 'advertisedName', env: 'DRIVER_DEVICE_LABEL', type: 'string',
+        default: 'External Driver API Example' }] } }), archivePath: () => '' }, images: { publish: async () => {} }
     };
     let hub = Deployments.forSite(await open(), services);
     const id = randomUUID();
     await hub.stage({ driverId: 'probe', version: '1.0.0', label: 'Persistent probe' }, false, id);
     assert.equal((await hub.status(id)).runtimeState, 'present');
+    assert.equal((await hub.status(id)).settings.advertisedName, 'Persistent probe');
     await nomad.deregister(`driverhub-${id}`);
     hub = Deployments.forSite(await open(), services);
     const missing = await hub.status(id);
@@ -135,7 +137,10 @@ test('isolated Nomad server persists a staged job and rejects stale writes', {
     assert.equal(missing.runtimeState, 'missing');
     await hub.recreate(id, missing.deviceRevision);
     assert.equal((await hub.status(id)).requested, 'stopped');
-    assert.equal((await nomad.get(`driverhub-${id}`)).TaskGroups[0].Count, 0);
+    const group = (await nomad.get(`driverhub-${id}`)).TaskGroups[0];
+    assert.equal(group.Count, 0);
+    assert.match(group.Tasks[0].Templates.find(t => t.Envvars).EmbeddedTmpl,
+      /DRIVER_DEVICE_LABEL=.*"Persistent probe"/);
   } finally {
     agent.kill();
     await closed;
