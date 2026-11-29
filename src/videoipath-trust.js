@@ -1,23 +1,33 @@
-import { X509Certificate } from 'node:crypto';
+import { createHash, X509Certificate } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { readEnvironment } from './environment.js';
 import { expect } from './errors.js';
 
-// Only a mount explicitly assigned to this endpoint may leave the manager. In particular
+// Only a CA explicitly assigned to this endpoint may leave the manager. In particular
 // NODE_EXTRA_CA_CERTS can contain roots for Nomad, GitHub, and unrelated sites.
 export async function withSiteTrust(profile, env = process.env) {
   if (!profile) return profile;
   const target = env.DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT;
-  const file = env.DRIVER_HUB_VIDEOIPATH_CA_FILE;
-  if (!target && !file) return profile;
+  let file = env.DRIVER_HUB_VIDEOIPATH_CA_FILE;
+  const explicit = Boolean(target || file);
   let url;
-  try { url = new URL(target); } catch { /* Report configuration error below. */ }
-  expect(file && url?.protocol === 'wss:' && url.pathname === '/x-driver/v1' &&
-    !url.search && !url.hash && !url.username && !url.password,
-  'Set both DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT (full WSS driver URL) and DRIVER_HUB_VIDEOIPATH_CA_FILE', 422,
-  'invalid_site_trust');
-  if (url.href !== profile.url) return profile;
+  try { url = new URL(explicit ? target : profile.url); } catch { /* Validate below. */ }
+  const secureEndpoint = url?.protocol === 'wss:' && url.pathname === '/x-driver/v1' &&
+    !url.search && !url.hash && !url.username && !url.password;
+  if (explicit) {
+    expect(file && secureEndpoint,
+      'Set both DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT (full WSS driver URL) and DRIVER_HUB_VIDEOIPATH_CA_FILE', 422,
+      'invalid_site_trust');
+    if (url.href !== profile.url) return profile;
+  } else {
+    if (!secureEndpoint) return profile;
+    const key = createHash('sha256').update(url.href).digest('hex');
+    file = join(readEnvironment(env).siteDir, 'videoipath-trust', `${key}.pem`);
+  }
   let text;
-  try { text = await readFile(file, 'utf8'); } catch {
+  try { text = await readFile(file, 'utf8'); } catch (error) {
+    if (!explicit && error.code === 'ENOENT') return profile;
     expect(false, 'The manager cannot read the CA file designated for this VideoIPath site', 422, 'invalid_site_trust');
   }
   return { ...profile, caBundle: publicCaBundle(text) };

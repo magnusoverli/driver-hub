@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { randomUUID, X509Certificate } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID, X509Certificate } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { rootCertificates } from 'node:tls';
@@ -96,4 +96,25 @@ test('only designated CA PEM blocks enter a job', async () => {
   }
   assert.equal(await withSiteTrust(profile, { NODE_EXTRA_CA_CERTS: '/manager/all-roots.pem' }), profile);
   await assert.rejects(withSiteTrust(profile, { DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT: url }), { code: 'invalid_site_trust' });
+});
+
+test('fresh deployments inherit the CA provisioned in persistent site data only for the exact WSS endpoint', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hub-site-trust-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const env = { DRIVER_HUB_DATA_DIR: dir };
+  const trust = join(dir, 'site', 'videoipath-trust');
+  await mkdir(trust, { recursive: true });
+  const cert = new X509Certificate(rootCertificates.at(-1)).toString();
+  const file = join(trust, `${createHash('sha256').update(url).digest('hex')}.pem`);
+  assert.equal(await withSiteTrust(profile, env), profile);
+  await writeFile(file, cert);
+  assert.equal((await withSiteTrust(profile, env)).caBundle, cert);
+  for (const address of ['wss://other.example/x-driver/v1', 'wss://vip.example:444/x-driver/v1',
+    'ws://vip.example/x-driver/v1', 'wss://vip.example/other']) {
+    assert.equal((await withSiteTrust({ ...profile, url: address }, env)).caBundle, undefined);
+  }
+  await assert.rejects(withSiteTrust(profile, { ...env, DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT: url,
+    DRIVER_HUB_VIDEOIPATH_CA_FILE: join(dir, 'missing') }), { code: 'invalid_site_trust' });
+  await writeFile(file, 'not a CA');
+  await assert.rejects(withSiteTrust(profile, env), { code: 'invalid_site_trust' });
 });

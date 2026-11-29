@@ -221,7 +221,26 @@ The site endpoints below are admin-only; integration status is also readable by 
 
 **Storage and access:** Give the manager read/write access to the task Variables at `nomad/jobs/driverhub-<uuid>/device/driver` in its namespace, in addition to its existing job rights. To let it remove that Variable when a deployment is deleted, also grant `destroy` on the same path; without it the deletion succeeds and reports the Variable as left behind. The job contains a reference; the allocation reads its token from Nomad independently of the manager. Use HTTPS to remote Nomad when delivering credentials.
 
-**Private VideoIPath CA:** Mount a PEM file containing only that site's public CA certificates read-only in the **manager**. If the manager already mounts the site's dedicated CA for `NODE_EXTRA_CA_CERTS`, reuse that same file. Set these manager environment variables (in `.env` with the supplied Compose file), then recreate the manager:
+### Private VideoIPath CA
+
+Provision a PEM file containing only that site's public CA certificates. With v0.0.25 or later you can install it in the existing manager data volume, without editing Compose or restarting Hub. Use the exact canonical WSS URL displayed in **Settings → VideoIPath**, including any non-default port. The filename is the SHA-256 of that URL with no trailing newline. From the Compose installation directory:
+
+```sh
+endpoint='wss://10.69.24.24/x-driver/v1'
+key=$(printf '%s' "$endpoint" | sha256sum | cut -d' ' -f1)
+docker compose exec -T manager sh -ec '
+  dir="$DRIVER_HUB_DATA_DIR/site/videoipath-trust"
+  mkdir -p "$dir"
+  tmp=$(mktemp "$dir/.ca-XXXXXX")
+  trap '\''rm -f "$tmp"'\'' EXIT
+  cat > "$tmp"
+  mv "$tmp" "$dir/$1.pem"
+' sh "$key" < /etc/driverhub/videoipath-lab-ca.crt
+```
+
+Select **Check again** in **Settings → VideoIPath**. New site-managed devices inherit the designated CA; reapply the same driver version to refresh an existing device. A publicly trusted endpoint needs no file. Back up the trust directory with the rest of the manager data.
+
+Alternatively, mount the site's public CA read-only in the **manager**. If the manager already mounts the site's dedicated CA for `NODE_EXTRA_CA_CERTS`, reuse that same file. Set these manager environment variables (in `.env` with the supplied Compose file), then recreate the manager. This explicit configuration takes precedence over the data-volume lookup:
 
 ```dotenv
 DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT=wss://10.69.24.24/x-driver/v1
