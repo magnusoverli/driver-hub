@@ -60,7 +60,7 @@
 		rolledBack: m.update_rolled_back,
 		recoveryRequired: m.update_recovery,
 		failed: m.update_failed,
-		succeeded: m.update_verified
+		succeeded: m.update_ready_to_reload
 	};
 	async function act(action: 'ignore' | 'start' | 'check' | 'enable') {
 		busy = true;
@@ -108,10 +108,9 @@
 {#if watching && status.error && !pending}
 	<Callout live>{m.update_reconnecting()}</Callout>
 {/if}
-<!-- Outside About, a finished update is shown only while it needs something: a reload, or attention. -->
-{#if pending || (op && (about || reviewed === op.version) && op.phase !== 'idle' && (op.phase !== 'succeeded' || (verified && (about || needsReload))))}
+{#if op && (pending || ((about || reviewed === op.version) && op.phase !== 'idle' && (op.phase !== 'succeeded' || needsReload)))}
 	<Callout
-		title={`${phases[op?.phase ?? '']?.() ?? m.update_unavailable()} · ${op?.version}`}
+		title={`${phases[op.phase]?.() ?? m.update_unavailable()} · ${op.version}`}
 		tone={op?.phase === 'succeeded' ? 'ok' : pending ? 'info' : 'warn'}
 		live
 	>
@@ -188,10 +187,10 @@
 {/if}
 {#if about && !pending}
 	<div class="actions">
-		<Button size="sm" {busy} onclick={() => act('check')}>{m.update_check()}</Button>
 		{#if status.error || data?.checkError}{m.update_unavailable()}
 		{:else if data?.installed === 'development'}{m.about_local()}
-		{:else if data && !release}{m.update_current()}{/if}
+		{:else if data?.checked && !release}{m.update_current()}{/if}
+		<Button size="sm" {busy} onclick={() => act('check')}>{m.update_check()}</Button>
 	</div>
 {/if}
 <Dialog

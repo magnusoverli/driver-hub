@@ -2,7 +2,6 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Card from '#lib/ui/Card.svelte';
-	import DetailSection from '#lib/ui/DetailSection.svelte';
 	import Facts from '#lib/ui/Facts.svelte';
 	import { getSession } from '#lib/session/session.svelte.js';
 	import { getApi } from '#lib/api/context.js';
@@ -24,40 +23,53 @@
 </script>
 
 <svelte:head><title>{m.about_title()}</title></svelte:head>
-<PageHeader title={m.about_title()}>
-	{#snippet meta()}
-		<span class="mono">{version || '—'}</span>
-		{#if revision}<span class="mono">{revision.slice(0, 12)}</span>{/if}
-	{/snippet}
-</PageHeader>
-<Card flush>
-	<div class="sections">
-		<DetailSection title={m.about_build()}>
-			<Facts>
-				<dt>{m.about_version()}</dt>
-				<dd>{version || '—'}</dd>
-				{#if revision}
-					<dt>{m.about_revision()}</dt>
-					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external source repository -->
-					<dd><a href={`${repo}/commit/${revision}`}><code>{revision.slice(0, 12)}</code></a></dd>
-				{/if}
-			</Facts>
-		</DetailSection>
-		{#if session.isAdmin}
-			<DetailSection title={m.update_heading()}><HubUpdate about /></DetailSection>
-		{/if}
-		<DetailSection title={m.about_links()}>
+<PageHeader title={m.about_title()} />
+<div class="about">
+	<Card title={m.about_build()}>
+		<Facts>
+			<dt>{m.about_version()}</dt>
+			<dd>{version || '—'}</dd>
+			{#if revision}
+				<dt>{m.about_revision()}</dt>
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external source repository -->
+				<dd><a href={`${repo}/commit/${revision}`}><code>{revision.slice(0, 12)}</code></a></dd>
+			{/if}
+		</Facts>
+		<nav aria-label={m.about_links()}>
+			{#if build.data?.version.startsWith('v')}
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external release notes -->
+				<a href={`${repo}/releases/tag/${encodeURIComponent(build.data.version)}`}>
+					{m.about_notes()}
+				</a>
+			{/if}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external operations guide -->
 			<a href={`${repo}/blob/${revision || 'main'}/OPERATIONS.md`}>{m.about_operations()}</a>
-		</DetailSection>
-	</div>
-</Card>
+		</nav>
+	</Card>
+	{#if session.isAdmin}
+		<Card title={m.update_heading()}><div class="updates"><HubUpdate about /></div></Card>
+	{/if}
+</div>
 
 <style>
-	.sections {
+	.about {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+		align-items: start;
+		gap: var(--space-4);
+		max-width: 64rem;
+	}
+	nav {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-4);
+		border-top: 1px solid var(--border);
+		margin-top: var(--space-4);
+		padding-top: var(--space-3);
+	}
+	.updates {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-5);
-		padding: var(--space-4) 0 var(--space-5);
+		gap: var(--space-3);
 	}
 </style>
