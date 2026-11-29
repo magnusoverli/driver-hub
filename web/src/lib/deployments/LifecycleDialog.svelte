@@ -48,8 +48,6 @@
 		targets: UpdateTarget[];
 		/** A newer version published upstream that is not retained yet. */
 		published?: string;
-		/** Viewers can preview changes, but only administrators apply them. */
-		canApply: boolean;
 		/** Update only: change the configuration and keep the current version. */
 		configure?: boolean;
 		/**
@@ -68,7 +66,6 @@
 		deployment,
 		targets,
 		published,
-		canApply,
 		configure = false,
 		fixedVersion,
 		onReload,
@@ -138,7 +135,11 @@
 		void acquisitions.start({ driverId: deployment.driverId, version: published });
 	}
 
-	let step = $state<'choose' | 'review'>('review');
+	/**
+	 * Choosing a version or configuration, reviewing Nomad's plan for a change to what runs, or
+	 * confirming a start, stop or restart, which do not change it and need no plan.
+	 */
+	let step = $state<'choose' | 'review' | 'confirm'>('review');
 	let version = $state<string | undefined>();
 	let revision = $state(0);
 	let deviceRevision = $state<number>();
@@ -211,9 +212,11 @@
 		} else if (action === 'update') {
 			step = 'choose';
 			version = (targets.find((target) => target.newer) ?? targets[0])?.version;
-		} else {
+		} else if (action === 'rollback') {
 			step = 'review';
 			void runPreview();
+		} else {
+			step = 'confirm';
 		}
 	}
 
@@ -230,9 +233,7 @@
 	const blockedByPlacement = $derived(preview?.requested === 'running' && !preview.schedulable);
 	const settled = $derived(problem?.kind === 'conflict' || problem?.kind === 'uncertain');
 	const canSubmit = $derived(
-		canApply &&
-			preview !== null &&
-			!blockedByPlacement &&
+		(step === 'confirm' || (preview !== null && !blockedByPlacement)) &&
 			!settled &&
 			(!needsConfirmation || originalStopped)
 	);
@@ -297,13 +298,18 @@
 		step = 'choose';
 	}
 
-	/** After a conflict: show the current state and plan against it. */
+	/** After a conflict: take the current state, and plan against it where a plan is shown. */
 	async function reviewCurrent() {
 		previewing = true;
 		await onReload();
 		revision = deployment.revision;
 		deviceRevision = deployment.deviceRevision;
-		await runPreview();
+		if (step === 'review') {
+			await runPreview();
+		} else {
+			problem = null;
+			previewing = false;
+		}
 	}
 
 	async function closeAndReload() {
@@ -341,7 +347,7 @@
 <Dialog
 	bind:open
 	title={configuring ? m.configure_title({ name }) : titles[action]({ name })}
-	description={configuring ? m.configure_description() : m.preview_description()}
+	description={step === 'confirm' ? undefined : m.preview_description()}
 	width="md"
 >
 	{#if step === 'choose'}
@@ -364,41 +370,38 @@
 						</label>
 					{/each}
 				</fieldset>
-			{:else}
-				<Callout title={m.update_none_title()}>
-					{m.update_none_body({ driver: deployment.driverId })}
-				</Callout>
+			{:else if !published}
+				<p class="note">{m.update_none_body({ driver: deployment.driverId })}</p>
 			{/if}
 			{#if published && !configuring}
 				{@const outcome = acquisitions.outcome}
-				<Callout
-					tone={acquisitions.problem || outcome?.tone === 'fail' ? 'fail' : 'info'}
-					title={m.update_published_title({ version: published })}
+				<div
+					class="download"
+					data-tone={acquisitions.problem || outcome?.tone === 'fail' ? 'fail' : undefined}
 				>
-					{#if !canApply}
-						<p>{m.update_published_body()}</p>
-					{:else if acquisitions.problem}
-						<p>{acquisitions.problem}</p>
-					{:else if outcome && outcome.tone !== 'info'}
-						<p>{outcome.title}</p>
-					{:else if downloadRunning || fetching}
-						<p>{m.update_published_downloading({ version: published })}</p>
-					{:else}
-						<p>{m.update_published_download_body()}</p>
-					{/if}
-					{#if canApply}
-						<div>
-							<Button
-								size="sm"
-								icon={Download}
-								busy={acquisitions.submitting || downloadRunning || !!fetching}
-								onclick={download}
-							>
-								{m.update_download({ version: published })}
-							</Button>
-						</div>
-					{/if}
-				</Callout>
+					<div class="download-text">
+						<span class="download-title">{m.update_published_title({ version: published })}</span>
+						<span class="note">
+							{#if acquisitions.problem}
+								{acquisitions.problem}
+							{:else if outcome && outcome.tone !== 'info'}
+								{outcome.title}
+							{:else if downloadRunning || fetching}
+								{m.update_published_downloading({ version: published })}
+							{:else}
+								{m.update_published_download_body()}
+							{/if}
+						</span>
+					</div>
+					<Button
+						size="sm"
+						icon={Download}
+						busy={acquisitions.submitting || downloadRunning || !!fetching}
+						onclick={download}
+					>
+						{m.update_download({ version: published })}
+					</Button>
+				</div>
 			{/if}
 			{#if targets.length && !configuring && !fixedVersion}
 				<Checkbox bind:checked={changeSettings} hint={m.update_change_configuration_hint()}>
@@ -431,13 +434,24 @@
 						/>
 					</fieldset>
 				{/if}
-			{:else}
-				<p class="note">{m.update_configuration_note()}</p>
 			{/if}
 		</form>
 	{:else}
 		<div class="stack">
-			{#if previewing}
+			{#if step === 'confirm'}
+				{#if action === 'stop'}
+					<p class="note">{m.confirm_stop()}</p>
+				{:else if action === 'restart'}
+					<p class="note">{m.confirm_restart()}</p>
+				{:else if needsConfirmation}
+					<Callout tone="warn" title={m.consequence_migration_title()}>
+						{m.consequence_migration_body()}
+					</Callout>
+					<Checkbox bind:checked={originalStopped}>{m.confirm_original_stopped()}</Checkbox>
+				{:else}
+					<p class="note">{m.confirm_start()}</p>
+				{/if}
+			{:else if previewing}
 				<Loading label={m.preview_loading()} />
 			{:else if preview}
 				<Facts>
@@ -479,38 +493,6 @@
 						<PlacementFailures failures={preview.placementFailures} />
 					</Callout>
 				{/if}
-
-				{#if action === 'start'}
-					{#if needsConfirmation}
-						<Callout tone="warn" title={m.consequence_migration_title()}>
-							{m.consequence_migration_body()}
-						</Callout>
-						{#if canApply}
-							<Checkbox bind:checked={originalStopped} hint={m.confirm_original_stopped_hint()}>
-								{m.confirm_original_stopped()}
-							</Checkbox>
-						{/if}
-					{:else}
-						<Callout>{m.consequence_start()}</Callout>
-					{/if}
-				{:else if action === 'stop'}
-					<Callout tone="warn" title={m.consequence_stop_title()}>
-						<p>{m.consequence_stop_body()}</p>
-						<p>{m.consequence_stop_migration()}</p>
-					</Callout>
-				{:else if action === 'restart'}
-					<Callout>{m.consequence_restart()}</Callout>
-				{:else if configuring}
-					<Callout>
-						{deployment.requested === 'running'
-							? m.consequence_configure_running()
-							: m.consequence_configure_stopped()}
-					</Callout>
-				{:else if action === 'update'}
-					<Callout>{m.consequence_update({ version: targetVersion })}</Callout>
-				{:else}
-					<Callout>{m.consequence_rollback({ version: targetVersion })}</Callout>
-				{/if}
 			{/if}
 
 			{#if problem}
@@ -530,10 +512,6 @@
 						<PlacementFailures failures={problem.failures} />
 					{/if}
 				</Callout>
-			{/if}
-
-			{#if !canApply && !previewing}
-				<p class="note">{m.preview_viewer_note()}</p>
 			{/if}
 		</div>
 	{/if}
@@ -557,18 +535,16 @@
 						: m.common_back()}
 				</Button>
 			{/if}
-			<Button variant="ghost" onclick={() => (open = false)}>
-				{canApply ? m.common_cancel() : m.common_close()}
-			</Button>
+			<Button variant="ghost" onclick={() => (open = false)}>{m.common_cancel()}</Button>
 			{#if problem?.kind === 'conflict'}
 				<Button variant="primary" onclick={reviewCurrent} busy={previewing}>
 					{m.action_review_current()}
 				</Button>
 			{:else if problem?.kind === 'uncertain'}
 				<Button variant="primary" onclick={closeAndReload}>{m.action_close_reload()}</Button>
-			{:else if !preview && problem?.kind === 'other' && !previewing}
+			{:else if step === 'review' && !preview && problem?.kind === 'other' && !previewing}
 				<Button onclick={runPreview}>{m.preview_again()}</Button>
-			{:else if canApply && (preview || previewing)}
+			{:else if step === 'confirm' || preview || previewing}
 				<Button
 					variant={action === 'stop' ? 'danger' : 'primary'}
 					disabled={!canSubmit}
@@ -576,11 +552,11 @@
 					onclick={apply}
 				>
 					{action === 'start'
-						? m.action_apply_start()
+						? m.action_start()
 						: action === 'stop'
-							? m.action_apply_stop()
+							? m.action_stop()
 							: action === 'restart'
-								? m.action_apply_restart()
+								? m.action_restart()
 								: configuring
 									? m.configure_apply()
 									: action === 'update'
@@ -662,6 +638,31 @@
 	.note {
 		color: var(--text-2);
 		font-size: var(--text-sm);
+	}
+
+	.download {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		padding: var(--space-3);
+		border-radius: var(--radius-md);
+		box-shadow: inset 0 0 0 1px var(--border-strong);
+	}
+
+	.download[data-tone='fail'] {
+		box-shadow: inset 0 0 0 1px var(--fail);
+	}
+
+	.download-text {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+
+	.download-title {
+		font-weight: var(--weight-semibold);
 	}
 
 	.unchanged {

@@ -7,7 +7,7 @@
 	import { systemKeys } from '#lib/system/queries.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
-	import Card from '#lib/ui/Card.svelte';
+	import DetailSection from '#lib/ui/DetailSection.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import TextField from '#lib/ui/TextField.svelte';
 	import { siteProblem, type SiteProblem } from './problems';
@@ -91,7 +91,7 @@
 	}
 </script>
 
-<Card title={m.nomad_jobs_title()} description={m.nomad_jobs_description()}>
+<DetailSection title={m.nomad_jobs_title()}>
 	<form class="form" onsubmit={submit} novalidate>
 		{#if saved}<Callout tone="ok" title={m.nomad_jobs_saved()} live />{/if}
 		{#if problem}
@@ -121,7 +121,7 @@
 			<span class="note">{m.nomad_jobs_note()}</span>
 		</div>
 	</form>
-</Card>
+</DetailSection>
 
 <style>
 	.form {

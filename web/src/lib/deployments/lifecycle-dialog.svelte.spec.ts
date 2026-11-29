@@ -57,19 +57,28 @@ function fakeManager(handlers: { preview?: Route; apply?: Route }) {
 	return { api, calls };
 }
 
+const failure = {
+	group: 'device',
+	nodesEvaluated: 3,
+	nodesFiltered: 3,
+	nodesExhausted: 0,
+	constraints: { '${attr.cpu.arch}': 3 },
+	resources: {}
+};
+
 const error = (status: number, code: string, details?: unknown) =>
 	Response.json({ error: code, code, details }, { status });
 
 describe('LifecycleDialog', () => {
-	it('shows viewers the plan but no way to apply it', async () => {
-		const { api, calls } = fakeManager({});
-		await render(LifecycleHarness, { api, action: 'start', deployment: stopped, canApply: false });
-		await expect.element(page.getByText('Nomad can place the driver now')).toBeVisible();
+	it('starts a device after a confirmation, without asking Nomad for a plan', async () => {
+		const { api, calls } = fakeManager({ apply: () => Response.json({ nodeId, revision: 8 }) });
+		await render(LifecycleHarness, { api, action: 'start', deployment: stopped });
 		await expect
-			.element(page.getByText('You can preview changes; an administrator applies them.'))
+			.element(page.getByText('Nomad starts the driver on an eligible client.'))
 			.toBeVisible();
-		expect(page.getByRole('button', { name: 'Start driver' }).elements()).toHaveLength(0);
-		expect(calls).toEqual([{ dryRun: true, body: { revision: 7 } }]);
+		await userEvent.click(page.getByRole('button', { name: 'Start', exact: true }));
+		await expect.element(page.getByTestId('dialog-state')).toHaveTextContent('closed');
+		expect(calls).toEqual([{ dryRun: false, body: { revision: 7 } }]);
 	});
 
 	it('starts a migrated device only after the original driver is confirmed stopped', async () => {
@@ -83,7 +92,7 @@ describe('LifecycleDialog', () => {
 			deployment: { ...stopped, requiresOriginalStopped: true },
 			onApplied
 		});
-		const start = page.getByRole('button', { name: 'Start driver' });
+		const start = page.getByRole('button', { name: 'Start', exact: true });
 		await expect.element(start).toBeDisabled();
 		await userEvent.click(
 			page.getByLabelText('The original external driver for this device is stopped')
@@ -104,34 +113,36 @@ describe('LifecycleDialog', () => {
 
 	it('does not offer to apply a plan Nomad cannot place, and says why', async () => {
 		const { api } = fakeManager({
-			preview: () =>
-				Response.json(
-					plan({
-						schedulable: false,
-						placementFailures: [
-							{
-								group: 'device',
-								nodesEvaluated: 3,
-								nodesFiltered: 3,
-								nodesExhausted: 0,
-								constraints: { '${attr.cpu.arch}': 3 },
-								resources: {}
-							}
-						]
-					})
-				)
+			preview: () => Response.json(plan({ schedulable: false, placementFailures: [failure] }))
 		});
-		await render(LifecycleHarness, { api, action: 'start', deployment: stopped });
+		await render(LifecycleHarness, {
+			api,
+			action: 'rollback',
+			deployment: { ...stopped, requested: 'running', previousVersion: '1.3.0' }
+		});
 		await expect.element(page.getByText('Nomad cannot place the driver')).toBeVisible();
 		await expect.element(page.getByText('${attr.cpu.arch}')).toBeVisible();
-		await expect.element(page.getByRole('button', { name: 'Start driver' })).toBeDisabled();
+		await expect.element(page.getByRole('button', { name: 'Roll back to 1.3.0' })).toBeDisabled();
 	});
 
-	it('plans again against the current state after someone else changed the deployment', async () => {
+	it('says why Nomad refused to place a start', async () => {
+		const { api } = fakeManager({
+			apply: () => error(409, 'placement_failed', { placementFailures: [failure] })
+		});
+		await render(LifecycleHarness, { api, action: 'start', deployment: stopped });
+		await userEvent.click(page.getByRole('button', { name: 'Start', exact: true }));
+		await expect.element(page.getByText('${attr.cpu.arch}')).toBeVisible();
+		await expect.element(page.getByTestId('dialog-state')).toHaveTextContent('open');
+	});
+
+	it('applies again against the current state after someone else changed the deployment', async () => {
+		let conflicted = false;
 		const { api, calls } = fakeManager({
-			preview: (_request, body) =>
-				Response.json(plan({ currentRevision: body.revision as number })),
-			apply: () => error(409, 'revision_conflict', { currentRevision: 9 })
+			apply: () => {
+				if (conflicted) return Response.json({ nodeId, revision: 10 });
+				conflicted = true;
+				return error(409, 'revision_conflict', { currentRevision: 9 });
+			}
 		});
 		await render(LifecycleHarness, {
 			api,
@@ -139,27 +150,28 @@ describe('LifecycleDialog', () => {
 			deployment: stopped,
 			reloaded: { ...stopped, revision: 9 }
 		});
-		await userEvent.click(page.getByRole('button', { name: 'Start driver' }));
+		const start = page.getByRole('button', { name: 'Start', exact: true });
+		await userEvent.click(start);
 		// A warning, announced politely rather than as an alert.
-		await expect.element(page.getByText(/changed after you opened this preview/)).toBeVisible();
+		await expect.element(page.getByText(/changed after you opened/)).toBeVisible();
 		await userEvent.click(page.getByRole('button', { name: 'Review current state' }));
-		await expect.element(page.getByRole('button', { name: 'Start driver' })).toBeEnabled();
+		await userEvent.click(start);
+		await expect.element(page.getByTestId('dialog-state')).toHaveTextContent('closed');
 		expect(calls.map((call) => [call.dryRun, call.body.revision])).toEqual([
-			[true, 7],
 			[false, 7],
-			[true, 9]
+			[false, 9]
 		]);
 	});
 
 	it('asks to check the state instead of retrying when the outcome is unknown', async () => {
 		const { api, calls } = fakeManager({ apply: () => error(502, 'upstream_error') });
 		await render(LifecycleHarness, { api, action: 'start', deployment: stopped });
-		await userEvent.click(page.getByRole('button', { name: 'Start driver' }));
+		await userEvent.click(page.getByRole('button', { name: 'Start', exact: true }));
 		await expect.element(page.getByText(/may have been applied/)).toBeVisible();
-		expect(page.getByRole('button', { name: 'Start driver' }).elements()).toHaveLength(0);
+		expect(page.getByRole('button', { name: 'Start', exact: true }).elements()).toHaveLength(0);
 		await userEvent.click(page.getByRole('button', { name: 'Close and reload' }));
 		await expect.element(page.getByTestId('dialog-state')).toHaveTextContent('closed');
-		expect(calls.filter((call) => !call.dryRun)).toHaveLength(1);
+		expect(calls).toHaveLength(1);
 	});
 
 	it('lets the operator choose the version before planning an update', async () => {

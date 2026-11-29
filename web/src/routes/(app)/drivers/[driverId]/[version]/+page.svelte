@@ -1,5 +1,4 @@
 <script lang="ts">
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Download from '@lucide/svelte/icons/download';
 	import Plus from '@lucide/svelte/icons/plus';
 	import SearchX from '@lucide/svelte/icons/search-x';
@@ -17,7 +16,8 @@
 	import RemoveReleaseDialog from '#lib/catalog/RemoveReleaseDialog.svelte';
 	import { setupPath } from '#lib/catalog/drivers.js';
 	import { deploymentsQuery } from '#lib/deployments/queries.js';
-	import { deviceName, shortDigest } from '#lib/deployments/view.js';
+	import DeploymentTable from '#lib/deployments/DeploymentTable.svelte';
+	import { shortDigest } from '#lib/deployments/view.js';
 	import { operationKeys } from '#lib/operations/operations.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
@@ -25,11 +25,15 @@
 	import { capabilitiesQuery } from '#lib/system/queries.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import BackLink from '#lib/ui/BackLink.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import CopyButton from '#lib/ui/CopyButton.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
+	import DetailSection from '#lib/ui/DetailSection.svelte';
+	import DetailTabs from '#lib/ui/DetailTabs.svelte';
 	import Facts from '#lib/ui/Facts.svelte';
+	import HelpTip from '#lib/ui/HelpTip.svelte';
 	import Loading from '#lib/ui/Loading.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 
@@ -97,21 +101,21 @@
 	}
 
 	async function removed() {
-		notices.leave('/(app)/catalog/[driverId]', {
+		notices.leave('/(app)/drivers/[driverId]', {
 			tone: 'info',
 			title: m.release_removed({ driver: identity.driverId, version: identity.version })
 		});
 		queryClient.removeQueries({ queryKey: catalogKeys.all });
-		await goto(resolve('/(app)/catalog/[driverId]', { driverId: identity.driverId }));
+		await goto(resolve('/(app)/drivers/[driverId]', { driverId: identity.driverId }));
 	}
 
 	const github = 'https://github.com/VideoIPath/VideoIPath_External_Drivers/tree';
 </script>
 
-<a class="back" href={resolve('/(app)/catalog/[driverId]', { driverId: identity.driverId })}>
-	<ArrowLeft size={15} aria-hidden="true" />
-	{m.release_back_to_driver()}
-</a>
+<BackLink
+	href={resolve('/(app)/drivers/[driverId]', { driverId: identity.driverId })}
+	label={record?.displayName ?? identity.driverId}
+/>
 
 {#if notFound}
 	<PageHeader title={m.release_not_found_title()} />
@@ -127,30 +131,38 @@
 	<PageHeader title={m.release_title()} />
 	<Card><Loading label={m.catalog_loading()} /></Card>
 {:else}
-	<PageHeader
-		title={record.displayName}
-		description={m.deployment_driver_line({ driver: record.driverId, version: record.version })}
-	>
-		{#snippet actions()}
+	<PageHeader title={`${record.displayName} ${record.version}`}>
+		{#snippet meta()}
+			<span class="mono">{record.driverId}</span>
 			{#if retained.data}
-				{#if clusterReady}
-					<Button
-						variant="primary"
-						icon={Plus}
-						href={setupPath(resolve('/(app)/devices/new'), identity)}
-					>
-						{m.catalog_stage()}
-					</Button>
-				{/if}
-				{#if session.isAdmin}
+				<Badge tone="ok">{m.catalog_downloaded()}</Badge>
+			{:else}
+				<Badge>{m.catalog_published_only()}</Badge>
+			{/if}
+			<Badge tone={record.origin === 'customer' ? 'neutral' : 'accent'}>
+				{record.origin === 'customer' ? m.catalog_customer() : m.catalog_maintainer()}
+			</Badge>
+		{/snippet}
+		{#snippet actions()}
+			{#if session.isAdmin}
+				{#if retained.data}
+					{#if clusterReady}
+						<Button
+							variant="primary"
+							icon={Plus}
+							href={setupPath(resolve('/(app)/devices/new'), identity)}
+						>
+							{m.catalog_stage()}
+						</Button>
+					{/if}
 					<Button icon={Trash2} onclick={() => (removeOpen = true)}>
 						{m.release_remove_action()}
 					</Button>
+				{:else}
+					<Button variant="primary" icon={Download} busy={downloading} onclick={download}>
+						{m.catalog_download()}
+					</Button>
 				{/if}
-			{:else if session.isAdmin}
-				<Button variant="primary" icon={Download} busy={downloading} onclick={download}>
-					{m.catalog_download()}
-				</Button>
 			{/if}
 		{/snippet}
 	</PageHeader>
@@ -162,45 +174,57 @@
 		</Callout>
 	{/if}
 	{#if problem}<Callout tone="fail" title={problem} live />{/if}
-	{#if !retained.data}
-		<Callout title={m.release_published_only_title()}>{m.release_published_only_body()}</Callout>
-	{/if}
 
-	<div class="layout">
-		<div class="column">
-			<Card title={m.release_inputs_title()} description={m.release_inputs_description()} flush>
-				<ReleaseInputs {declaration} />
-			</Card>
-			<Card title={m.release_monitoring_title()}>
-				{#if declaration.controlHealth}
-					<p>
-						{m.release_control_check({
-							path: declaration.controlHealth.path,
-							port: declaration.controlHealth.port
-						})}
-					</p>
-				{:else}
-					<Callout tone="warn" title={m.release_no_control_check_title()}>
-						{m.release_no_control_check_body()}
-					</Callout>
-				{/if}
-			</Card>
-		</div>
-		<div class="column">
-			<Card title={m.release_facts_title()}>
+	<DetailTabs
+		label={m.release_tabs_label()}
+		tabs={[
+			{ value: 'overview', label: m.device_tab_overview(), panel: overviewPanel },
+			{
+				value: 'inputs',
+				label: m.release_inputs_title(),
+				count: declaration.inputs.length,
+				panel: inputsPanel
+			},
+			...(retained.data
+				? [
+						{
+							value: 'devices',
+							label: m.nav_devices(),
+							count: running.length,
+							panel: devicesPanel
+						}
+					]
+				: [])
+		]}
+	/>
+
+	{#snippet overviewPanel()}
+		<div class="overview">
+			<DetailSection title={m.release_facts_title()}>
 				<Facts>
 					<dt>{m.facts_driver()}</dt>
-					<dd><code>{record.driverId}</code></dd>
+					<dd>
+						<a href={resolve('/(app)/drivers/[driverId]', { driverId: record.driverId })}>
+							<code>{record.driverId}</code>
+						</a>
+					</dd>
 					<dt>{m.facts_version()}</dt>
 					<dd><span class="mono">{record.version}</span></dd>
-					<dt>{m.catalog_origin()}</dt>
+					<dt>{m.release_monitoring_title()}</dt>
 					<dd>
-						<Badge tone={record.origin === 'customer' ? 'neutral' : 'accent'}>
-							{record.origin === 'customer' ? m.catalog_customer() : m.catalog_maintainer()}
-						</Badge>
-						<!-- Customer releases are imported or built here; only published ones are downloaded. -->
-						{#if retained.data && record.origin !== 'customer'}
-							<Badge>{m.catalog_downloaded()}</Badge>
+						{#if declaration.controlHealth}
+							<Badge tone="ok">{m.driver_overview_monitored()}</Badge>
+							<span class="secondary mono">
+								{declaration.controlHealth.path} · {declaration.controlHealth.port}
+							</span>
+						{:else}
+							<span class="with-help">
+								<Badge tone="warn">{m.driver_overview_not_monitored()}</Badge>
+								<HelpTip
+									label={m.release_monitoring_title()}
+									help={m.release_no_control_check_body()}
+								/>
+							</span>
 						{/if}
 					</dd>
 					{#if record.source?.commit}
@@ -235,28 +259,29 @@
 					<dt>{m.catalog_platform()}</dt>
 					<dd><code>{record.image.platforms.join(', ')}</code></dd>
 				</Facts>
-			</Card>
-			{#if retained.data}
-				<Card title={m.release_used_by_title()}>
-					{#if running.length}
-						<ul class="devices">
-							{#each running as device (device.nodeId)}
-								<li>
-									<a href={resolve('/(app)/devices/[nodeId]', { nodeId: device.nodeId })}>
-										{deviceName(device)}
-									</a>
-								</li>
-							{/each}
-						</ul>
-					{:else if deployments.data}
-						<p class="note">{m.release_used_by_none()}</p>
-					{:else}
-						<Loading label={m.deployments_loading()} />
-					{/if}
-				</Card>
-			{/if}
+			</DetailSection>
 		</div>
-	</div>
+	{/snippet}
+
+	{#snippet inputsPanel()}
+		<ReleaseInputs {declaration} />
+	{/snippet}
+
+	{#snippet devicesPanel()}
+		{#if !deployments.data}
+			<Loading label={m.deployments_loading()} />
+		{:else if running.length}
+			<DeploymentTable
+				rows={running}
+				updates={new Map()}
+				showInventory={running.some(
+					(device) => device.approvalEvidence?.reason !== 'reader_not_configured'
+				)}
+			/>
+		{:else}
+			<p class="panel">{m.release_used_by_none()}</p>
+		{/if}
+	{/snippet}
 
 	{#if session.isAdmin && retained.data}
 		<RemoveReleaseDialog
@@ -268,57 +293,25 @@
 {/if}
 
 <style>
-	.back {
+	.overview {
+		padding: var(--space-4) 0 var(--space-5);
+	}
+
+	.with-copy,
+	.with-help {
 		display: inline-flex;
 		align-items: center;
-		align-self: flex-start;
 		gap: var(--space-2);
-		margin-bottom: calc(-1 * var(--space-3));
-		color: var(--text-2);
+	}
+
+	.secondary {
+		margin-left: var(--space-2);
+		color: var(--text-3);
 		font-size: var(--text-sm);
-		font-weight: var(--weight-semibold);
-		text-decoration: none;
 	}
 
-	.back:hover {
-		color: var(--text);
-	}
-
-	.layout {
-		display: grid;
-		grid-template-columns: minmax(0, 2fr) minmax(19rem, 1fr);
-		align-items: start;
-		gap: var(--space-5);
-	}
-
-	@media (max-width: 68rem) {
-		.layout {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
-
-	.column {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-5);
-		min-width: 0;
-	}
-
-	.with-copy {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-
-	.devices {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		margin: 0;
-		padding-left: var(--space-5);
-	}
-
-	.note {
+	.panel {
+		padding: var(--space-4);
 		color: var(--text-2);
 	}
 </style>

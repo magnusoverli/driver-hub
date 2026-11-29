@@ -1,5 +1,4 @@
 <script lang="ts">
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Download from '@lucide/svelte/icons/download';
 	import Plus from '@lucide/svelte/icons/plus';
 	import SearchX from '@lucide/svelte/icons/search-x';
@@ -19,10 +18,10 @@
 		type RetainedRelease
 	} from '#lib/catalog/queries.js';
 	import RemoveReleaseDialog from '#lib/catalog/RemoveReleaseDialog.svelte';
-	import ConditionLabel from '#lib/deployments/ConditionLabel.svelte';
+	import DeploymentTable from '#lib/deployments/DeploymentTable.svelte';
 	import { freshObservations } from '#lib/deployments/observations.svelte.js';
 	import { deploymentsQuery } from '#lib/deployments/queries.js';
-	import { deviceName, sortByName } from '#lib/deployments/view.js';
+	import { sortByName } from '#lib/deployments/view.js';
 	import { operationsQuery } from '#lib/operations/operations.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
@@ -30,20 +29,23 @@
 	import { capabilitiesQuery } from '#lib/system/queries.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import BackLink from '#lib/ui/BackLink.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import Loading from '#lib/ui/Loading.svelte';
+	import DetailTabs from '#lib/ui/DetailTabs.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import StatusStrip from '#lib/ui/StatusStrip.svelte';
 	import Table from '#lib/ui/Table.svelte';
 
 	const api = getApi();
 	const session = getSession();
 	const client = useQueryClient();
 	// Outcomes of actions that led here, such as removing a version on its own page.
-	const notices = getNotices().take('/(app)/catalog/[driverId]');
+	const notices = getNotices().take('/(app)/drivers/[driverId]');
 
 	const driverId = $derived(page.params.driverId ?? '');
 	let prerelease = $state(false);
@@ -97,7 +99,7 @@
 	);
 
 	const releasePage = (version: string) =>
-		resolve('/(app)/catalog/[driverId]/[version]', { driverId, version });
+		resolve('/(app)/drivers/[driverId]/[version]', { driverId, version });
 
 	const setUp = (release: RetainedRelease) => setupPath(resolve('/(app)/devices/new'), release);
 
@@ -118,10 +120,7 @@
 	}
 </script>
 
-<a class="back" href={resolve('/(app)/catalog')}>
-	<ArrowLeft size={15} aria-hidden="true" />
-	{m.nav_catalog()}
-</a>
+<BackLink href={resolve('/(app)/drivers')} label={m.nav_drivers()} />
 
 {#each notices as item, index (index)}
 	<Callout tone={item.tone} title={item.title} live>{item.body}</Callout>
@@ -143,25 +142,37 @@
 {:else}
 	{@const latest = driver.latest}
 	{@const ready = driver.newestDownloaded}
-	<PageHeader title={driver.name} description={driver.driverId}>
-		{#snippet actions()}
-			{#if latest.state === 'available' && latest.published && session.isAdmin}
-				<Button
-					variant={ready ? 'secondary' : 'primary'}
-					icon={Download}
-					busy={acquisitions.submitting}
-					onclick={() => download(latest)}
-				>
-					{m.driver_download_version({ version: latest.version })}
-				</Button>
+	<PageHeader title={driver.name}>
+		{#snippet meta()}
+			<span class="mono">{driver.driverId}</span>
+			{#if ready}
+				<Badge tone="ok">{m.catalog_downloaded()}</Badge>
+			{:else if latest.state === 'downloading'}
+				<Badge tone="accent">{m.catalog_downloading()}</Badge>
+			{:else}
+				<Badge>{m.catalog_published_only()}</Badge>
 			{/if}
-			{#if ready?.retained && clusterReady}
-				{@const release = ready.retained}
-				<Button variant="primary" icon={Plus} href={setUp(release)}>
-					{ready === latest
-						? m.catalog_stage()
-						: m.catalog_stage_version({ version: ready.version })}
-				</Button>
+			{#if driver.custom}<Badge>{m.catalog_custom()}</Badge>{/if}
+		{/snippet}
+		{#snippet actions()}
+			{#if session.isAdmin}
+				{#if latest.state === 'available' && latest.published}
+					<Button
+						variant={ready ? 'secondary' : 'primary'}
+						icon={Download}
+						busy={acquisitions.submitting}
+						onclick={() => download(latest)}
+					>
+						{m.driver_download_version({ version: latest.version })}
+					</Button>
+				{/if}
+				{#if ready?.retained && clusterReady}
+					<Button variant="primary" icon={Plus} href={setUp(ready.retained)}>
+						{ready === latest
+							? m.catalog_stage()
+							: m.catalog_stage_version({ version: ready.version })}
+					</Button>
+				{/if}
 			{/if}
 		{/snippet}
 	</PageHeader>
@@ -184,70 +195,120 @@
 		</Callout>
 	{/if}
 
-	<DriverOverview
-		release={{ driverId, version: (ready ?? latest).version }}
-		downloaded={ready !== undefined}
+	<DetailTabs
+		label={m.driver_tabs_label()}
+		tabs={[
+			{ value: 'overview', label: m.device_tab_overview(), panel: overviewPanel },
+			{
+				value: 'versions',
+				label: m.driver_versions_title(),
+				count: driver.versions.length,
+				panel: versionsPanel
+			},
+			{ value: 'devices', label: m.nav_devices(), count: devices.length, panel: devicesPanel }
+		]}
 	/>
 
-	<div class="layout">
-		<Card title={m.driver_versions_title()} flush>
-			{#snippet actions()}
-				<Checkbox bind:checked={prerelease}>{m.catalog_include_pre()}</Checkbox>
-			{/snippet}
-			<Table label={m.driver_versions_title()}>
-				<thead>
-					<tr>
-						<th scope="col">{m.catalog_version()}</th>
-						<th scope="col">{m.catalog_channel()}</th>
-						<th scope="col">{m.catalog_availability()}</th>
-						<th scope="col">{m.catalog_devices()}</th>
+	{#snippet overviewPanel()}
+		<div class="overview">
+			<StatusStrip
+				cells={[
+					{
+						id: 'latest',
+						label: m.catalog_latest(),
+						tone: 'neutral',
+						state: latest.version,
+						sub: channel(latest)
+					},
+					{
+						id: 'retained',
+						label: m.driver_on_hub(),
+						tone: ready ? 'ok' : 'muted',
+						state: ready?.version ?? m.driver_on_hub_none(),
+						sub: driver.versions.some((version) => version.state === 'downloading')
+							? m.catalog_downloading()
+							: undefined
+					},
+					{
+						id: 'devices',
+						label: m.nav_devices(),
+						tone: driver.devices ? 'ok' : 'muted',
+						state: String(driver.devices)
+					},
+					{
+						id: 'behind',
+						label: m.catalog_behind(),
+						tone: driver.behind ? 'warn' : driver.devices ? 'ok' : 'muted',
+						state: String(driver.behind)
+					}
+				]}
+			/>
+			<DriverOverview
+				release={{ driverId, version: (ready ?? latest).version }}
+				downloaded={ready !== undefined}
+			/>
+		</div>
+	{/snippet}
+
+	{#snippet versionsPanel()}
+		<div class="panel-bar">
+			<Checkbox bind:checked={prerelease}>{m.catalog_include_pre()}</Checkbox>
+		</div>
+		<Table label={m.driver_versions_title()}>
+			<thead>
+				<tr>
+					<th scope="col">{m.catalog_version()}</th>
+					<th scope="col">{m.catalog_channel()}</th>
+					<th scope="col">{m.catalog_availability()}</th>
+					<th scope="col" class="numeric">{m.catalog_devices()}</th>
+					{#if session.isAdmin}
 						<th scope="col"><span class="visually-hidden">{m.users_column_actions()}</span></th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each driver.versions as version (version.version)}
-						<tr>
-							<td>
-								<a class="version-link mono" href={releasePage(version.version)}>
-									{version.version}
-								</a>
-							</td>
-							<td>{channel(version)}</td>
-							<td>
-								{#if version.state === 'downloaded'}
-									<Badge tone="ok">{m.catalog_downloaded()}</Badge>
-								{:else if version.state === 'downloading'}
-									<Badge tone="accent">{m.catalog_downloading()}</Badge>
-								{:else}
-									<Badge>{m.catalog_published_only()}</Badge>
-								{/if}
-							</td>
-							<td>
-								{#if version.devices}<span class="mono">{version.devices}</span>
-								{:else}<span class="none">—</span>{/if}
-							</td>
-							<td>
+					{/if}
+				</tr>
+			</thead>
+			<tbody>
+				{#each driver.versions as version (version.version)}
+					<tr data-row-link>
+						<td>
+							<a class="row-link version-link mono" href={releasePage(version.version)}>
+								{version.version}
+							</a>
+						</td>
+						<td>{channel(version)}</td>
+						<td>
+							{#if version.state === 'downloaded'}
+								<Badge tone="ok">{m.catalog_downloaded()}</Badge>
+							{:else if version.state === 'downloading'}
+								<Badge tone="accent">{m.catalog_downloading()}</Badge>
+							{:else}
+								<Badge>{m.catalog_published_only()}</Badge>
+							{/if}
+						</td>
+						<td class="numeric">
+							{#if version.devices}<span class="mono">{version.devices}</span>
+							{:else}<span class="none">—</span>{/if}
+						</td>
+						{#if session.isAdmin}
+							<td class="above">
 								<span class="row-actions">
 									{#if version.retained}
 										{@const release = version.retained}
 										{#if clusterReady}
 											<Button size="sm" href={setUp(release)}>{m.catalog_stage()}</Button>
 										{/if}
-										{#if session.isAdmin}
-											<IconButton
-												size="sm"
-												icon={Trash2}
-												label={m.release_remove_label({
-													name: release.displayName,
-													version: release.version
-												})}
-												onclick={() => {
-													removing = release;
-													removeOpen = true;
-												}}
-											/>
-										{/if}
-									{:else if version.state === 'available' && version.published && session.isAdmin}
+										<IconButton
+											size="sm"
+											icon={Trash2}
+											label={m.release_remove_label({
+												name: release.displayName,
+												version: release.version
+											})}
+											onclick={() => {
+												removing = release;
+												removeOpen = true;
+											}}
+										/>
+									{:else if version.state === 'available' && version.published}
 										<Button
 											size="sm"
 											disabled={acquisitions.submitting}
@@ -258,36 +319,32 @@
 									{/if}
 								</span>
 							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</Table>
-		</Card>
+						{/if}
+					</tr>
+				{/each}
+			</tbody>
+		</Table>
+	{/snippet}
 
-		<Card title={m.driver_devices_title()} flush>
-			{#if !clusterReady}
-				<p class="panel">{m.driver_devices_no_cluster()}</p>
-			{:else if deployments.error}
-				<p class="panel">{errorMessage(deployments.error)}</p>
-			{:else if !deployments.data}
-				<Loading label={m.devices_loading()} />
-			{:else if devices.length}
-				<ul class="devices">
-					{#each devices as device (device.nodeId)}
-						<li>
-							<a href={resolve('/(app)/devices/[nodeId]', { nodeId: device.nodeId })}>
-								{deviceName(device)}
-							</a>
-							<span class="mono version">{device.version}</span>
-							<ConditionLabel input={device} />
-						</li>
-					{/each}
-				</ul>
-			{:else}
-				<p class="panel">{m.driver_no_devices()}</p>
-			{/if}
-		</Card>
-	</div>
+	{#snippet devicesPanel()}
+		{#if !clusterReady}
+			<p class="panel">{m.driver_devices_no_cluster()}</p>
+		{:else if deployments.error}
+			<p class="panel">{errorMessage(deployments.error)}</p>
+		{:else if !deployments.data}
+			<Loading label={m.devices_loading()} />
+		{:else if devices.length}
+			<DeploymentTable
+				rows={devices}
+				updates={new Map()}
+				showInventory={devices.some(
+					(device) => device.approvalEvidence?.reason !== 'reader_not_configured'
+				)}
+			/>
+		{:else}
+			<p class="panel">{m.driver_no_devices()}</p>
+		{/if}
+	{/snippet}
 {/if}
 
 {#if removing && session.isAdmin}
@@ -295,38 +352,27 @@
 {/if}
 
 <style>
-	.back {
-		display: inline-flex;
-		align-items: center;
-		align-self: flex-start;
-		gap: var(--space-2);
-		margin-bottom: calc(-1 * var(--space-3));
-		color: var(--text-2);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-semibold);
-		text-decoration: none;
-	}
-
-	.back:hover {
-		color: var(--text);
-	}
-
-	.layout {
-		display: grid;
-		grid-template-columns: minmax(0, 1.6fr) minmax(18rem, 1fr);
-		align-items: start;
+	.overview {
+		display: flex;
+		flex-direction: column;
 		gap: var(--space-5);
+		padding-bottom: var(--space-5);
 	}
 
-	@media (max-width: 68rem) {
-		.layout {
-			grid-template-columns: minmax(0, 1fr);
-		}
+	.overview > :global(.strip) {
+		border-bottom: 1px solid var(--border);
+	}
+
+	.panel-bar {
+		display: flex;
+		justify-content: flex-end;
+		padding: var(--space-3) var(--space-4);
+		border-bottom: 1px solid var(--border);
 	}
 
 	.version-link {
 		color: var(--text);
-		font-weight: var(--weight-medium);
+		font-weight: var(--weight-semibold);
 		text-decoration: none;
 	}
 
@@ -336,6 +382,17 @@
 
 	.none {
 		color: var(--text-3);
+	}
+
+	.numeric {
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+	}
+
+	/* Controls in a row stay clickable above the link that covers the row. */
+	.above {
+		position: relative;
+		z-index: 1;
 	}
 
 	.row-actions {
@@ -348,41 +405,5 @@
 	.panel {
 		padding: var(--space-4);
 		color: var(--text-2);
-	}
-
-	.devices {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-
-	.devices li {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
-		gap: var(--space-1) var(--space-3);
-		padding: var(--space-3) var(--space-4);
-	}
-
-	.devices li + li {
-		border-top: 1px solid var(--border);
-	}
-
-	.devices a {
-		font-weight: var(--weight-semibold);
-		text-decoration: none;
-	}
-
-	.devices a:hover {
-		text-decoration: underline;
-	}
-
-	.version {
-		color: var(--text-3);
-		font-size: var(--text-sm);
-		justify-self: end;
-	}
-
-	.devices :global(.condition) {
-		grid-column: 1 / -1;
 	}
 </style>

@@ -6,13 +6,13 @@
 	import { fieldLabel } from '#lib/deployments/configuration-form.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import Badge from '#lib/ui/Badge.svelte';
-	import Card from '#lib/ui/Card.svelte';
+	import DetailSection from '#lib/ui/DetailSection.svelte';
 	import Facts from '#lib/ui/Facts.svelte';
 	import Loading from '#lib/ui/Loading.svelte';
 	import { inputSource, requiredOperatorInputs } from './declaration';
 	import { releaseQuery, type Identity } from './queries';
 
-	/** What a driver needs and offers, from the version the catalog offers first. */
+	/** What a driver needs and offers, from the version a new device would use. */
 	let { release, downloaded }: { release: Identity; downloaded: boolean } = $props();
 
 	const api = getApi();
@@ -37,10 +37,7 @@
 	);
 </script>
 
-<Card
-	title={m.driver_overview_title()}
-	description={m.driver_overview_description({ version: release.version })}
->
+<DetailSection title={m.driver_overview_description({ version: release.version })}>
 	{#if detail.error}
 		<p class="muted">{errorMessage(detail.error)}</p>
 	{:else if !detail.data || !declaration}
@@ -82,7 +79,7 @@
 		</Facts>
 		<p class="more">
 			<a
-				href={resolve('/(app)/catalog/[driverId]/[version]', {
+				href={resolve('/(app)/drivers/[driverId]/[version]', {
 					driverId: release.driverId,
 					version: release.version
 				})}
@@ -91,7 +88,7 @@
 			</a>
 		</p>
 	{/if}
-</Card>
+</DetailSection>
 
 <style>
 	.inputs {

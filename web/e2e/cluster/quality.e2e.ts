@@ -33,15 +33,16 @@ test('no tab bar, table or panel scrolls by a stray pixel', async ({ page }) => 
 		await page.setViewportSize({ width, height: 900 });
 		for (const path of [
 			'/',
+			'/devices',
 			`/devices/${DEVICES.studio.nodeId}`,
 			'/devices/new',
-			'/catalog',
-			'/catalog/exampleco-meter',
-			'/catalog/exampleco-meter/1.4.0',
+			'/drivers',
+			'/drivers/exampleco-meter',
+			'/drivers/exampleco-meter/1.4.0',
 			'/activity',
 			'/settings/users',
-			'/settings/nomad',
-			'/settings/videoipath',
+			'/environment/nomad',
+			'/environment/videoipath',
 			'/settings/api-tokens',
 			'/settings/advanced'
 		]) {
@@ -57,14 +58,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
 	test.describe(`${colorScheme} theme`, () => {
 		test.use({ colorScheme });
 
-		test('catalog, staging, activity and site pages meet WCAG 2.2 AA', async ({ page }) => {
+		test('dashboard, drivers, staging, activity and site pages meet WCAG 2.2 AA', async ({
+			page
+		}) => {
 			await stubUpdates(page);
 			await page.route('**/api/v1/releases?*', (route) =>
 				route.fulfill({
 					json: { releases: [{ driverId: 'exampleco-meter', version: '1.5.0', prerelease: false }] }
 				})
 			);
-			await signIn(page, ADMIN, '/catalog');
+			await signIn(page, ADMIN, '/drivers');
 			await expect(page.getByRole('table', { name: 'Drivers' })).toBeVisible();
 			expect(await audit(page)).toEqual([]);
 
@@ -72,18 +75,21 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			await page.getByRole('menuitem', { name: /^New device with/ }).click();
 			const stage = page.getByRole('main');
 			await stage.getByLabel('Device name').fill('Accessibility meter');
-			await stage.getByRole('button', { name: 'Review plan' }).click();
+			await stage.getByRole('button', { name: 'Create and start' }).click();
 			await expect(stage.getByText('Required.').first()).toBeVisible();
 			expect(await audit(page)).toEqual([]);
 
 			for (const [path, heading] of [
-				['/catalog/exampleco-meter/1.4.0', 'ExampleCo Meter'],
+				['/', 'Dashboard'],
+				['/devices', 'Devices'],
+				[`/devices/${DEVICES.studio.nodeId}`, 'Studio 3 meter'],
+				['/drivers/exampleco-meter/1.4.0', 'ExampleCo Meter'],
 				['/activity', 'Activity'],
 				['/settings/users', 'Users'],
-				['/settings/nomad', 'Nomad cluster'],
-				['/settings/videoipath', 'VideoIPath'],
+				['/environment/nomad', 'Nomad'],
+				['/environment/videoipath', 'VideoIPath'],
 				['/settings/api-tokens', 'API tokens'],
-				['/settings/advanced', 'Advanced']
+				['/settings/advanced', 'Settings']
 			]) {
 				await page.goto(path);
 				await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();

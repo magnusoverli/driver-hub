@@ -20,8 +20,7 @@
 	} from '#lib/system/queries.js';
 	import { siteReadiness } from '#lib/system/readiness.js';
 	import CommandPalette from './CommandPalette.svelte';
-	import { recordLanding } from './landing';
-	import { paletteNavigation, sidebarNavigation, visibleNavigation } from './navigation';
+	import { visibleNavigation } from './navigation';
 	import SideNav from './SideNav.svelte';
 	import TopBar from './TopBar.svelte';
 
@@ -45,14 +44,13 @@
 		}).filter((item) => item.state === 'attention').length
 	);
 	const navigation = $derived(visibleNavigation(operator.role));
-	const sidebar = $derived(sidebarNavigation(navigation));
 	const shortcut = /Mac|iPhone|iPad/.test(globalThis.navigator?.userAgent ?? '') ? '⌘ K' : 'Ctrl K';
 
 	let paletteOpen = $state(false);
 	let passwordOpen = $state(false);
 	let menuOpen = $state(false);
 
-	// Running downloads and builds, shown beside the catalog wherever the operator is.
+	// Running downloads and builds, shown beside Drivers wherever the operator is.
 	const operations = createQuery(() => ({
 		...operationsQuery(api, ACTIVITY_POLL_MS),
 		enabled: capabilities.data?.asyncAcquisition === true
@@ -83,7 +81,6 @@
 		}))
 	);
 
-	recordLanding(page.route.id);
 	afterNavigate(() => (menuOpen = false));
 
 	function onKeydown(event: KeyboardEvent) {
@@ -106,7 +103,6 @@
 		{operator}
 		namespace={nomad.data?.state === 'connected' ? nomad.data.namespace : undefined}
 		{siteIssues}
-		canOpenSettings={session.isAdmin}
 		{shortcut}
 		canChangePassword={session.managesOwnPassword}
 		onSearch={() => (paletteOpen = true)}
@@ -116,7 +112,7 @@
 	/>
 	<div class="body">
 		<div class="side">
-			<SideNav items={sidebar} routeId={page.route.id} counts={{ catalog: running }} />
+			<SideNav items={navigation} routeId={page.route.id} counts={{ drivers: running }} />
 		</div>
 		<main id="main" tabindex="-1">
 			{@render children()}
@@ -130,14 +126,14 @@
 		<Dialog.Overlay class="dialog-overlay" />
 		<Dialog.Content class="nav-sheet">
 			<Dialog.Title class="visually-hidden">{m.shell_menu_title()}</Dialog.Title>
-			<SideNav items={sidebar} routeId={page.route.id} counts={{ catalog: running }} />
+			<SideNav items={navigation} routeId={page.route.id} counts={{ drivers: running }} />
 		</Dialog.Content>
 	</Dialog.Portal>
 </Dialog.Root>
 
 <CommandPalette
 	bind:open={paletteOpen}
-	navigation={paletteNavigation(navigation)}
+	{navigation}
 	{devices}
 	{releases}
 	canChangePassword={session.managesOwnPassword}

@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { DropdownMenu } from 'bits-ui';
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import CircleArrowUp from '@lucide/svelte/icons/circle-arrow-up';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
@@ -38,7 +37,7 @@
 	} from '#lib/deployments/queries.js';
 	import RenameDialog from '#lib/deployments/RenameDialog.svelte';
 	import ConfigurationList from '#lib/deployments/ConfigurationList.svelte';
-	import ConditionsTable from '#lib/deployments/ConditionsTable.svelte';
+	import StatusStrip from '#lib/deployments/StatusStrip.svelte';
 	import { runTone } from '#lib/deployments/states.js';
 	import EventsTable from '#lib/events/EventsTable.svelte';
 	import { eventKeys, eventsQuery } from '#lib/events/queries.js';
@@ -61,7 +60,6 @@
 		updateTargets,
 		type Condition
 	} from '#lib/deployments/view.js';
-	import { replaceState } from '$app/navigation';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
 	import { getNotices } from '#lib/shell/notices.js';
@@ -79,7 +77,9 @@
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import Loading from '#lib/ui/Loading.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
-	import Tabs from '#lib/ui/Tabs.svelte';
+	import BackLink from '#lib/ui/BackLink.svelte';
+	import DetailSection from '#lib/ui/DetailSection.svelte';
+	import DetailTabs from '#lib/ui/DetailTabs.svelte';
 
 	const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -122,18 +122,8 @@
 			repairing = false;
 		}
 	}
-	const TABS = ['overview', 'allocations', 'events', 'evaluations', 'versions'] as const;
-	type Tab = (typeof TABS)[number];
-	// The tab lives in the address, so a link can point at a device's allocations or events.
-	let tab = $state<Tab>(
-		TABS.find((value) => value === new URL(location.href).searchParams.get('tab')) ?? 'overview'
-	);
-	$effect(() => {
-		const next = tab === 'overview' ? '' : `?tab=${tab}`;
-		if (next === location.search) return;
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query
-		void replaceState(`${resolve('/(app)/devices/[nodeId]', { nodeId })}${next}`, page.state);
-	});
+	// The open tab, kept in the address by the tabs, so a link can point at a device's events.
+	let tab = $state<string>();
 	const events = createQuery(() => ({
 		...eventsQuery(api, nodeId),
 		enabled: loaded && tab === 'events'
@@ -250,6 +240,20 @@
 		current === 'allocation-failed' ||
 			(current === 'starting' && reason !== null && (latest?.restarts ?? 0) > 0)
 	);
+	/** The one problem the page leads with, most fundamental first. */
+	const banner = $derived(
+		issue
+			? 'issue'
+			: failing
+				? 'failure'
+				: hint
+					? 'hint'
+					: imageProblem
+						? 'image'
+						: beforeStart
+							? 'before-start'
+							: null
+	);
 
 	function refresh() {
 		void queryClient.invalidateQueries({ queryKey: deploymentKeys.list() });
@@ -282,7 +286,7 @@
 
 	async function deleted({ registrationVariable }: Deletion) {
 		const name = deployment ? deviceName(deployment) : nodeId;
-		notices.leave('/(app)', {
+		notices.leave('/(app)/devices', {
 			tone: registrationVariable === 'failed' ? 'warn' : 'info',
 			title: m.delete_done({ name }),
 			body:
@@ -295,7 +299,7 @@
 		queryClient.removeQueries({ queryKey: deploymentKeys.device(nodeId) });
 		void queryClient.invalidateQueries({ queryKey: deploymentKeys.list() });
 		void queryClient.invalidateQueries({ queryKey: siteKeys.all });
-		await goto(resolve('/(app)'));
+		await goto(resolve('/(app)/devices'));
 	}
 
 	const admin = $derived(session.isAdmin);
@@ -307,10 +311,7 @@
 	);
 </script>
 
-<a class="back" href={resolve('/(app)')}>
-	<ArrowLeft size={15} aria-hidden="true" />
-	{m.nav_devices()}
-</a>
+<BackLink href={resolve('/(app)/devices')} label={m.nav_devices()} />
 
 {#if notFound}
 	<PageHeader title={m.deployment_not_found_title()} />
@@ -318,7 +319,7 @@
 		<EmptyState icon={SearchX} title={m.deployment_not_found_title()}>
 			<p>{m.deployment_not_found_body({ nodeId })}</p>
 			{#snippet actions()}
-				<Button href={resolve('/(app)')}>{m.deployment_back_to_list()}</Button>
+				<Button href={resolve('/(app)/devices')}>{m.deployment_back_to_list()}</Button>
 			{/snippet}
 		</EmptyState>
 	</Card>
@@ -345,79 +346,67 @@
 			{/if}
 		{/snippet}
 		{#snippet meta()}
-			<span>VideoIPath: {vip?.stateName ?? m.state_unknown()}</span>
-			<span>Nomad:</span>
 			<span data-testid="device-state">
 				<StateIndicator
 					variant="pill"
-					tone={neverStarted ? 'muted' : runTone[run]}
+					tone={issue ? 'warn' : neverStarted ? 'muted' : runTone[run]}
 					label={issue ?? (neverStarted ? m.state_never_started() : runStateLabel(run))}
 				/>
 			</span>
-			<span>
-				<span class="mono">{deployment.driverId}</span>
-				<span class="mono">{deployment.version}</span>
-			</span>
+			<span class="mono">{deployment.driverId} {deployment.version}</span>
 			<span class="mono" title={deployment.nodeId}>{shortId(deployment.nodeId)}</span>
 			{#if deployment.requiresOriginalStopped}
 				<Badge tone="warn">{m.deployments_badge_migration()}</Badge>
 			{/if}
 		{/snippet}
 		{#snippet actions()}
-			{#if !issue && offered}
-				<Button icon={CircleArrowUp} onclick={() => openAction('update', { version: offered })}>
-					{admin
-						? m.device_update_to({ version: offered })
-						: m.device_preview_update_to({ version: offered })}
-				</Button>
-			{/if}
-			{#if issue}
-				{#if admin && deployment.runtimeState === 'missing' && !deployment.pendingDeletion}
-					<Button onclick={recreate} busy={repairing}>{m.runtime_recreate()}</Button>
+			{#if admin}
+				{#if !issue && offered}
+					<Button icon={CircleArrowUp} onclick={() => openAction('update', { version: offered })}>
+						{m.device_update_to({ version: offered })}
+					</Button>
 				{/if}
-			{:else if deployment.requested === 'stopped'}
-				<Button variant="primary" icon={Play} onclick={() => openAction('start')}>
-					{admin ? m.action_start() : m.action_preview_start()}
-				</Button>
-			{:else}
-				<Button icon={RotateCw} onclick={() => openAction('restart')}>
-					{admin ? m.action_restart() : m.action_preview_restart()}
-				</Button>
-				<Button icon={Square} onclick={() => openAction('stop')}>
-					{admin ? m.action_stop() : m.action_preview_stop()}
-				</Button>
-			{/if}
-			<DropdownMenu.Root>
-				<DropdownMenu.Trigger>
-					{#snippet child({ props })}
-						<IconButton {...props} icon={Ellipsis} label={m.deployment_more_actions()} />
-					{/snippet}
-				</DropdownMenu.Trigger>
-				<DropdownMenu.Portal>
-					<DropdownMenu.Content class="menu-content" align="end" sideOffset={6}>
-						{#if !issue && admin}
-							<DropdownMenu.Item
-								class="menu-item"
-								onSelect={() => openAction('update', { configure: true })}
-							>
-								<SlidersHorizontal size={15} aria-hidden="true" />
-								{m.configure_action()}
-							</DropdownMenu.Item>
-						{/if}
-						{#if !issue}<DropdownMenu.Item class="menu-item" onSelect={() => openAction('update')}>
-								<CircleArrowUp size={15} aria-hidden="true" />
-								{admin ? m.device_change_version() : m.device_preview_change_version()}
-							</DropdownMenu.Item>
-							{#if deployment.previousVersion}
-								<DropdownMenu.Item class="menu-item" onSelect={() => openAction('rollback')}>
-									<Undo2 size={15} aria-hidden="true" />
-									{admin
-										? m.action_rollback({ version: deployment.previousVersion })
-										: m.action_preview_rollback({ version: deployment.previousVersion })}
+				{#if issue}
+					{#if deployment.runtimeState === 'missing' && !deployment.pendingDeletion}
+						<Button onclick={recreate} busy={repairing}>{m.runtime_recreate()}</Button>
+					{/if}
+				{:else if deployment.requested === 'stopped'}
+					<Button variant="primary" icon={Play} onclick={() => openAction('start')}>
+						{m.action_start()}
+					</Button>
+				{:else}
+					<Button icon={RotateCw} onclick={() => openAction('restart')}>
+						{m.action_restart()}
+					</Button>
+					<Button icon={Square} onclick={() => openAction('stop')}>{m.action_stop()}</Button>
+				{/if}
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<IconButton {...props} icon={Ellipsis} label={m.deployment_more_actions()} />
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Portal>
+						<DropdownMenu.Content class="menu-content" align="end" sideOffset={6}>
+							{#if !issue}
+								<DropdownMenu.Item
+									class="menu-item"
+									onSelect={() => openAction('update', { configure: true })}
+								>
+									<SlidersHorizontal size={15} aria-hidden="true" />
+									{m.configure_action()}
 								</DropdownMenu.Item>
+								<DropdownMenu.Item class="menu-item" onSelect={() => openAction('update')}>
+									<CircleArrowUp size={15} aria-hidden="true" />
+									{m.device_change_version()}
+								</DropdownMenu.Item>
+								{#if deployment.previousVersion}
+									<DropdownMenu.Item class="menu-item" onSelect={() => openAction('rollback')}>
+										<Undo2 size={15} aria-hidden="true" />
+										{m.action_rollback({ version: deployment.previousVersion })}
+									</DropdownMenu.Item>
+								{/if}
 							{/if}
-						{/if}
-						{#if admin}
 							<DropdownMenu.Item class="menu-item" onSelect={() => (renameOpen = true)}>
 								<Pencil size={15} aria-hidden="true" />
 								{deployment.label ? m.action_rename() : m.action_name()}
@@ -436,83 +425,163 @@
 								<Trash2 size={15} aria-hidden="true" />
 								{m.delete_action()}
 							</DropdownMenu.Item>
-						{/if}
-					</DropdownMenu.Content>
-				</DropdownMenu.Portal>
-			</DropdownMenu.Root>
+						</DropdownMenu.Content>
+					</DropdownMenu.Portal>
+				</DropdownMenu.Root>
+			{/if}
 		{/snippet}
 	</PageHeader>
 
+	<!-- Outcomes of the operator's own actions. -->
 	{#if setupNotice}
 		<Callout tone={setupNotice.tone} title={setupNotice.title} live>{setupNotice.body}</Callout>
 	{/if}
-	{#if issue}
-		<Callout tone="warn" title={issue}>
-			{deployment.runtimeState === 'missing'
-				? m.runtime_recreate_help()
-				: m.runtime_diagnostics_unavailable()}
-		</Callout>
-	{/if}
-	{#if repairError}<Callout tone="fail" live>{repairError}</Callout>{/if}
 	{#if visibleNotice}
 		<!-- Neutral, not "verified": Nomad accepting a change says nothing about the driver yet. -->
 		<Callout title={visibleNotice.title} live>{visibleNotice.body}</Callout>
 	{/if}
+	{#if repairError}<Callout tone="fail" live>{repairError}</Callout>{/if}
 	{#if detail.error}
 		<Callout tone="warn" title={m.deployment_stale_title()} live>
 			{m.deployments_stale_body({ detail: detail.error.message })}
 		</Callout>
 	{/if}
 
-	<div class="tabs-card">
-		<Card flush>
-			<Tabs
-				bind:value={() => tab, (next) => (tab = next as Tab)}
-				label={m.device_tabs_label()}
-				tabs={[
-					{ value: 'overview', label: m.device_tab_overview(), panel: overviewPanel },
-					{
-						value: 'allocations',
-						label: m.deployment_tab_allocations(),
-						count: deployment.allocations.length,
-						panel: allocationsPanel
-					},
-					{
-						value: 'events',
-						label: m.device_tab_events(),
-						count: events.data?.length,
-						panel: eventsPanel
-					},
-					{
-						value: 'evaluations',
-						label: m.deployment_tab_evaluations(),
-						count: evaluations.data?.length,
-						panel: evaluationsPanel
-					},
-					{
-						value: 'versions',
-						label: m.deployment_tab_history(),
-						count: history.data?.length,
-						panel: historyPanel
-					}
-				]}
-			/>
-		</Card>
-	</div>
+	<!-- At most one problem: the one most likely to explain why the device is not in service. -->
+	{#if banner === 'issue'}
+		<Callout tone="warn" title={issue ?? ''}>
+			{deployment.runtimeState === 'missing'
+				? m.runtime_recreate_help()
+				: m.runtime_diagnostics_unavailable()}
+		</Callout>
+	{:else if banner === 'failure'}
+		<Callout
+			tone="fail"
+			title={current === 'allocation-failed'
+				? m.device_failure_title({ host: latest?.host ?? m.hop_unknown_host() })
+				: m.device_restarting_title({ count: latest?.restarts ?? 0 })}
+			live
+		>
+			<div class="failure" data-testid="failure-reason">
+				{#if reason}
+					<p class="reason">
+						<strong>{reason.type}</strong>{#if reason.message}: {reason.message}{/if}
+						{#if reason.exitCode !== undefined}
+							<span class="exit">{m.device_failure_exit({ code: reason.exitCode })}</span>
+						{/if}
+					</p>
+					<p class="when">
+						{reason.time ? formatTimestamp(reason.time) : ''}
+						{#if latest?.jobVersion !== undefined}
+							· {m.device_failure_job_version({
+								version: deployment.version,
+								job: latest.jobVersion
+							})}
+						{/if}
+					</p>
+				{:else}
+					<p>{m.device_failure_no_reason()}</p>
+				{/if}
+				<div class="failure-actions">
+					{#if admin && deployment.previousVersion}
+						<Button size="sm" icon={Undo2} onclick={() => openAction('rollback')}>
+							{m.action_rollback({ version: deployment.previousVersion })}
+						</Button>
+					{/if}
+					<Button size="sm" variant="ghost" onclick={() => (tab = 'allocations')}>
+						{m.device_failure_events()}
+					</Button>
+					{#if latest?.logsUrl}
+						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external operator-configured Nomad UI -->
+						<a class="logs" href={latest.logsUrl} rel="noreferrer" target="_blank">
+							{m.allocations_nomad_logs()}
+							<ExternalLink size={13} aria-hidden="true" />
+						</a>
+					{/if}
+				</div>
+			</div>
+		</Callout>
+	{:else if banner === 'hint' && hint}
+		<Callout tone={current === 'unavailable' ? 'warn' : 'fail'} title={hint()}>
+			{#if current === 'check-failed'}
+				<p class="when">{evidenceText(deployment.communicationEvidence)}</p>
+				{#if latest?.logsUrl}
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external operator-configured Nomad UI -->
+					<a class="logs" href={latest.logsUrl} rel="noreferrer" target="_blank">
+						{m.allocations_nomad_logs()}
+						<ExternalLink size={13} aria-hidden="true" />
+					</a>
+				{/if}
+			{/if}
+		</Callout>
+	{:else if banner === 'image' && images.data}
+		<Callout tone="warn" title={m.device_image_problem_title()}>
+			<p>{imageDistributionSummary(images.data)}</p>
+			{#if admin}
+				<a href={resolve('/(app)/environment/nomad')}>{m.device_image_problem_link()}</a>
+			{/if}
+		</Callout>
+	{:else if banner === 'before-start'}
+		<Callout tone="warn" title={m.device_before_start_title()}>
+			<ul class="tasks">
+				{#if secrets.length}
+					<li>
+						{m.stage_next_secrets({
+							variable: `nomad/jobs/driverhub-${deployment.nodeId}`
+						})}
+						<code>{secrets.join(', ')}</code>
+					</li>
+				{/if}
+				{#if deployment.requiresOriginalStopped}
+					<li>{m.deployment_migration_body()}</li>
+				{/if}
+			</ul>
+		</Callout>
+	{/if}
 
-	<LifecycleDialog
-		bind:open={actionOpen}
-		{action}
-		{configure}
-		{fixedVersion}
-		{deployment}
-		{targets}
-		{published}
-		canApply={admin}
-		onReload={refresh}
-		onApplied={applied}
+	<DetailTabs
+		bind:value={tab}
+		label={m.device_tabs_label()}
+		tabs={[
+			{ value: 'overview', label: m.device_tab_overview(), panel: overviewPanel },
+			{
+				value: 'allocations',
+				label: m.deployment_tab_allocations(),
+				count: deployment.allocations.length,
+				panel: allocationsPanel
+			},
+			{
+				value: 'events',
+				label: m.device_tab_events(),
+				count: events.data?.length,
+				panel: eventsPanel
+			},
+			{
+				value: 'evaluations',
+				label: m.deployment_tab_evaluations(),
+				count: evaluations.data?.length,
+				panel: evaluationsPanel
+			},
+			{
+				value: 'versions',
+				label: m.deployment_tab_history(),
+				count: history.data?.length,
+				panel: historyPanel
+			}
+		]}
 	/>
 	{#if admin}
+		<LifecycleDialog
+			bind:open={actionOpen}
+			{action}
+			{configure}
+			{fixedVersion}
+			{deployment}
+			{targets}
+			{published}
+			onReload={refresh}
+			onApplied={applied}
+		/>
 		<DeleteDeploymentDialog bind:open={deleteOpen} {deployment} onDeleted={deleted} />
 		<RenameDialog
 			bind:open={renameOpen}
@@ -524,159 +593,23 @@
 
 	{#snippet overviewPanel()}
 		<div class="overview">
-			{#if hint || failing || imageProblem || beforeStart}
-				<div class="hints">
-					{#if failing}
-						<Callout
-							tone="fail"
-							title={current === 'allocation-failed'
-								? m.device_failure_title({ host: latest?.host ?? m.hop_unknown_host() })
-								: m.device_restarting_title({ count: latest?.restarts ?? 0 })}
-							live
-						>
-							<div class="failure" data-testid="failure-reason">
-								{#if reason}
-									<p class="reason">
-										<strong>{reason.type}</strong>{#if reason.message}: {reason.message}{/if}
-										{#if reason.exitCode !== undefined}
-											<span class="exit">{m.device_failure_exit({ code: reason.exitCode })}</span>
-										{/if}
-									</p>
-									<p class="when">
-										{reason.time ? formatTimestamp(reason.time) : ''}
-										{#if latest?.jobVersion !== undefined}
-											· {m.device_failure_job_version({
-												version: deployment.version,
-												job: latest.jobVersion
-											})}
-										{/if}
-									</p>
-								{:else}
-									<p>{m.device_failure_no_reason()}</p>
-								{/if}
-								<div class="failure-actions">
-									{#if deployment.previousVersion}
-										<Button size="sm" icon={Undo2} onclick={() => openAction('rollback')}>
-											{admin
-												? m.action_rollback({ version: deployment.previousVersion })
-												: m.action_preview_rollback({ version: deployment.previousVersion })}
-										</Button>
-									{/if}
-									<Button size="sm" variant="ghost" onclick={() => (tab = 'allocations')}>
-										{m.device_failure_events()}
-									</Button>
-									{#if latest?.logsUrl}
-										<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external operator-configured Nomad UI -->
-										<a class="logs" href={latest.logsUrl} rel="noreferrer" target="_blank">
-											{m.allocations_nomad_logs()}
-											<ExternalLink size={13} aria-hidden="true" />
-										</a>
-									{/if}
-								</div>
-							</div>
-						</Callout>
-					{:else if hint}
-						<Callout tone={current === 'unavailable' ? 'warn' : 'fail'}>
-							<p>{hint()}</p>
-							{#if current === 'check-failed'}
-								<p class="when">{evidenceText(deployment.communicationEvidence)}</p>
-								{#if latest?.logsUrl}
-									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external operator-configured Nomad UI -->
-									<a class="logs" href={latest.logsUrl} rel="noreferrer" target="_blank">
-										{m.allocations_nomad_logs()}
-										<ExternalLink size={13} aria-hidden="true" />
-									</a>
-								{/if}
-							{/if}
-						</Callout>
-					{/if}
-					{#if imageProblem && images.data}
-						<Callout tone="warn" title={m.device_image_problem_title()}>
-							<p>{imageDistributionSummary(images.data)}</p>
-							{#if admin}
-								<a href={resolve('/(app)/settings/nomad')}>{m.device_image_problem_link()}</a>
-							{/if}
-						</Callout>
-					{/if}
-					{#if beforeStart}
-						<Callout tone="warn" title={m.device_before_start_title()}>
-							<ul class="tasks">
-								{#if secrets.length}
-									<li>
-										{m.stage_next_secrets({
-											variable: `nomad/jobs/driverhub-${deployment.nodeId}`
-										})}
-										<code>{secrets.join(', ')}</code>
-									</li>
-								{/if}
-								{#if deployment.requiresOriginalStopped}
-									<li>{m.deployment_migration_body()}</li>
-								{/if}
-							</ul>
-						</Callout>
-					{/if}
-				</div>
-			{/if}
-
-			<section class="section" aria-labelledby="vip-status-heading">
-				<h2 id="vip-status-heading" class="section-title">{m.vip_device_status()}</h2>
-				<div class="section-body">
-					{#if vip}
-						<Facts>
-							<dt>{m.vip_inventory_id()}</dt>
-							<dd>{vip.id}</dd>
-							<dt>{m.vip_inventory_label()}</dt>
-							<dd>{displayStatus(vip.label)}</dd>
-							<dt>{m.vip_state_name()}</dt>
-							<dd>{displayStatus(vip.stateName)}</dd>
-							<dt>{m.vip_state_detail()}</dt>
-							<dd class="vip-detail">{displayStatus(vip.state)}</dd>
-							<dt>{m.vip_connectivity()}</dt>
-							<dd class="vip-detail">{displayStatus(vip.connectivity)}</dd>
-							<dt>{m.vip_device_alarms()}</dt>
-							<dd class="vip-detail">{displayStatus(vip.alarms)}</dd>
-							{#if deployment.approvalEvidence.observedAt}
-								<dt>{m.vip_status_observed()}</dt>
-								<dd>{formatTimestamp(deployment.approvalEvidence.observedAt)}</dd>
-							{/if}
-						</Facts>
-					{:else if deployment.approval === 'not-added'}
-						<p>{m.inventory_absent()}</p>
-					{:else if deployment.approvalEvidence.reason === 'reader_not_configured'}
-						<p>{m.hop_reader_missing()}</p>
-						{#if admin}<a href={resolve('/(app)/settings/videoipath')}>
-								{m.vip_status_settings()}
-							</a>{/if}
-					{:else}
-						<p>
-							{m.hop_approval({ reason: deployment.approvalEvidence.reason.replaceAll('_', ' ') })}
-						</p>
-					{/if}
-				</div>
-			</section>
-			<section class="section" aria-labelledby="conditions-heading">
-				<h2 id="conditions-heading" class="section-title">{m.conditions_table_label()}</h2>
-				<ConditionsTable
-					input={{
-						...detailStatusInput(deployment),
-						communicationEvidence: deployment.communicationEvidence
-					}}
-				/>
-			</section>
-
+			<StatusStrip {deployment} />
 			<div class="layout">
-				<section class="section" aria-labelledby="configuration-heading">
-					<div class="section-head">
-						<h2 id="configuration-heading" class="section-title">
-							{m.deployment_configuration_title()}
-						</h2>
-						{#if admin && !issue}
-							<Button size="sm" onclick={() => openAction('update', { configure: true })}>
-								{m.configure_edit()}
-							</Button>
-						{/if}
-					</div>
-					<div class="section-body">
+				<div class="column">
+					<DetailSection title={m.deployment_configuration_title()}>
+						{#snippet actions()}
+							{#if secrets.length}
+								<HelpTip
+									label={m.deployment_configuration_title()}
+									help={m.deployment_configuration_note({ nodeId: deployment.nodeId })}
+								/>
+							{/if}
+							{#if admin && !issue}
+								<Button size="sm" onclick={() => openAction('update', { configure: true })}>
+									{m.configure_edit()}
+								</Button>
+							{/if}
+						{/snippet}
 						<ConfigurationList settings={deployment.settings} />
 						{#if admin && !issue && deployment.requested === 'stopped' && deployment.deviceRevision !== undefined}
 							{#each secrets as key (`${deployment.nodeId}:${key}`)}
@@ -687,62 +620,81 @@
 								/>
 							{/each}
 						{/if}
-						{#if secrets.length}
-							<p class="footnote settings-note">
-								{m.deployment_configuration_note({ nodeId: deployment.nodeId })}
+					</DetailSection>
+					<DetailSection title={m.vip_device_status()}>
+						{#if vip}
+							<Facts>
+								<dt>{m.vip_inventory_id()}</dt>
+								<dd>{vip.id}</dd>
+								<dt>{m.vip_inventory_label()}</dt>
+								<dd>{displayStatus(vip.label)}</dd>
+								<dt>{m.vip_state_name()}</dt>
+								<dd>{displayStatus(vip.stateName)}</dd>
+								<dt>{m.vip_state_detail()}</dt>
+								<dd class="vip-detail">{displayStatus(vip.state)}</dd>
+								<dt>{m.vip_connectivity()}</dt>
+								<dd class="vip-detail">{displayStatus(vip.connectivity)}</dd>
+								<dt>{m.vip_device_alarms()}</dt>
+								<dd class="vip-detail">{displayStatus(vip.alarms)}</dd>
+								{#if deployment.approvalEvidence.observedAt}
+									<dt>{m.vip_status_observed()}</dt>
+									<dd>{formatTimestamp(deployment.approvalEvidence.observedAt)}</dd>
+								{/if}
+							</Facts>
+						{:else}
+							<p class="muted">
+								{deployment.approvalEvidence.reason === 'reader_not_configured'
+									? m.vip_reader_missing()
+									: m.status_not_read()}
+								{#if admin && deployment.approvalEvidence.reason === 'reader_not_configured'}
+									<a href={resolve('/(app)/environment/videoipath')}>{m.vip_status_settings()}</a>
+								{/if}
 							</p>
 						{/if}
+					</DetailSection>
+				</div>
+				<DetailSection title={m.deployment_device_title()}>
+					<!-- The node ID gets the full width: it is what an operator looks for in VideoIPath. -->
+					<div class="node-id">
+						<span class="with-help">
+							{m.device_videoipath_node_id()}
+							<HelpTip label={m.device_videoipath_node_id()} help={m.device_videoipath_help()} />
+						</span>
+						<span class="with-copy">
+							<code>{deployment.nodeId}</code>
+							<CopyButton value={deployment.nodeId} label={m.facts_copy_node_id()} />
+						</span>
 					</div>
-				</section>
-
-				<section class="section" aria-labelledby="details-heading">
-					<h2 id="details-heading" class="section-title">{m.deployment_device_title()}</h2>
-					<div class="section-body">
-						<!-- The node ID gets the full width: it is what an operator looks for in VideoIPath. -->
-						<div class="node-id">
-							<span class="with-help">
-								{m.device_videoipath_node_id()}
-								<HelpTip label={m.device_videoipath_node_id()} help={m.device_videoipath_help()} />
-							</span>
-							<span class="with-copy">
-								<code>{deployment.nodeId}</code>
-								<CopyButton value={deployment.nodeId} label={m.facts_copy_node_id()} />
-							</span>
-						</div>
-						<Facts>
-							{#if deployment.binding}
-								<dt>Nomad target</dt>
-								<dd>{deployment.binding.address} · {deployment.binding.namespace}</dd>
-							{/if}
-							<dt>{m.facts_driver()}</dt>
-							<dd>
-								<a href={resolve('/(app)/catalog/[driverId]', { driverId: deployment.driverId })}>
-									{deployment.driverId}
-								</a>
-							</dd>
-							<dt>{m.facts_version()}</dt>
-							<dd>
-								<span class="mono">{deployment.version}</span>
-								<button
-									type="button"
-									disabled={Boolean(issue)}
-									class="inline-action"
-									onclick={() => openAction('update')}
-								>
-									{admin ? m.device_change_version_short() : m.device_preview_change_version()}
+					<Facts>
+						{#if deployment.binding}
+							<dt>{m.facts_nomad_target()}</dt>
+							<dd>{deployment.binding.address} · {deployment.binding.namespace}</dd>
+						{/if}
+						<dt>{m.facts_driver()}</dt>
+						<dd>
+							<a href={resolve('/(app)/drivers/[driverId]', { driverId: deployment.driverId })}>
+								{deployment.driverId}
+							</a>
+						</dd>
+						<dt>{m.facts_version()}</dt>
+						<dd>
+							<span class="mono">{deployment.version}</span>
+							{#if admin && !issue}
+								<button type="button" class="inline-action" onclick={() => openAction('update')}>
+									{m.device_change_version_short()}
 								</button>
-								{#if deployment.previousVersion}
-									<span class="secondary">
-										{m.facts_previous_version({ version: deployment.previousVersion })}
-									</span>
-								{/if}
-							</dd>
-						</Facts>
-						<div class="technical">
-							<DeviceFacts {deployment} />
-						</div>
+							{/if}
+							{#if deployment.previousVersion}
+								<span class="secondary">
+									{m.facts_previous_version({ version: deployment.previousVersion })}
+								</span>
+							{/if}
+						</dd>
+					</Facts>
+					<div class="technical">
+						<DeviceFacts {deployment} />
 					</div>
-				</section>
+				</DetailSection>
 			</div>
 		</div>
 	{/snippet}
@@ -817,42 +769,18 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-5);
-		padding: var(--space-4) 0 var(--space-5);
+		padding-bottom: var(--space-5);
 	}
 
-	.hints {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-		padding: 0 var(--space-4);
+	.overview > :global(.strip) {
+		border-bottom: 1px solid var(--border);
 	}
 
-	.section {
+	.column {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-5);
 		min-width: 0;
-	}
-
-	.section-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-3);
-		padding-right: var(--space-4);
-	}
-
-	.section-title {
-		padding: 0 var(--space-4);
-		color: var(--text-3);
-		font-size: var(--text-xs);
-		font-weight: var(--weight-semibold);
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-	}
-
-	.section-body {
-		padding: 0 var(--space-4);
 	}
 
 	.tasks {
@@ -967,22 +895,6 @@
 		font-size: var(--text-sm);
 	}
 
-	.back {
-		display: inline-flex;
-		align-items: center;
-		align-self: flex-start;
-		gap: var(--space-2);
-		margin-bottom: calc(-1 * var(--space-3));
-		color: var(--text-2);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-semibold);
-		text-decoration: none;
-	}
-
-	.back:hover {
-		color: var(--text);
-	}
-
 	.layout {
 		display: grid;
 		grid-template-columns: minmax(0, 3fr) minmax(19rem, 2fr);
@@ -1001,18 +913,13 @@
 		color: var(--text-2);
 	}
 
-	.footnote {
+	.footnote,
+	.muted {
 		color: var(--text-3);
 		font-size: var(--text-sm);
 	}
 
 	.panel-note.footnote {
 		padding-top: 0;
-	}
-
-	.settings-note {
-		margin-top: var(--space-4);
-		padding-top: var(--space-3);
-		border-top: 1px solid var(--border);
 	}
 </style>

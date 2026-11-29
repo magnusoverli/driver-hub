@@ -9,7 +9,6 @@
 		environmentSource,
 		environmentValue
 	} from '#lib/site/environment-labels.js';
-	import JobsForm from '#lib/site/JobsForm.svelte';
 	import { siteProblem, type SiteProblem } from '#lib/site/problems.js';
 	import {
 		configureManager,
@@ -23,6 +22,10 @@
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
+	import DetailSection from '#lib/ui/DetailSection.svelte';
+	import DetailTabs from '#lib/ui/DetailTabs.svelte';
+	import Facts from '#lib/ui/Facts.svelte';
+	import HelpTip from '#lib/ui/HelpTip.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Loading from '#lib/ui/Loading.svelte';
@@ -30,6 +33,7 @@
 	import Table from '#lib/ui/Table.svelte';
 
 	const api = getApi();
+	let tab = $state<string>();
 	const queryClient = useQueryClient();
 	const site = createQuery(() => siteQuery(api));
 	const environment = createQuery(() => environmentQuery(api));
@@ -88,16 +92,106 @@
 	}
 </script>
 
-<PageHeader title={m.nav_advanced()} description={m.advanced_description()} />
+<PageHeader title={m.nav_settings()}>
+	{#snippet actions()}
+		{#if tab !== 'configuration'}
+			<Button onclick={() => (tab = 'configuration')}>{m.environment_edit()}</Button>
+		{/if}
+	{/snippet}
+</PageHeader>
 
 {#if site.error}
 	<Callout tone="fail" title={m.site_error_title()} live>{site.error.message}</Callout>
 {:else if !site.data}
 	<Card><Loading label={m.site_loading()} /></Card>
 {:else}
-	<div class="layout">
-		<div class="column">
-			<Card title={m.manager_features_title()} description={m.manager_features_description()}>
+	{@const manager = site.data.manager}
+	<DetailTabs
+		bind:value={tab}
+		label={m.nav_settings()}
+		tabs={[
+			{ value: 'overview', label: m.device_tab_overview(), panel: overviewPanel },
+			{
+				value: 'startup',
+				label: m.manager_environment_title(),
+				count: environment.data?.length,
+				panel: startupPanel
+			},
+			{ value: 'configuration', label: m.environment_configuration(), panel: configurationPanel }
+		]}
+	/>
+
+	{#snippet overviewPanel()}
+		<div class="panel">
+			<DetailSection title={m.manager_features_title()}>
+				<Facts>
+					<dt>{m.manager_builds()}</dt>
+					<dd>
+						{#if !manager.buildsAvailable}
+							{m.settings_unavailable()}
+						{:else}
+							{manager.buildsEnabled ? m.settings_on() : m.settings_off()}
+						{/if}
+					</dd>
+					<dt>{m.manager_timings()}</dt>
+					<dd>{manager.timings ? m.settings_on() : m.settings_off()}</dd>
+				</Facts>
+			</DetailSection>
+		</div>
+	{/snippet}
+
+	{#snippet startupPanel()}
+		{#if environment.error}
+			<div class="inset">
+				<Callout tone="fail" title={m.manager_environment_error()} live>
+					{environment.error.message}
+				</Callout>
+			</div>
+		{:else if !environment.data}
+			<Loading label={m.manager_environment_loading()} />
+		{:else}
+			<div class="bar">
+				<span>{m.manager_environment_description()}</span>
+				<HelpTip label={m.manager_environment_title()} help={m.manager_environment_how()} />
+			</div>
+			<Table label={m.manager_environment_label()}>
+				<thead>
+					<tr>
+						<th scope="col">{m.manager_environment_setting()}</th>
+						<th scope="col">{m.manager_environment_value()}</th>
+						<th scope="col">{m.manager_environment_source()}</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each environment.data as setting (setting.name)}
+						{@const value = environmentValue(setting)}
+						<tr>
+							<td>
+								<span class="setting">{environmentLabel(setting.name)}</span>
+								<code class="variable">{setting.name}</code>
+							</td>
+							<td>
+								{#if value === null}{m.manager_source_unset()}
+								{:else if setting.secret}{value}
+								{:else}<code class="value">{value}</code>{/if}
+							</td>
+							<td>
+								{#if setting.source === 'environment'}
+									<Badge tone="accent">{environmentSource(setting)}</Badge>
+								{:else}
+									{environmentSource(setting)}
+								{/if}
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</Table>
+		{/if}
+	{/snippet}
+
+	{#snippet configurationPanel()}
+		<div class="panel">
+			<DetailSection title={m.manager_features_title()}>
 				<form class="form" onsubmit={submit} novalidate>
 					{#if saved}<Callout tone="ok" title={m.manager_saved()} live />{/if}
 					{#if problem}
@@ -108,7 +202,7 @@
 					<Checkbox
 						bind:checked={buildsEnabled}
 						disabled={buildsLocked}
-						hint={site.data.manager.buildsAvailable
+						hint={manager.buildsAvailable
 							? m.manager_builds_hint()
 							: m.manager_builds_unavailable()}
 					>
@@ -121,81 +215,15 @@
 						<Button variant="primary" type="submit" {busy}>{m.manager_submit()}</Button>
 					</div>
 				</form>
-			</Card>
-			<JobsForm site={site.data} reload={async () => (await site.refetch()).data} />
+			</DetailSection>
 		</div>
-
-		<Card
-			title={m.manager_environment_title()}
-			description={m.manager_environment_description()}
-			flush
-		>
-			{#if environment.error}
-				<div class="inset">
-					<Callout tone="fail" title={m.manager_environment_error()} live>
-						{environment.error.message}
-					</Callout>
-				</div>
-			{:else if !environment.data}
-				<Loading label={m.manager_environment_loading()} />
-			{:else}
-				<Table label={m.manager_environment_label()}>
-					<thead>
-						<tr>
-							<th scope="col">{m.manager_environment_setting()}</th>
-							<th scope="col">{m.manager_environment_value()}</th>
-							<th scope="col">{m.manager_environment_source()}</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each environment.data as setting (setting.name)}
-							{@const value = environmentValue(setting)}
-							<tr>
-								<td>
-									<span class="setting">{environmentLabel(setting.name)}</span>
-									<code class="variable">{setting.name}</code>
-								</td>
-								<td>
-									{#if value === null}{m.manager_source_unset()}
-									{:else if setting.secret}{value}
-									{:else}<code class="value">{value}</code>{/if}
-								</td>
-								<td>
-									{#if setting.source === 'environment'}
-										<Badge tone="accent">{environmentSource(setting)}</Badge>
-									{:else}
-										{environmentSource(setting)}
-									{/if}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</Table>
-				<p class="inset how">{m.manager_environment_how()}</p>
-			{/if}
-		</Card>
-	</div>
+	{/snippet}
 {/if}
 
 <style>
-	.layout {
-		display: grid;
-		grid-template-columns: minmax(18rem, 1fr) minmax(0, 1.8fr);
-		align-items: start;
-		gap: var(--space-5);
-	}
-
-	@container settings (max-width: 56rem) {
-		.layout {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
-
-	.column {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-5);
-		min-width: 0;
+	.panel {
+		max-width: 52rem;
+		padding: var(--space-4) 0 var(--space-5);
 	}
 
 	.form {
@@ -208,6 +236,16 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
+	}
+
+	.bar {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-3) var(--space-4);
+		border-bottom: 1px solid var(--border);
+		color: var(--text-2);
+		font-size: var(--text-sm);
 	}
 
 	.setting {
@@ -228,11 +266,5 @@
 
 	.inset {
 		padding: var(--space-3) var(--space-4);
-	}
-
-	.how {
-		border-top: 1px solid var(--border);
-		color: var(--text-2);
-		font-size: var(--text-sm);
 	}
 </style>

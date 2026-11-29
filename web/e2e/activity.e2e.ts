@@ -72,12 +72,12 @@ test('activity lists downloads and builds with their outcome, and filters what n
 	await expect(table.getByRole('row')).toHaveCount(2);
 });
 
-test('with nothing to show, activity points to the catalog', async ({ page }) => {
+test('with nothing to show, activity points to Drivers', async ({ page }) => {
 	await answerOperations(page, []);
 	await signIn(page, ADMIN, '/activity?tab=downloads');
 	await expect(page.getByRole('heading', { name: 'No downloads or builds yet' })).toBeVisible();
-	await page.getByRole('link', { name: 'Open the catalog' }).click();
-	await expect(page).toHaveURL('/catalog');
+	await page.getByRole('link', { name: 'Open Drivers' }).click();
+	await expect(page).toHaveURL('/drivers');
 });
 
 test('a running download is followed until it completes', async ({ page }) => {

@@ -20,13 +20,11 @@
 		/** The devices the operator selected; ineligible ones are listed but left alone. */
 		rows: DeploymentSummary[];
 		updates: ReadonlyMap<string, UpdateHint>;
-		/** Viewers see the plans, but only administrators apply them. */
-		canApply: boolean;
 		/** Called after changes were submitted, so the list can reload. */
 		onApplied: () => void;
 	};
 
-	let { open = $bindable(false), action, rows, updates, canApply, onApplied }: Props = $props();
+	let { open = $bindable(false), action, rows, updates, onApplied }: Props = $props();
 
 	const api = getApi();
 
@@ -54,9 +52,16 @@
 	async function plan() {
 		const id = ++round;
 		phase = 'plan';
+		// Starting, stopping and restarting do not change what runs, so they need no plan; Nomad
+		// still refuses a start it cannot place, which shows as that device's result.
+		const planned = action === 'update';
 		entries = bulkTargets(action, rows, updates).map((target) => ({
 			...target,
-			status: target.skip ? { kind: 'skipped', reason: target.skip } : { kind: 'planning' }
+			status: target.skip
+				? { kind: 'skipped', reason: target.skip }
+				: planned
+					? { kind: 'planning' }
+					: { kind: 'ready' }
 		}));
 		await Promise.all(
 			entries.map(async (entry, index) => {
@@ -107,6 +112,13 @@
 		restart: m.bulk_title_restart,
 		update: m.bulk_title_update
 	};
+	// Opened from one row's menu, the dialog is about that device.
+	const singleTitles: Record<BulkAction, (input: { name: string }) => string> = {
+		start: m.action_title_start,
+		stop: m.action_title_stop,
+		restart: m.action_title_restart,
+		update: m.action_title_update
+	};
 	const applyLabels: Record<BulkAction, (input: { count: number }) => string> = {
 		start: m.bulk_apply_start,
 		stop: m.bulk_apply_stop,
@@ -138,8 +150,10 @@
 
 <Dialog
 	bind:open
-	title={titles[action]({ count: rows.length })}
-	description={m.bulk_description()}
+	title={rows.length === 1
+		? singleTitles[action]({ name: deviceName(rows[0]) })
+		: titles[action]({ count: rows.length })}
+	description={action === 'update' ? m.bulk_description() : undefined}
 	width="lg"
 	dismissible={phase !== 'apply'}
 >
@@ -149,7 +163,9 @@
 				<tr>
 					<th scope="col">{m.deployments_column_device()}</th>
 					<th scope="col">{m.bulk_column_change()}</th>
-					<th scope="col">{m.bulk_column_result()}</th>
+					<th scope="col">
+						{action === 'update' ? m.bulk_column_result() : m.bulk_column_outcome()}
+					</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -178,9 +194,6 @@
 		{#if action === 'stop' && ready}
 			<Callout tone="warn">{m.bulk_stop_warning()}</Callout>
 		{/if}
-		{#if !canApply}
-			<p class="note">{m.preview_viewer_note()}</p>
-		{/if}
 	</div>
 
 	{#snippet footer()}
@@ -188,18 +201,16 @@
 			<Button variant="primary" onclick={() => (open = false)}>{m.common_close()}</Button>
 		{:else}
 			<Button variant="ghost" disabled={phase === 'apply'} onclick={() => (open = false)}>
-				{canApply ? m.common_cancel() : m.common_close()}
+				{m.common_cancel()}
 			</Button>
-			{#if canApply}
-				<Button
-					variant={action === 'stop' ? 'danger' : 'primary'}
-					disabled={planning || ready === 0}
-					busy={phase === 'apply'}
-					onclick={apply}
-				>
-					{applyLabels[action]({ count: ready })}
-				</Button>
-			{/if}
+			<Button
+				variant={action === 'stop' ? 'danger' : 'primary'}
+				disabled={planning || ready === 0}
+				busy={phase === 'apply'}
+				onclick={apply}
+			>
+				{applyLabels[action]({ count: ready })}
+			</Button>
 		{/if}
 	{/snippet}
 </Dialog>
@@ -231,11 +242,6 @@
 	.detail {
 		display: block;
 		margin-top: var(--space-1);
-		color: var(--text-3);
-		font-size: var(--text-sm);
-	}
-
-	.note {
 		color: var(--text-3);
 		font-size: var(--text-sm);
 	}

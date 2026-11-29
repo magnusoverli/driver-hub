@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -18,12 +19,7 @@
 		settingsFromValues,
 		type SettingValues
 	} from '#lib/deployments/configuration-form.js';
-	import {
-		actionProblem,
-		applyAction,
-		previewAction,
-		type Preview
-	} from '#lib/deployments/lifecycle.js';
+	import { actionProblem, applyAction, type Preview } from '#lib/deployments/lifecycle.js';
 	import { deploymentKeys, deploymentQuery } from '#lib/deployments/queries.js';
 	import {
 		deployForm,
@@ -43,6 +39,8 @@
 	import Card from '#lib/ui/Card.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
+	import DetailSection from '#lib/ui/DetailSection.svelte';
+	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Facts from '#lib/ui/Facts.svelte';
 	import Loading from '#lib/ui/Loading.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -233,19 +231,35 @@
 				return;
 			}
 			const plan = await stageDeployment(api, request, key, true);
-			if ('preview' in plan) {
-				review = { body: request, nodeId, plan };
+			if (!('preview' in plan)) return;
+			review = { body: request, nodeId, plan };
+			// The review is shown only when the operator has something to do before the driver
+			// can start; otherwise a plan Nomad accepted is applied right away.
+			if (request.nodeId || secretReferences(request.settings ?? {}).length) {
 				reviewOpen = true;
+				return;
 			}
 		} catch (error) {
 			problem = stageProblem(error, false);
+			return;
 		} finally {
 			busy = false;
 		}
+		const refused = await stage();
+		// Still here: the request was refused, so the next attempt plans again. Only a request
+		// with an unknown outcome keeps its key, so that retrying cannot create a second device.
+		if (refused && !reviewOpen) {
+			review = null;
+			if (refused.kind !== 'uncertain') {
+				key = operationKey();
+				attemptedBody = '';
+			}
+		}
 	}
 
-	async function stage() {
-		if (!review || busy || !session.isAdmin) return;
+	/** Creates the reviewed device; returns why not when the manager refused or did not answer. */
+	async function stage(): Promise<StageProblem | null> {
+		if (!review || busy || !session.isAdmin) return null;
 		const serialized = JSON.stringify(review.body);
 		if (attemptedBody && attemptedBody !== serialized && review.body.nodeId === undefined) {
 			// A different request may not reuse the key of one whose outcome is unknown.
@@ -253,43 +267,40 @@
 			review = null;
 			reviewOpen = false;
 			problem = { kind: 'other', message: m.stage_problem_preview_again() };
-			return;
+			return problem;
 		}
 		attemptedBody = serialized;
 		busy = true;
 		problem = null;
 		try {
 			const submission = await stageDeployment(api, review.body, key, false);
-			if (!('nodeId' in submission)) return;
+			if (!('nodeId' in submission)) return null;
 			if (deployNow) {
+				// Nomad refuses a start it cannot place; the device then exists, stopped.
 				const target = { nodeId: submission.nodeId, revision: submission.revision };
-				let applying = false;
 				try {
-					const plan = await previewAction(api, 'start', target);
-					if (!plan.schedulable) throw new Error('placement');
-					applying = true;
 					await applyAction(api, 'start', target);
 				} catch (error) {
 					notices.leave(`/devices/${submission.nodeId}`, {
 						tone: 'warn',
 						title: m.stage_start_attention(),
-						body:
-							error instanceof Error && error.message === 'placement'
-								? m.stage_no_placement()
-								: actionProblem(error, applying ? 'apply' : 'preview').message
+						body: actionProblem(error, 'apply').message
 					});
 				}
 			}
 			void client.invalidateQueries({ queryKey: deploymentKeys.all });
 			void client.invalidateQueries({ queryKey: systemKeys.all });
 			await goto(resolve('/(app)/devices/[nodeId]', { nodeId: submission.nodeId }));
+			return null;
 		} catch (error) {
-			problem = stageProblem(error, true);
-			if (problem.kind === 'uncertain') possiblyStaged = review.nodeId;
-			if (problem.kind === 'settings') {
+			const refused = stageProblem(error, true);
+			problem = refused;
+			if (refused.kind === 'uncertain') possiblyStaged = review.nodeId;
+			if (refused.kind === 'settings') {
 				review = null;
 				reviewOpen = false;
 			}
+			return refused;
 		} finally {
 			busy = false;
 		}
@@ -369,7 +380,7 @@
 	]);
 	const secrets = $derived(review ? secretReferences(review.body.settings ?? {}) : []);
 	const deployNow = $derived(startNow && !review?.body.nodeId && !secrets.length);
-	const cancel = resolve('/(app)');
+	const cancel = resolve('/(app)/devices');
 </script>
 
 <a class="back-link" href={cancel}>
@@ -381,19 +392,27 @@
 
 {#if capabilities.error || retained.error}
 	<Callout tone="fail" title={errorMessage(capabilities.error ?? retained.error)} live />
+{:else if !session.isAdmin}
+	<Card>
+		<EmptyState icon={ShieldAlert} title={m.forbidden_title()}>
+			<p>{m.forbidden_body()}</p>
+		</EmptyState>
+	</Card>
 {:else if !capabilities.data || !retained.data}
 	<Card><Loading label={m.stage_form_loading()} /></Card>
 {:else if !cluster}
 	<Callout tone="warn" title={m.setup_no_cluster_title()}>
 		<p>{m.setup_no_cluster_body()}</p>
-		{#if session.isAdmin}<a href={resolve('/(app)/settings')}>{m.devices_open_site_setup()}</a>{/if}
+		{#if session.isAdmin}<a href={resolve('/(app)/environment/nomad')}>
+				{m.devices_open_site_setup()}
+			</a>{/if}
 	</Callout>
 {:else if !drivers.length}
 	<Card>
 		<div class="panel">
 			<Callout title={m.add_device_none_title()}>{m.add_device_none_body()}</Callout>
 			<div>
-				<Button variant="primary" href={resolve('/(app)/catalog')}>
+				<Button variant="primary" href={resolve('/(app)/drivers')}>
 					{m.add_device_open_catalog()}
 				</Button>
 			</div>
@@ -413,149 +432,128 @@
 			{#if problem && !reviewOpen}
 				<Callout tone="fail" title={problem.message} live>
 					{#if problem.kind === 'pool'}
-						<a href={resolve('/(app)/settings/videoipath')}>{m.stage_problem_pool_link()}</a>
+						<a href={resolve('/(app)/environment/videoipath')}>{m.stage_problem_pool_link()}</a>
 					{/if}
 				</Callout>
 			{/if}
 
-			<Card title={m.add_device_section_release()}>
-				<div class="grid">
-					<SelectField
-						label={m.add_device_driver()}
-						options={driverOptions}
-						bind:value={driverId}
-					/>
-					<SelectField
-						label={m.setup_version()}
-						options={versionOptions}
-						bind:value={version}
-						disabled={versionOptions.length < 2}
-					/>
-				</div>
-				<p class="note">
-					{m.add_device_other()}
-					<a href={resolve('/(app)/catalog')}>{m.add_device_catalog_link()}</a>
-				</p>
-			</Card>
+			<Card flush>
+				<div class="form-sections">
+					<DetailSection title={m.add_device_section_release()}>
+						<div class="grid">
+							<SelectField
+								label={m.add_device_driver()}
+								options={driverOptions}
+								bind:value={driverId}
+							/>
+							<SelectField
+								label={m.setup_version()}
+								options={versionOptions}
+								bind:value={version}
+								disabled={versionOptions.length < 2}
+							/>
+						</div>
+					</DetailSection>
 
-			<Card title={m.add_device_section_identity()}>
-				<div class="stack">
-					<TextField
-						label={m.stage_name()}
-						bind:value={label}
-						autocomplete="off"
-						hint={labelField ? m.stage_advertised_name_hint() : m.stage_name_hint()}
-						error={nameError}
-					/>
-					<RadioGroup legend={m.stage_identity()} options={identityOptions} bind:value={identity} />
-					{#if identity === 'replace'}
-						<TextField
-							label={m.stage_node_id()}
-							bind:value={existingId}
-							autocomplete="off"
-							spellcheck={false}
-							placeholder="00000000-0000-4000-8000-000000000000"
-							hint={m.stage_node_id_hint()}
-							error={idError}
-						/>
-					{/if}
-				</div>
-			</Card>
-
-			<Card title={m.add_device_section_configuration()}>
-				{#if form.error}
-					<Callout tone="fail" title={m.stage_form_error()} live>{form.error.message}</Callout>
-				{:else if !driverForm}
-					<Loading label={m.stage_form_loading()} />
-				{:else}
-					<div class="stack">
-						{#if siteIssues.length}
-							<Callout tone="fail" title={m.compat_site()} live>
-								{#each siteIssues as issue (issue.field)}
-									<p>{issue.field}: {fieldErrorText(issue.code)}</p>
-								{/each}
-								<a href={resolve('/(app)/settings/videoipath')}>{m.readiness_open_settings()}</a>
-							</Callout>
-						{/if}
-						<!-- Before the driver's own inputs: entering the connection manually adds some. -->
-						{#if siteAvailable}
+					<DetailSection title={m.add_device_section_identity()}>
+						<div class="stack">
+							<TextField
+								label={m.stage_name()}
+								bind:value={label}
+								autocomplete="off"
+								hint={labelField ? m.stage_advertised_name_hint() : m.stage_name_hint()}
+								error={nameError}
+							/>
 							<RadioGroup
-								legend={m.stage_connection()}
-								options={connectionOptions}
-								bind:value={connection}
+								legend={m.stage_identity()}
+								options={identityOptions}
+								bind:value={identity}
 							/>
-						{/if}
-						<fieldset class="settings">
-							<legend>{m.setup_driver_settings()}</legend>
-							<ConfigurationFields
-								form={driverForm}
-								bind:values
-								{problems}
-								showProblems={attempted}
-								{variable}
-								group="required"
-							/>
-						</fieldset>
-						<details bind:open={optionsOpen}>
-							<summary>{m.stage_options()}</summary>
-							<div class="stack">
-								<ConfigurationFields
-									form={driverForm}
-									bind:values
-									{problems}
-									showProblems={attempted}
-									{variable}
-									group="optional"
+							{#if identity === 'replace'}
+								<TextField
+									label={m.stage_node_id()}
+									bind:value={existingId}
+									autocomplete="off"
+									spellcheck={false}
+									placeholder="00000000-0000-4000-8000-000000000000"
+									hint={m.stage_node_id_hint()}
+									error={idError}
 								/>
-							</div>
-						</details>
-					</div>
-				{/if}
-			</Card>
-		</div>
+							{/if}
+						</div>
+					</DetailSection>
 
-		<aside class="summary">
-			<Card title={m.add_device_section_summary()}>
-				<div class="stack">
-					<Facts>
-						<dt>{m.stage_review_release()}</dt>
-						<dd>
-							{#if release}<span class="mono">{driverId} {version}</span>{:else}—{/if}
-						</dd>
-						<dt>{m.stage_review_name()}</dt>
-						<dd>{label.trim() || '—'}</dd>
-						<dt>{m.stage_identity()}</dt>
-						<dd>
-							{identity === 'replace' ? m.add_device_identity_kept() : m.add_device_identity_new()}
-						</dd>
-						{#if siteAvailable}
-							<dt>{m.stage_review_connection()}</dt>
-							<dd>{inheritSite ? m.stage_review_site() : m.stage_connection_manual_review()}</dd>
+					<DetailSection title={m.add_device_section_configuration()}>
+						{#if form.error}
+							<Callout tone="fail" title={m.stage_form_error()} live>{form.error.message}</Callout>
+						{:else if !driverForm}
+							<Loading label={m.stage_form_loading()} />
+						{:else}
+							<div class="stack">
+								{#if siteIssues.length}
+									<Callout tone="fail" title={m.compat_site()} live>
+										{#each siteIssues as issue (issue.field)}
+											<p>{issue.field}: {fieldErrorText(issue.code)}</p>
+										{/each}
+										<a href={resolve('/(app)/environment/videoipath')}>{m.nav_videoipath()}</a>
+									</Callout>
+								{/if}
+								<!-- Before the driver's own inputs: entering the connection manually adds some. -->
+								{#if siteAvailable}
+									<RadioGroup
+										legend={m.stage_connection()}
+										options={connectionOptions}
+										bind:value={connection}
+									/>
+								{/if}
+								<fieldset class="settings">
+									<legend>{m.setup_driver_settings()}</legend>
+									<ConfigurationFields
+										form={driverForm}
+										bind:values
+										{problems}
+										showProblems={attempted}
+										{variable}
+										group="required"
+									/>
+								</fieldset>
+								<details bind:open={optionsOpen}>
+									<summary>{m.stage_options()}</summary>
+									<div class="stack">
+										<ConfigurationFields
+											form={driverForm}
+											bind:values
+											{problems}
+											showProblems={attempted}
+											{variable}
+											group="optional"
+										/>
+									</div>
+								</details>
+							</div>
 						{/if}
-					</Facts>
-					{#if identity === 'new'}
-						<Checkbox bind:checked={startNow} hint={m.stage_start_now_hint()}>
-							{m.stage_start_now()}
-						</Checkbox>
-					{/if}
-					<div class="actions">
-						<Button
-							variant="primary"
-							type="submit"
-							{busy}
-							disabled={!form.data || !release || siteIssues.length > 0}
-							fullWidth
-						>
-							{m.stage_preview()}
-						</Button>
-						{#if session.isAdmin}<Button onclick={saveOnly} disabled={busy || !release}>
-								{m.device_save_only()}
-							</Button>{/if}
-						<Button variant="ghost" href={cancel} fullWidth>{m.common_cancel()}</Button>
-					</div>
+					</DetailSection>
 				</div>
 			</Card>
-		</aside>
+
+			<div class="action-bar">
+				{#if identity === 'new'}
+					<Checkbox bind:checked={startNow}>{m.stage_start_now()}</Checkbox>
+				{/if}
+				<div class="buttons">
+					<Button variant="ghost" href={cancel}>{m.common_cancel()}</Button>
+					<Button onclick={saveOnly} disabled={busy || !release}>{m.device_save_only()}</Button>
+					<Button
+						variant="primary"
+						type="submit"
+						{busy}
+						disabled={!form.data || !release || siteIssues.length > 0}
+					>
+						{startNow && identity === 'new' ? m.stage_deploy() : m.stage_apply()}
+					</Button>
+				</div>
+			</div>
+		</div>
 	</form>
 
 	<Dialog
@@ -601,26 +599,23 @@
 						live
 					>
 						{#if problem.kind === 'pool'}
-							<a href={resolve('/(app)/settings/videoipath')}>{m.stage_problem_pool_link()}</a>
+							<a href={resolve('/(app)/environment/videoipath')}>{m.stage_problem_pool_link()}</a>
 						{/if}
 					</Callout>
 				{/if}
-				{#if !session.isAdmin}<p class="note">{m.preview_viewer_note()}</p>{/if}
 			</div>
 		{/if}
 		{#snippet footer()}
 			<Button variant="ghost" disabled={busy} onclick={() => (reviewOpen = false)}>
-				{session.isAdmin ? m.common_cancel() : m.common_close()}
+				{m.common_cancel()}
 			</Button>
-			{#if session.isAdmin}
-				<Button variant="primary" {busy} onclick={stage}>
-					{problem?.kind === 'uncertain'
-						? m.stage_retry()
-						: deployNow
-							? m.stage_deploy()
-							: m.stage_apply()}
-				</Button>
-			{/if}
+			<Button variant="primary" {busy} onclick={stage}>
+				{problem?.kind === 'uncertain'
+					? m.stage_retry()
+					: deployNow
+						? m.stage_deploy()
+						: m.stage_apply()}
+			</Button>
 		{/snippet}
 	</Dialog>
 {/if}
@@ -643,16 +638,36 @@
 	}
 
 	.layout {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(17rem, 20rem);
-		align-items: start;
-		gap: var(--space-5);
+		max-width: 56rem;
 	}
 
-	@media (max-width: 60rem) {
-		.layout {
-			grid-template-columns: minmax(0, 1fr);
-		}
+	.form-sections {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-6);
+		padding: var(--space-4) 0 var(--space-5);
+	}
+
+	/* The actions stay in reach while the configuration scrolls. */
+	.action-bar {
+		position: sticky;
+		bottom: var(--space-3);
+		z-index: 1;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-3);
+		padding: var(--space-3) var(--space-4);
+		border-radius: var(--radius-lg);
+		background: var(--surface);
+		box-shadow: var(--elevated);
+	}
+
+	.buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-left: auto;
 	}
 
 	.sections {
@@ -660,11 +675,6 @@
 		flex-direction: column;
 		gap: var(--space-5);
 		min-width: 0;
-	}
-
-	.summary {
-		position: sticky;
-		top: var(--space-5);
 	}
 
 	.grid {
@@ -682,12 +692,6 @@
 
 	.panel {
 		max-width: 44rem;
-	}
-
-	.actions {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
 	}
 
 	.settings {
@@ -722,11 +726,5 @@
 
 	dd code {
 		overflow-wrap: anywhere;
-	}
-
-	.note {
-		margin-top: var(--space-3);
-		color: var(--text-2);
-		font-size: var(--text-sm);
 	}
 </style>

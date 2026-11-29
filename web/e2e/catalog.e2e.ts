@@ -69,7 +69,7 @@ test('published prereleases can be downloaded and only become local after comple
 		state = 'running';
 		await route.fulfill({ status: 202, json: { ...op, state } });
 	});
-	await signIn(page, ADMIN, '/catalog');
+	await signIn(page, ADMIN, '/drivers');
 	await expect(page.getByText(/No matching releases have been published/)).toBeVisible();
 	await page.getByLabel('Include prereleases').check();
 	const download = 'Download 1.4.0';
@@ -83,9 +83,10 @@ test('published prereleases can be downloaded and only become local after comple
 		.filter({ hasText: release.driverId });
 	await expect(row).toContainText('Downloading…');
 	await expect(page.getByText('Downloading exampleco-meter 1.4.0…')).toBeVisible();
-	const menu = await rowMenu(page, release.driverId);
-	await expect(menu.getByRole('menuitem', { name: download })).toHaveCount(0);
-	await page.keyboard.press('Escape');
+	// While it downloads there is nothing to do with it, so its row has no action menu.
+	await expect(page.getByRole('button', { name: `Actions for ${release.driverId}` })).toHaveCount(
+		0
+	);
 	expect(keys).toEqual([keys[0], keys[0]]);
 	state = 'succeeded';
 	await expect(page.getByText('exampleco-meter 1.4.0 is downloaded.')).toBeVisible();
@@ -101,19 +102,20 @@ test('a viewer can browse releases but cannot download or build them', async ({
 	await page.route('**/api/v1/releases?*', (route) =>
 		route.fulfill({ json: { releases: [{ ...release, prerelease: false }] } })
 	);
-	await signIn(page, await createAccount(request, 'viewer'), '/catalog');
+	await signIn(page, await createAccount(request, 'viewer'), '/drivers');
 	await expect(page.getByRole('link', { name: release.driverId })).toBeVisible();
-	const menu = await rowMenu(page, release.driverId);
-	await expect(menu.getByRole('menuitem', { name: /^Download/ })).toHaveCount(0);
-	await page.keyboard.press('Escape');
+	// Viewers get no actions, so rows have no action menu.
+	await expect(page.getByRole('button', { name: /^Actions for/ })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Add custom driver' })).toHaveCount(0);
+	await page.getByRole('link', { name: release.driverId }).click();
+	await expect(page.getByRole('button', { name: /^Download/ })).toHaveCount(0);
 });
 
 test('an admin imports a local OCI archive without a cluster and sees the verified release', async ({
 	page
 }) => {
 	await page.route('**/api/v1/releases?*', (route) => route.fulfill({ json: { releases: [] } }));
-	await signIn(page, ADMIN, '/catalog');
+	await signIn(page, ADMIN, '/drivers');
 	const driverId = 'uploaded-meter';
 	const version = '1.2.0+local';
 	const file = ociArchive(driverId);
@@ -148,11 +150,12 @@ test('an admin imports a local OCI archive without a cluster and sees the verifi
 	await dialog.getByLabel('Configuration declaration (JSON)', { exact: true }).fill(configuration);
 	await submit.click();
 	await page.getByRole('link', { name: 'Uploaded meter' }).click();
+	await page.getByRole('tab', { name: /Versions/ }).click();
 	await page.getByRole('link', { name: version, exact: true }).click();
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Uploaded meter');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText(`Uploaded meter ${version}`);
 	await expect(page.getByTitle(file.digest)).toBeVisible();
-	await expect(page.getByText('/control on port 8080')).toBeVisible();
-	await page.goto('/catalog');
+	await expect(page.getByText('/control · 8080')).toBeVisible();
+	await page.goto('/drivers');
 
 	await fill('Different content');
 	await submit.click();
@@ -169,13 +172,13 @@ test('the three required fields import a deployable release with no source metad
 	page
 }) => {
 	await page.route('**/api/v1/releases?*', (route) => route.fulfill({ json: { releases: [] } }));
-	await signIn(page, ADMIN, '/catalog');
+	await signIn(page, ADMIN, '/drivers');
 	await openCustomDriver(page, 'Import local image');
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByLabel('Source commit', { exact: true })).toBeHidden();
 	const help = dialog.getByRole('button', { name: 'Help: Driver ID' });
 	await help.focus();
-	await expect(page.getByRole('tooltip')).toContainText('Stable catalog ID');
+	await expect(page.getByRole('tooltip')).toContainText('Stable driver ID');
 	await help.press('Escape');
 	await expect(dialog).toBeVisible();
 	const driverId = 'minimal-import-meter';
@@ -188,10 +191,12 @@ test('the three required fields import a deployable release with no source metad
 	});
 	await dialog.getByRole('button', { name: 'Import image', exact: true }).click();
 	await page.getByRole('link', { name: driverId, exact: true }).click();
+	await page.getByRole('tab', { name: /Versions/ }).click();
 	await page.getByRole('link', { name: '1.0.0', exact: true }).click();
-	await expect(page.getByText('This driver declares no configuration inputs')).toBeVisible();
 	await expect(page.getByText('Source commit', { exact: true })).toHaveCount(0);
-	await expect(page.getByText('No control check declared')).toBeVisible();
+	await expect(page.getByText('Hub can only see whether it runs')).toBeVisible();
+	await page.getByRole('tab', { name: /Inputs/ }).click();
+	await expect(page.getByText('This driver declares no configuration inputs')).toBeVisible();
 });
 
 test('a build-enabled site accepts a pinned source revision and shows build failure', async ({
@@ -237,7 +242,7 @@ test('a build-enabled site accepts a pinned source revision and shows build fail
 			}
 		})
 	);
-	await signIn(page, ADMIN, '/catalog');
+	await signIn(page, ADMIN, '/drivers');
 	await openCustomDriver(page, 'Build from source…');
 	await page.getByLabel('Driver ID').fill(body.driverId);
 	await page.getByLabel('Source commit').fill(commit);
@@ -270,15 +275,15 @@ test('a removed customer release leaves the catalog, after typing its version', 
 		}
 	});
 	expect(imported.status(), await imported.text()).toBe(201);
-	await signIn(page, ADMIN, `/catalog/${driverId}/3.0.0`);
+	await signIn(page, ADMIN, `/drivers/${driverId}/3.0.0`);
 	await page.getByRole('button', { name: 'Remove…' }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Removing it is final');
 	await dialog.getByLabel('Type 3.0.0 to confirm').fill('3.0.0');
 	await dialog.getByRole('button', { name: 'Remove release' }).click();
-	await expect(page).toHaveURL(`/catalog/${driverId}`);
+	await expect(page).toHaveURL(`/drivers/${driverId}`);
 	await expect(page.getByText(`${driverId} 3.0.0 was removed from this Hub`)).toBeVisible();
-	await page.goto('/catalog');
+	await page.goto('/drivers');
 	await expect(page.getByRole('link', { name: driverId })).toHaveCount(0);
 });
 
@@ -289,7 +294,7 @@ test('the import form explains missing and malformed fields before uploading', a
 		uploads++;
 		return route.abort();
 	});
-	await signIn(page, ADMIN, '/catalog');
+	await signIn(page, ADMIN, '/drivers');
 	await openCustomDriver(page, 'Import local image');
 	const dialog = page.getByRole('dialog');
 	await dialog.getByRole('button', { name: 'Import image', exact: true }).click();

@@ -4,7 +4,7 @@ import { signIn } from '../support';
 import { deleteDeployment, stageWithSite } from './fixture';
 
 test('editing a shared-token endpoint saves without resending the credential', async ({ page }) => {
-	await signIn(page, ADMIN, '/settings/videoipath');
+	await signIn(page, ADMIN, '/environment/videoipath?tab=configuration');
 	await page.getByLabel('VideoIPath address').fill('https://vip.example.test:8443');
 	await page.getByRole('radio', { name: /One shared token/ }).check();
 	await page.getByLabel('Shared token', { exact: true }).fill('fixture-shared-key');
@@ -25,9 +25,10 @@ test('editing a shared-token endpoint saves without resending the credential', a
 test('the Nomad page reports the connection and saves only after reaching the leader', async ({
 	page
 }) => {
-	await signIn(page, ADMIN, '/settings/nomad');
+	await signIn(page, ADMIN, '/environment/nomad');
+	await expect(page.getByTestId('nomad-state')).toHaveText('Connected');
+	await page.getByRole('tab', { name: 'Configuration' }).click();
 	const form = page.locator('form').filter({ has: page.getByLabel('Address', { exact: true }) });
-	await expect(form).toContainText('Connected');
 	await expect(form.getByLabel('Address', { exact: true })).toHaveValue(FAKE_NOMAD_URL);
 	// The fake cluster has ACLs disabled, so no token is saved and none can be kept.
 	await expect(form.getByLabel('Keep the saved token')).toBeDisabled();
@@ -54,7 +55,7 @@ test('the Nomad page reports the connection and saves only after reaching the le
 test('per-device tokens are added to a pool, and assignments show which device holds one', async ({
 	page
 }) => {
-	await signIn(page, ADMIN, '/settings/videoipath');
+	await signIn(page, ADMIN, '/environment/videoipath?tab=configuration');
 	const form = page.locator('form').filter({ has: page.getByLabel('VideoIPath address') });
 	await form.getByLabel('VideoIPath address').fill('vip.site.example');
 	await expect(form.getByLabel('Use TLS (secure WebSocket)')).toBeChecked();
@@ -85,20 +86,22 @@ test('per-device tokens are added to a pool, and assignments show which device h
 	);
 	await form.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(form.getByText('VideoIPath settings saved. Tokens added: 3.')).toBeVisible();
-	const current = form.getByRole('region', { name: 'Connection', exact: true });
-	await expect(current.getByRole('status')).toContainText(/could not reach|timed out/);
-	await expect(current).toContainText('wss://vip.site.example/x-driver/v1');
-	await expect(form.getByRole('region', { name: 'Driver tokens' })).toContainText(
-		/\d+ unused, \d+ assigned/
-	);
+	await expect(page.getByText(/could not reach|timed out/)).toBeVisible();
 	await expect(form.getByLabel('Reader username')).toHaveValue('test-reader');
 	await expect(form.getByLabel('Reader password')).toHaveValue('');
 	// Saving again with nothing new is not offered.
 	await expect(form.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+	await page.getByRole('tab', { name: 'Overview' }).click();
+	await expect(page.getByRole('region', { name: 'Connection' })).toContainText(
+		'wss://vip.site.example/x-driver/v1'
+	);
+	await expect(page.getByRole('region', { name: 'Connection' })).toContainText(
+		/\d+ unused, \d+ assigned/
+	);
 
 	// Staging a device that uses the site reserves a token for it.
 	const nodeId = await stageWithSite('VideoIPath pool meter');
-	await page.reload();
+	await page.goto('/environment/videoipath?tab=tokens');
 	const row = page
 		.getByRole('table', { name: 'Token pool' })
 		.getByRole('row', { name: /VideoIPath pool meter/ });
@@ -119,7 +122,7 @@ test('per-device tokens are added to a pool, and assignments show which device h
 	await expect(row.getByRole('button', { name: /^Remove token/ })).toHaveCount(0);
 
 	await deleteDeployment(nodeId);
-	await page.reload();
+	await page.goto('/environment/videoipath?tab=tokens');
 	const released = pool.getByRole('row', { name: /Reserved for a deleted device/ });
 	await released.getByRole('button', { name: /^Remove token/ }).click();
 	await expect(page.getByRole('dialog')).toContainText(

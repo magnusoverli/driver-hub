@@ -15,7 +15,6 @@
 		/** What the deployment looks like after "reload", as if another operator changed it. */
 		reloaded?: Deployment;
 		targets?: UpdateTarget[];
-		canApply?: boolean;
 		onApplied?: (change: AppliedChange) => void;
 	};
 
@@ -25,7 +24,6 @@
 		deployment: initial,
 		reloaded,
 		targets = [],
-		canApply = true,
 		onApplied = () => {}
 	}: Props = $props();
 	// svelte-ignore state_referenced_locally
@@ -41,13 +39,5 @@
 	}
 </script>
 
-<LifecycleDialog
-	bind:open
-	{action}
-	{deployment}
-	{targets}
-	{canApply}
-	onReload={reload}
-	{onApplied}
-/>
+<LifecycleDialog bind:open {action} {deployment} {targets} onReload={reload} {onApplied} />
 <output data-testid="dialog-state">{open ? 'open' : 'closed'}</output>

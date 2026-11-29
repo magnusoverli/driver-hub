@@ -5,7 +5,6 @@
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Plus from '@lucide/svelte/icons/plus';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
-	import History from '@lucide/svelte/icons/history';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Upload from '@lucide/svelte/icons/upload';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
@@ -35,11 +34,10 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
-	import FilterTabs from '#lib/ui/FilterTabs.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import Loading from '#lib/ui/Loading.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
-	import SearchField from '#lib/ui/SearchField.svelte';
+	import ListToolbar from '#lib/ui/ListToolbar.svelte';
 	import Table from '#lib/ui/Table.svelte';
 
 	const FILTERS = ['all', 'downloaded', 'available'] as const;
@@ -48,7 +46,7 @@
 	const api = getApi();
 	const session = getSession();
 	const client = useQueryClient();
-	const notices = getNotices().take('/(app)/catalog');
+	const notices = getNotices().take('/(app)/drivers');
 
 	let prerelease = $state(false);
 	let search = $state('');
@@ -118,7 +116,7 @@
 		retained.data !== undefined && (published.data !== undefined || published.error !== null)
 	);
 
-	const driverPage = (driverId: string) => resolve('/(app)/catalog/[driverId]', { driverId });
+	const driverPage = (driverId: string) => resolve('/(app)/drivers/[driverId]', { driverId });
 
 	const setUp = (release: RetainedRelease) => setupPath(resolve('/(app)/devices/new'), release);
 
@@ -130,17 +128,13 @@
 	}
 </script>
 
-<PageHeader title={m.nav_catalog()}>
+<PageHeader title={m.nav_drivers()}>
 	{#snippet actions()}
-		<Button variant="ghost" icon={History} href={`${resolve('/(app)/activity')}?tab=downloads`}>
-			{m.catalog_history()}
-			{#if running.length}<Badge tone="accent">{running.length}</Badge>{/if}
-		</Button>
 		{#if session.isAdmin}
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger>
 					{#snippet child({ props })}
-						<Button {...props}>
+						<Button {...props} variant="primary" icon={Plus}>
 							{m.catalog_add_custom()}
 							<ChevronDown size={15} aria-hidden="true" />
 						</Button>
@@ -211,22 +205,31 @@
 {/if}
 
 <Card flush>
-	<div class="toolbar">
-		<SearchField
-			class="search"
-			label={m.catalog_search()}
-			placeholder={m.catalog_search()}
-			bind:value={search}
-		/>
-		<FilterTabs label={m.catalog_filter_label()} items={filterItems} bind:value={filter} />
-		<Checkbox bind:checked={prerelease}>{m.catalog_include_pre()}</Checkbox>
-		<IconButton
-			size="sm"
-			icon={RefreshCw}
-			label={m.catalog_refresh()}
-			onclick={() => Promise.all([published.refetch(), retained.refetch()])}
-		/>
-	</div>
+	<ListToolbar
+		searchLabel={m.catalog_search()}
+		searchPlaceholder={m.catalog_search()}
+		bind:search
+		filterLabel={m.catalog_filter_label()}
+		filters={filterItems}
+		bind:filter
+	>
+		{#snippet end()}
+			<Checkbox bind:checked={prerelease}>{m.catalog_include_pre()}</Checkbox>
+			{#if running.length}
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
+				<a href={`${resolve('/(app)/activity')}?tab=downloads`}>
+					{m.catalog_running({ count: running.length })}
+				</a>
+			{/if}
+			<span>{m.list_count({ shown: rows.length, total: drivers.length })}</span>
+			<IconButton
+				size="sm"
+				icon={RefreshCw}
+				label={m.catalog_refresh()}
+				onclick={() => Promise.all([published.refetch(), retained.refetch()])}
+			/>
+		{/snippet}
+	</ListToolbar>
 	{#if retained.error}
 		<div class="panel"><Callout tone="fail" title={errorMessage(retained.error)} live /></div>
 	{:else if !loaded}
@@ -287,7 +290,7 @@
 								<!-- eslint-disable svelte/no-navigation-without-resolve -- resolve()d path plus query -->
 								<a
 									class="behind"
-									href={`${resolve('/(app)')}?q=${encodeURIComponent(driver.driverId)}&show=updates`}
+									href={`${resolve('/(app)/devices')}?q=${encodeURIComponent(driver.driverId)}&show=updates`}
 								>
 									{driver.behind}
 								</a>
@@ -298,55 +301,50 @@
 						</td>
 						<td class="above">
 							<span class="row-actions">
-								<DropdownMenu.Root>
-									<DropdownMenu.Trigger>
-										{#snippet child({ props })}
-											<IconButton
-												{...props}
-												size="sm"
-												icon={Ellipsis}
-												label={m.catalog_row_actions({ name: driver.name })}
-											/>
-										{/snippet}
-									</DropdownMenu.Trigger>
-									<DropdownMenu.Portal>
-										<DropdownMenu.Content class="menu-content" align="end" sideOffset={4}>
-											{#if latest.state === 'available' && latest.published && session.isAdmin && caps.data}
-												<DropdownMenu.Item
-													class="menu-item"
-													disabled={acquisitions.submitting}
-													onSelect={() =>
-														acquisitions.start({
-															driverId: driver.driverId,
-															version: latest.version
-														})}
-												>
-													<Download size={15} aria-hidden="true" />
-													{m.catalog_download_version({ version: latest.version })}
-												</DropdownMenu.Item>
-											{/if}
-											{#if ready?.retained && clusterReady && session.isAdmin}
-												{@const release = ready.retained}
-												<DropdownMenu.Item class="menu-item">
-													{#snippet child({ props })}
-														<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
-														<a {...props} href={setUp(release)}>
-															<Plus size={15} aria-hidden="true" />
-															{m.catalog_stage_version({ version: ready.version })}
-														</a>
-													{/snippet}
-												</DropdownMenu.Item>
-											{/if}
-											<DropdownMenu.Item class="menu-item">
-												{#snippet child({ props })}
-													<a {...props} href={driverPage(driver.driverId)}>
-														{m.catalog_open_driver()}
-													</a>
-												{/snippet}
-											</DropdownMenu.Item>
-										</DropdownMenu.Content>
-									</DropdownMenu.Portal>
-								</DropdownMenu.Root>
+								{#if session.isAdmin && ((latest.state === 'available' && latest.published) || (ready?.retained && clusterReady))}
+									<DropdownMenu.Root>
+										<DropdownMenu.Trigger>
+											{#snippet child({ props })}
+												<IconButton
+													{...props}
+													size="sm"
+													icon={Ellipsis}
+													label={m.catalog_row_actions({ name: driver.name })}
+												/>
+											{/snippet}
+										</DropdownMenu.Trigger>
+										<DropdownMenu.Portal>
+											<DropdownMenu.Content class="menu-content" align="end" sideOffset={4}>
+												{#if latest.state === 'available' && latest.published && caps.data}
+													<DropdownMenu.Item
+														class="menu-item"
+														disabled={acquisitions.submitting}
+														onSelect={() =>
+															acquisitions.start({
+																driverId: driver.driverId,
+																version: latest.version
+															})}
+													>
+														<Download size={15} aria-hidden="true" />
+														{m.catalog_download_version({ version: latest.version })}
+													</DropdownMenu.Item>
+												{/if}
+												{#if ready?.retained && clusterReady}
+													{@const release = ready.retained}
+													<DropdownMenu.Item class="menu-item">
+														{#snippet child({ props })}
+															<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
+															<a {...props} href={setUp(release)}>
+																<Plus size={15} aria-hidden="true" />
+																{m.catalog_stage_version({ version: ready.version })}
+															</a>
+														{/snippet}
+													</DropdownMenu.Item>
+												{/if}
+											</DropdownMenu.Content>
+										</DropdownMenu.Portal>
+									</DropdownMenu.Root>
+								{/if}
 							</span>
 						</td>
 					</tr>
@@ -376,20 +374,6 @@
 {/if}
 
 <style>
-	.toolbar {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-3) var(--space-4);
-		padding: var(--space-3) var(--space-4);
-		border-bottom: 1px solid var(--border);
-	}
-
-	.toolbar :global(.search) {
-		flex: 1 1 14rem;
-		max-width: 22rem;
-	}
-
 	.empty,
 	.panel {
 		padding: var(--space-4);

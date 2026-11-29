@@ -115,6 +115,6 @@ describe('action problems', () => {
 
 	it('explains a version that is not downloaded yet', () => {
 		const error = new ApiError(404, 'not_found', 'Release must be retained before deployment');
-		expect(actionProblem(error, 'preview').message).toMatch(/catalog/);
+		expect(actionProblem(error, 'preview').message).toMatch(/under Drivers/);
 	});
 });

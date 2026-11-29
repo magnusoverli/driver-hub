@@ -37,7 +37,7 @@ Back up the manager data and keep the Compose project name and data volume. Then
 - **With a release's own `compose.yaml`:** it stays pinned to that release, so download the new release's copy first.
 - **With `DRIVER_HUB_IMAGE` in `.env`:** that always wins. Set it to the new versioned image (or its `tag@sha256:…` reference).
 
-The commands recreate the manager and sign operators out. Reconciliation rolls out a changed image-service package to Nomad; check **Settings → Nomad → Image distribution** and the expected client count. Keep the previous image reference and backup for rollback. Do not use `down -v` during an upgrade.
+The commands recreate the manager and sign operators out. Reconciliation rolls out a changed image-service package to Nomad; check the **Environment → Nomad** status strip for image distribution and the expected client count. Keep the previous image reference and backup for rollback. Do not use `down -v` during an upgrade.
 
 The supplied project name remains `driver-hub-trial` for compatibility. For an installation previously built by `docker compose up --build`, add `DRIVER_HUB_IMAGE` to its existing `.env` before using the new Compose file. Keep any site-specific override file. Accounts are stored in the data volume; the new Compose file does not read the old `DRIVER_HUB_INITIAL_PASSWORD` variable. To continue building locally with the bundled Buildx tools, follow the [local image build](README.md#build-the-manager-image-locally).
 
@@ -101,14 +101,14 @@ After the push, CI pulls each platform from that digest and attaches its Docker 
 
 ### Manager settings
 
-The environment holds only what the manager needs before its web interface runs, or what describes the machine it runs on. Everything else is saved in the site settings and changed under **Settings** in the web interface (or with the endpoints in [site setup](#site-setup-after-container-startup)). Settings > Advanced lists the values below as the running manager sees them; changing one takes a restart.
+The environment holds only what the manager needs before its web interface runs, or what describes the machine it runs on. Everything else is saved in the site settings and changed under **Environment** and **Administration** in the web interface (or with the endpoints in [site setup](#site-setup-after-container-startup)). **Administration → Settings → Startup settings** lists the values below as the running manager sees them; changing one takes a restart.
 
 | Setting | Where | Purpose |
 | --- | --- | --- |
 | `HOST`, `PORT` | Manager | Bind address and port of the API and web interface. Defaults to `127.0.0.1:8080` natively; the container binds `0.0.0.0`. |
 | `DRIVER_HUB_DATA_DIR` | Manager | Durable archive and release metadata, verified images (`images/`), accounts and site settings; default `~/.driver-hub`. |
 | `DRIVER_HUB_DISTRIBUTION_PORT` | Manager | Port of the read-only listener the Nomad clients fetch images from (see [image distribution](#image-distribution)); default `5481`, on every interface. |
-| `DRIVER_HUB_DISTRIBUTION_ADDRESS` | Manager | Overrides **Hub download address** in Settings → Nomad cluster. Use the host, optionally with a port, at which Nomad clients reach the distribution listener. |
+| `DRIVER_HUB_DISTRIBUTION_ADDRESS` | Manager | Overrides **Hub download address** in Environment → Nomad → Configuration. Use the host, optionally with a port, at which Nomad clients reach the distribution listener. |
 | `DRIVER_HUB_WEB_DIR` | Manager | Built frontend to serve; default `web/build` beside `src/`. Without an `index.html` there, the manager serves only the API. |
 | `DRIVER_HUB_SITE_KEY_FILE` | Manager | Key for the saved site settings; see the end of [site setup](#site-setup-after-container-startup). |
 | `DRIVER_HUB_BOOTSTRAP_USERNAME`, `DRIVER_HUB_BOOTSTRAP_PASSWORD_FILE` | Manager | The first administrator; see [operator sign-in](#operator-sign-in). |
@@ -119,13 +119,13 @@ Saved in the site settings instead:
 
 | Setting | In the web interface | Purpose |
 | --- | --- | --- |
-| Nomad address, namespace, datacenters, ACL token | Settings > Nomad cluster, Connection | Nomad HTTP(S) API, namespace (`default`) and datacenters (`dc1`). Use a stable HTTPS endpoint and a dedicated namespace in production. The ACL must cover driver service jobs, the image system job, allocation checks and the Variables below. |
-| Nomad web interface | Settings > Advanced, Nomad jobs | Allocation log links use the cluster address and the operator’s own Nomad login. Override the address only if browsers reach Nomad at a different HTTP or HTTPS origin. |
-| Shared writers | Settings > Advanced, Nomad jobs | On if another process can edit Hub jobs directly. Disables job purge, which has no server-side revision check, so devices cannot be deleted. |
-| Source builds | Settings > Advanced | Lets administrators build reviewed source from the public repository using Docker Buildx. Off by default; it can only be turned on when the manager can build (see [customer builds](#customer-builds)). |
-| Request timings | Settings > Advanced | Returns `Server-Timing` with API duration and upstream call, decoded response byte and error counts. Shared reads are counted on the request doing the work. |
-| VideoIPath | Settings > VideoIPath | See [site setup](#site-setup-after-container-startup). |
-| API tokens | Settings > API tokens | See [API tokens](#api-tokens). |
+| Nomad address, namespace, datacenters, ACL token | Environment > Nomad > Configuration | Nomad HTTP(S) API, namespace (`default`) and datacenters (`dc1`). Use a stable HTTPS endpoint and a dedicated namespace in production. The ACL must cover driver service jobs, the image system job, allocation checks and the Variables below. |
+| Nomad web interface | Environment > Nomad > Configuration, Nomad jobs | Allocation log links use the cluster address and the operator’s own Nomad login. Override the address only if browsers reach Nomad at a different HTTP or HTTPS origin. |
+| Shared writers | Environment > Nomad > Configuration, Nomad jobs | On if another process can edit Hub jobs directly. Disables job purge, which has no server-side revision check, so devices cannot be deleted. |
+| Source builds | Administration > Settings | Lets administrators build reviewed source from the public repository using Docker Buildx. Off by default; it can only be turned on when the manager can build (see [customer builds](#customer-builds)). |
+| Request timings | Administration > Settings | Returns `Server-Timing` with API duration and upstream call, decoded response byte and error counts. Shared reads are counted on the request doing the work. |
+| VideoIPath | Environment > VideoIPath > Configuration | See [site setup](#site-setup-after-container-startup). |
+| API tokens | Administration > API tokens | See [API tokens](#api-tokens). |
 
 ### Image distribution
 
@@ -140,7 +140,7 @@ If automatic selection is unavailable, open Hub using its LAN name or IP and sav
 - **Content is verified.** Hub lists each image's root digest in the job's Nomad Variable, `nomad/jobs/driverhub-images`; copies check every file against its SHA-256, and driver jobs pin the digest, so a source cannot substitute an image.
 - **Package upgrades.** The service itself ships as a gzipped `docker save` archive in the Hub container. On installation or upgrade, Nomad fetches `/_hub/image-service-<sha256>.tar.gz` from the manager's distribution port, verifies the job's checksum, and Docker loads that exact filename. A shorter replacement never overwrites an older archive in the retained task directory. Once running, the service removes old package archives and keeps the current one for restart. A client that has never obtained the package needs the manager to bootstrap.
 
-**Reading image status:** Open **Settings → Nomad → Image distribution**, or request `GET /api/v1/integrations/images` as a viewer or administrator. `running` is the number of running current allocations. `upToDate` counts those with a passing `images-copied` check for the list rendered on that client. These counts do not measure driver or device health.
+**Reading image status:** Open **Environment → Nomad**, or request `GET /api/v1/integrations/images` as a viewer or administrator. `running` is the number of running current allocations. `upToDate` counts those with a passing `images-copied` check for the list rendered on that client. These counts do not measure driver or device health.
 
 | State | Meaning or next check |
 | --- | --- |
@@ -171,7 +171,7 @@ For unattended provisioning, set `DRIVER_HUB_BOOTSTRAP_PASSWORD_FILE` to a prote
 
 ### API tokens
 
-Administrators create bearer tokens for scripts under Settings > API tokens, each with a name and the `admin` or `viewer` role. A request with `Authorization: Bearer <token>` then gets that role without signing in. The token is shown once, when it is created; Hub keeps only its SHA-256 hash in `DRIVER_HUB_DATA_DIR/auth/api-tokens.json`. Deleting a token stops it working at once.
+Administrators create bearer tokens for scripts under Administration > API tokens, each with a name and the `admin` or `viewer` role. A request with `Authorization: Bearer <token>` then gets that role without signing in. The token is shown once, when it is created; Hub keeps only its SHA-256 hash in `DRIVER_HUB_DATA_DIR/auth/api-tokens.json`. Deleting a token stops it working at once.
 
 | API | Behavior |
 | --- | --- |
@@ -197,7 +197,7 @@ Administrators create bearer tokens for scripts under Settings > API tokens, eac
 
 ## Site setup after container startup
 
-The supplied Compose file mounts the named data volume at `/data`. After first login, Hub opens **Settings → Site status**, which links to the Nomad cluster and VideoIPath target pages and reports what still needs attention.
+The supplied Compose file mounts the named data volume at `/data`. After first login, the **Dashboard**'s **Environment** panel shows the Nomad cluster, VideoIPath target and image distribution, and links to each page; configure them under **Environment → Nomad** and **Environment → VideoIPath**, on each page's **Configuration** tab.
 
 The site endpoints below are admin-only; integration status is also readable by viewers. Paths are relative to `/api/v1`. Supply the latest site `revision` on each PUT; it covers all site settings. Tokens are write-only.
 
@@ -211,7 +211,7 @@ The site endpoints below are admin-only; integration status is also readable by 
 | `GET /site/environment` | The startup settings from the table in [installation](#installation): each `name`, `value` in effect, and `source` (`environment`, `default` or `unset`). Secrets report only their source. |
 | `PUT /site/videoipath` | `{"revision":1,"address":"vip.site.example","tokens":["<driver token A>","<driver token B>"]}`. A bare host uses `wss://vip.site.example/x-driver/v1`. Specify a non-default TLS port in the address. Explicit `ws://` remains available for compatible lab drivers. Existing saved targets and staged jobs retain their schemes. The default `tokenMode` is `per-device`. Repeat with the current revision to add more pre-issued tokens. Saving does not open a driver session. |
 | `DELETE /site/videoipath/tokens/{fingerprint}?revision=N` | Removes a per-device token from the pool, identified by the SHA-256 fingerprint that `GET /site` lists under `videoipath.pool`. Allowed for an unused token, or one reserved for a device whose deployment no longer exists; a token of an existing deployment returns `409 token_in_use`. Revoke removed tokens in VideoIPath. |
-| `POST /site/videoipath/check` | **Settings → VideoIPath** checks the saved `/x-driver/v1` route on opening the page, after **Save**, or on **Check again**, even with no staged drivers. Hub uses HTTP for WS and certificate-verified HTTPS for WSS, without credentials, redirects, or a WebSocket upgrade. HTTP 401/403 or 426 shows a responding, protected or upgrade-required endpoint; other HTTP replies are reported separately from network or TLS errors. A failed check leaves settings saved. This does not validate a token or a driver session. |
+| `POST /site/videoipath/check` | **Environment → VideoIPath** checks the saved `/x-driver/v1` route on opening the page, after **Save**, or on **Check again**, even with no staged drivers. Hub uses HTTP for WS and certificate-verified HTTPS for WSS, without credentials, redirects, or a WebSocket upgrade. HTTP 401/403 or 426 shows a responding, protected or upgrade-required endpoint; other HTTP replies are reported separately from network or TLS errors. A failed check leaves settings saved. This does not validate a token or a driver session. |
 
 **Trusted development networks:** Hub defaults to HTTPS for credentials sent to a remote Nomad API. If a development cluster serves only HTTP, enter an explicit address such as `http://nomad.dev.example:4646` and select **Send the token over plain HTTP** when keeping or supplying an ACL token. In `PUT /site/nomad`, send `"plainHttp": true`; the saved flag defaults to `false`. Without permission Hub returns `422 nomad_plain_http` before sending the credential. The exception also permits site-managed driver registration over that unencrypted connection. Use HTTPS in production. This setting affects the manager's connection to Nomad, not browser sessions, driver connections to VideoIPath, or the image listener ports.
 
@@ -225,7 +225,7 @@ The site endpoints below are admin-only; integration status is also readable by 
 
 ### Private VideoIPath CA
 
-Provision a PEM file containing only that site's public CA certificates. With v0.0.25 or later you can install it in the existing manager data volume, without editing Compose or restarting Hub. Use the exact canonical WSS URL displayed in **Settings → VideoIPath**, including any non-default port. The filename is the SHA-256 of that URL with no trailing newline. From the Compose installation directory:
+Provision a PEM file containing only that site's public CA certificates. With v0.0.25 or later you can install it in the existing manager data volume, without editing Compose or restarting Hub. Use the exact canonical WSS URL displayed in **Environment → VideoIPath**, including any non-default port. The filename is the SHA-256 of that URL with no trailing newline. From the Compose installation directory:
 
 ```sh
 endpoint='wss://10.69.24.24/x-driver/v1'
@@ -240,7 +240,7 @@ docker compose exec -T manager sh -ec '
 ' sh "$key" < /etc/driverhub/videoipath-lab-ca.crt
 ```
 
-Select **Check again** in **Settings → VideoIPath**. New site-managed devices inherit the designated CA; reapply the same driver version to refresh an existing device. A publicly trusted endpoint needs no file. Back up the trust directory with the rest of the manager data.
+Select **Check again** in **Environment → VideoIPath**. New site-managed devices inherit the designated CA; reapply the same driver version to refresh an existing device. A publicly trusted endpoint needs no file. Back up the trust directory with the rest of the manager data.
 
 Alternatively, mount the site's public CA read-only in the **manager**. If the manager already mounts the site's dedicated CA for `NODE_EXTRA_CA_CERTS`, reuse that same file. Set these manager environment variables (in `.env` with the supplied Compose file), then recreate the manager. This explicit configuration takes precedence over the data-volume lookup:
 
@@ -249,7 +249,7 @@ DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT=wss://10.69.24.24/x-driver/v1
 DRIVER_HUB_VIDEOIPATH_CA_FILE=/etc/driverhub/trust/videoipath-lab-ca.crt
 ```
 
-The URL must match the secure driver endpoint in **Settings → VideoIPath**. Designate only a site-specific file, never a system or multi-site trust store. DriverHub verifies the endpoint against this bundle and checks its hostname/IP. When adding a device, use the site connection. A release declaring a non-secret string path bound to `VIDEOIPATH_CA_BUNDLE` (including `rust-example:0.4.0`) receives the CA automatically; an incompatible release cannot be staged with this trust. Manual connections and other sites do not inherit the file.
+The URL must match the secure driver endpoint in **Environment → VideoIPath**. Designate only a site-specific file, never a system or multi-site trust store. DriverHub verifies the endpoint against this bundle and checks its hostname/IP. When adding a device, use the site connection. A release declaring a non-secret string path bound to `VIDEOIPATH_CA_BUNDLE` (including `rust-example:0.4.0`) receives the CA automatically; an incompatible release cannot be staged with this trust. Manual connections and other sites do not inherit the file.
 
 Nomad stores a snapshot of the public PEM with the job and renders a read-only file on whichever client runs the allocation. Replacing the manager's PEM does **not** change a running or rescheduled allocation. Make the new file visible inside the manager (recreate it if a single-file bind mount still points to the old inode), check the endpoint, then explicitly **update the deployment**, even at the same version. Rollback restores the previous revision's trust. The token stays in its Nomad Variable throughout.
 
@@ -371,7 +371,7 @@ An optional declaration extension, `"controlHealth":{"port":8080,"path":"/contro
 
 The **VideoIPath device status** section reads the device label, lifecycle state, connectivity and alarm data from `status/devices` via the Inventory reader. Hub joins the SPEC-23 node UUID to the unique Inventory device ID and matches that ID in the status projection. The allocation, restarts and control check come from Nomad. None of those scheduler observations are used as a fallback for missing VideoIPath data.
 
-Configure an optional dedicated account under **Settings → VideoIPath → Inventory reader** on a WSS site. Use an ad-hoc user with direct global `device:read` permission, or assign the built-in `device_access` role in the global domain. The account must be able to log in, read its current profile, the system version, the configured-device projections, and (for the role-based option) the `device_access` role's device verbs. Other permission arrangements that Hub cannot verify return `unknown`. Passwords are stored with encrypted site settings, never in the driver or Nomad. Changing the site URL clears the reader.
+Configure an optional dedicated account under **Environment → VideoIPath → Configuration → Inventory reader** on a WSS site. Use an ad-hoc user with direct global `device:read` permission, or assign the built-in `device_access` role in the global domain. The account must be able to log in, read its current profile, the system version, the configured-device projections, and (for the role-based option) the `device_access` role's device verbs. Other permission arrangements that Hub cannot verify return `unknown`. Passwords are stored with encrypted site settings, never in the driver or Nomad. Changing the site URL clears the reader.
 
 On VideoIPath 2026.4.0 the manager reads `/rest/v2/data/config/devman/driverConfig/*%20where%20config.driver.name='spec23'/config/customSettings/com.nevion.spec23.node_id`. It matches that exact UUID and cross-checks Inventory keys and revisions against `driverConfig/*/config/driver/name`. Neither request fetches driver credentials. A complete authorized snapshot yields `verified` for one matching record or `not-added` for none. Ambiguity, incomplete visibility, an unsupported build, or a failed lookup yields `unknown` and a reason. The snapshot is shared across requests for ten seconds; neither indicator stays verified on stale evidence (30 seconds). Existing site-inherited jobs need no redeploy. Manually targeted jobs are not matched to the reader.
 
@@ -385,7 +385,7 @@ Qualify orderly drain, hard host loss, loss of all server connectivity while the
 
 `PUT /api/v1/imports/{driverId}/{version}` verifies a prebuilt image and adds it to **retained releases**. Use a normal driver ID and SemVer, e.g. `meter/1.2.0`. Uploading does not run the driver, publish it upstream, or contact GitHub, Docker or Nomad. It requires an administrator; browser requests use the usual session cookie and `X-Driver-Hub-Request: 1`.
 
-In **Catalog → Add custom driver → Import local image**, supply the archive, driver ID and version. Under **Optional details**, add configuration if the driver expects Hub to supply inputs or monitor a control health check. The verified release appears in the catalog as **Downloaded**, ready to set up.
+In **Drivers → Add custom driver → Import local image**, supply the archive, driver ID and version. Under **Optional details**, add configuration if the driver expects Hub to supply inputs or monitor a control health check. The verified release appears in the catalog as **Downloaded**, ready to set up.
 
 Send a multipart form with:
 
@@ -420,7 +420,7 @@ Allow temporary disk space in the manager data volume for both the compressed ar
 
 ## Customer builds
 
-**Source builds are available in the standard installation but disabled on a new site.** An administrator enables them under **Settings → Advanced**. Both the UI and `POST /api/v1/builds` honor that saved choice. Existing sites keep their saved setting across upgrades.
+**Source builds are available in the standard installation but disabled on a new site.** An administrator enables them under **Administration → Settings → Configuration**. Both the UI and `POST /api/v1/builds` honor that saved choice. Existing sites keep their saved setting across upgrades.
 
 The manager's Docker CLI/Buildx uses the `hub-compose` builder. Its rootless BuildKit worker communicates over a shared Unix socket, has its own cache volume, and exposes no TCP port or host Docker socket. The worker needs outbound access to the public source repository and any base-image registries. Its container permits nested namespaces, mounts and process sandboxing; use it for reviewed driver source. Builds export OCI archives to Hub, not to a registry.
 

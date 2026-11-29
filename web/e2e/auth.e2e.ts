@@ -3,13 +3,13 @@ import { ADMIN } from './environment.mjs';
 import { createAccount, fillSignIn, openAccountMenu, signIn, updateAccount } from './support';
 
 test('a deep link asks for sign-in and then continues to the requested page', async ({ page }) => {
-	await page.goto('/catalog');
-	await expect(page).toHaveURL('/login?next=%2Fcatalog');
+	await page.goto('/drivers');
+	await expect(page).toHaveURL('/login?next=%2Fdrivers');
 	await expect(page.getByRole('heading', { name: 'Sign in to Driver Hub' })).toBeVisible();
 	await fillSignIn(page, ADMIN);
-	await expect(page).toHaveURL('/catalog');
-	await expect(page.getByRole('heading', { level: 1, name: 'Catalog' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Catalog' })).toHaveAttribute('aria-current', 'page');
+	await expect(page).toHaveURL('/drivers');
+	await expect(page.getByRole('heading', { level: 1, name: 'Drivers' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Drivers' })).toHaveAttribute('aria-current', 'page');
 });
 
 test('refused credentials get one message that reveals nothing about the account', async ({
@@ -30,7 +30,7 @@ test('refused credentials get one message that reveals nothing about the account
 });
 
 test('signing out returns to the sign-in page and protects the app again', async ({ page }) => {
-	await signIn(page, ADMIN, '/catalog');
+	await signIn(page, ADMIN, '/drivers');
 	await openAccountMenu(page);
 	await page.getByRole('menuitem', { name: 'Sign out' }).click();
 	await expect(page).toHaveURL(/\/login/);
