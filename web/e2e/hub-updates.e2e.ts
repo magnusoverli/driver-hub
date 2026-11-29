@@ -47,7 +47,7 @@ test('target notes render in Hub; ignore is reversible from About; start require
 	await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
 	expect(starts).toBe(0);
 	await page.getByText('What’s new in v0.0.19').click();
-	await expect(page.getByRole('heading', { name: 'Changes' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Changes', exact: true })).toBeVisible();
 	await expect(page.getByText('existing mounts', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Ignore this version' }).click();
 	await expect(page.getByText('Driver Hub v0.0.19 is available')).toBeHidden();

@@ -5,7 +5,7 @@
 	import { formatRelative, formatTimestamp } from '#lib/time/format.js';
 	import StateIndicator from '#lib/ui/StateIndicator.svelte';
 	import Table from '#lib/ui/Table.svelte';
-	import { eventActionLabel, eventActor, eventOutcomeLabel, outcomeTone } from './labels';
+	import { eventActionLabel, eventActor, eventResult } from './labels';
 	import type { DeploymentEvent } from './queries';
 
 	type Props = {
@@ -31,6 +31,7 @@
 	</thead>
 	<tbody>
 		{#each events as event (event.id)}
+			{@const result = eventResult(event)}
 			<tr>
 				<td class="time">
 					<time datetime={event.at} title={formatTimestamp(event.at)}>
@@ -50,9 +51,10 @@
 				{/if}
 				<td>{eventActionLabel(event)}</td>
 				<td>{eventActor(event.actor)}</td>
-				<td>
-					<StateIndicator tone={outcomeTone[event.outcome]} label={eventOutcomeLabel(event)} />
+				<td data-column="result">
+					<StateIndicator tone={result.tone} label={result.label} />
 					{#if event.code}<code class="code">{event.code}</code>{/if}
+					{#if result.detail}<span class="detail">{result.detail}</span>{/if}
 				</td>
 			</tr>
 		{/each}
@@ -64,6 +66,12 @@
 		color: var(--text-2);
 		font-size: var(--text-sm);
 		white-space: nowrap;
+	}
+
+	.detail {
+		display: block;
+		color: var(--text-3);
+		font-size: var(--text-sm);
 	}
 
 	.code {

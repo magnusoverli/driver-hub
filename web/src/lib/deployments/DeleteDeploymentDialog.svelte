@@ -61,7 +61,10 @@
 		<Callout tone="warn" title={m.delete_shared_writers_title()}>
 			<p>{m.delete_shared_writers_body()}</p>
 			<p>
-				<a href={resolve('/(app)/settings/advanced')}>{m.delete_shared_writers_link()}</a>
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
+				<a href={`${resolve('/(app)/environment/nomad')}?tab=configuration`}>
+					{m.delete_shared_writers_link()}
+				</a>
 			</p>
 		</Callout>
 	{:else if !stopped}

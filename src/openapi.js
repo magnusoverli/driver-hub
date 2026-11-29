@@ -1,5 +1,5 @@
 // One export for the authenticated HTTP endpoint and offline client generation.
-import { eventActions, eventOutcomes } from './events.js';
+import { eventActions, eventOutcomes, resultStates } from './events.js';
 
 const str = { type: 'string' };
 const bool = { type: 'boolean' };
@@ -134,8 +134,21 @@ const schemas = {
     actor: object({ kind: values('operator', 'token', 'admin-token', 'local'),
       name: { type: ['string', 'null'], description: 'The operator or API token name; null for the emergency token or a local manager.' } }),
     label: deviceLabel, driverId: str, version: str,
-    code: { type: 'string', description: 'The error code of a change that failed or got no definite answer.' }
+    code: { type: 'string', description: 'The error code of a change that failed or got no definite answer.' },
+    revision: { type: 'integer', description: 'The Nomad job revision an accepted start, stop, restart, update, rollback, recreation or staging created.' },
+    result: { ...object({
+      state: values('pending', ...resultStates), at: date,
+      detail: { type: 'string', description: 'applied: the client it runs on. failed: the task event that failed it, or "timeout" when it was not running 30 minutes later. superseded: "job_missing" when the job was purged.' }
+    }, ['state']), description: 'What became of an accepted change in Nomad: pending until that job revision runs (applied), fails (failed) or a newer change replaces it first (superseded).' }
   }, ['id', 'at', 'nodeId', 'action', 'outcome', 'actor', 'label']),
+  NomadClient: object({
+    id: str, name: str, datacenter: str, status: values('initializing', 'ready', 'down', 'disconnected', 'unknown'),
+    eligible: { ...bool, description: 'Nomad may place new allocations on this client.' }, draining: bool, version: str,
+    inDatacenters: { ...bool, description: 'The client is in a datacenter Hub places drivers in.' },
+    devices: { ...integer, description: 'Hub drivers running on this client.' },
+    imageService: { type: ['string', 'null'], enum: ['running', 'pending', 'failed', 'lost', null],
+      description: 'Hub\'s image service on this client; null when it is not placed there.' }
+  }),
   Stage: object({ ...identity, nodeId: uuid, settings, inheritSite: bool, label: deviceLabel,
     saveOnly: { ...bool, description: 'Save the device bound to the configured target without submitting a job.' } }, ['driverId', 'version']),
   Preview: object({
@@ -230,6 +243,10 @@ const paths = {
   })) },
   '/integrations/images': { get: { ...endpoint('getImageDistribution', ref('ImageDistribution')),
     description: 'The image service Hub runs on every eligible Nomad client, from which drivers pull their images.' } },
+  '/integrations/nomad/clients': { get: { ...endpoint('listNomadClients', object({
+    clients: array(ref('NomadClient')),
+    reason: { ...values('access_denied'), description: 'Hub\'s Nomad token cannot read nodes, so no clients are listed.' }
+  }, ['clients'])), description: 'The Nomad cluster\'s clients, with the Hub drivers and image service on each. Needs node read access.' } },
   '/integrations/nomad': { get: endpoint('getNomadConnection', object({
     state: values('not_configured', 'no_leader', 'connected'), namespace: str
   })) },

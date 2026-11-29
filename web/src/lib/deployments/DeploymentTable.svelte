@@ -35,13 +35,22 @@
 		updates: ReadonlyMap<string, UpdateHint>;
 		/** Node IDs of the selected rows; selection is offered only with `onAction`. */
 		selected?: string[];
-		/** Runs a lifecycle action on the given devices, after the operator reviews its plan. */
+		/** Runs a lifecycle action on the given devices. Omitted for viewers, who see no actions. */
 		onAction?: (action: BulkAction, rows: DeploymentSummary[]) => void;
-		/** Administrators apply changes; viewers can only preview them. */
-		canApply?: boolean;
+		/** The VideoIPath column, left out when Hub cannot read VideoIPath status at all. */
+		showInventory?: boolean;
+		/** Leaves out the client column, for a list beside other content. */
+		compact?: boolean;
 	};
 
-	let { rows, updates, selected = $bindable([]), onAction, canApply = false }: Props = $props();
+	let {
+		rows,
+		updates,
+		selected = $bindable([]),
+		onAction,
+		showInventory = true,
+		compact = false
+	}: Props = $props();
 
 	const selectable = $derived(onAction !== undefined);
 	const allSelected = $derived(
@@ -81,8 +90,8 @@
 			<th scope="col">{m.deployments_column_driver()}</th>
 			<th scope="col">{m.deployments_column_state()}</th>
 			<th scope="col">{m.deployments_column_control()}</th>
-			<th scope="col">{m.deployments_column_inventory()}</th>
-			<th scope="col">{m.deployments_column_client()}</th>
+			{#if showInventory}<th scope="col">{m.deployments_column_inventory()}</th>{/if}
+			{#if !compact}<th scope="col">{m.deployments_column_client()}</th>{/if}
 			{#if selectable}<th scope="col">
 					<span class="visually-hidden">{m.common_actions()}</span>
 				</th>{/if}
@@ -152,22 +161,29 @@
 						title={evidenceText(row.communicationEvidence)}
 					/>
 				</td>
-				<td data-column="inventory">
-					<StateIndicator tone={inventoryTone[inventory]} label={inventoryStateLabel(inventory)} />
-					{#if row.approvalEvidence?.device?.stateName}<span>
-							{row.approvalEvidence.device.stateName}
-						</span>{/if}
-				</td>
-				<td>
-					<div class="client">
-						<span class="mono host">{row.allocation?.host ?? '—'}</span>
-						{#if started}
-							<time class="uptime" datetime={started} title={formatTimestamp(started)}>
-								{m.conditions_up({ age: formatAge(started, clock.now) })}
-							</time>
-						{/if}
-					</div>
-				</td>
+				{#if showInventory}
+					<td data-column="inventory">
+						<StateIndicator
+							tone={inventoryTone[inventory]}
+							label={inventoryStateLabel(inventory)}
+						/>
+						{#if row.approvalEvidence?.device?.stateName}<span>
+								{row.approvalEvidence.device.stateName}
+							</span>{/if}
+					</td>
+				{/if}
+				{#if !compact}
+					<td>
+						<div class="client">
+							<span class="mono host">{row.allocation?.host ?? '—'}</span>
+							{#if started}
+								<time class="uptime" datetime={started} title={formatTimestamp(started)}>
+									{m.conditions_up({ age: formatAge(started, clock.now) })}
+								</time>
+							{/if}
+						</div>
+					</td>
+				{/if}
 				{#if selectable}
 					<td class="row-actions above">
 						{#if !runtimeIssue(row)}
@@ -190,7 +206,7 @@
 												onSelect={() => onAction?.('start', [row])}
 											>
 												<Play size={15} aria-hidden="true" />
-												{canApply ? m.action_start() : m.action_preview_start()}
+												{m.action_start()}
 											</DropdownMenu.Item>
 										{/if}
 										{#if row.requested === 'running'}
@@ -199,14 +215,14 @@
 												onSelect={() => onAction?.('restart', [row])}
 											>
 												<RotateCw size={15} aria-hidden="true" />
-												{canApply ? m.action_restart() : m.action_preview_restart()}
+												{m.action_restart()}
 											</DropdownMenu.Item>
 											<DropdownMenu.Item
 												class="menu-item"
 												onSelect={() => onAction?.('stop', [row])}
 											>
 												<Square size={15} aria-hidden="true" />
-												{canApply ? m.action_stop() : m.action_preview_stop()}
+												{m.action_stop()}
 											</DropdownMenu.Item>
 										{/if}
 										{#if update?.retained}
@@ -215,9 +231,7 @@
 												onSelect={() => onAction?.('update', [row])}
 											>
 												<CircleArrowUp size={15} aria-hidden="true" />
-												{canApply
-													? m.device_update_to({ version: update.version })
-													: m.device_preview_update_to({ version: update.version })}
+												{m.device_update_to({ version: update.version })}
 											</DropdownMenu.Item>
 										{:else if update}
 											<!-- Not downloaded yet: the device's update dialog downloads it first. -->
@@ -229,9 +243,7 @@
 														href={`${resolve('/(app)/devices/[nodeId]', { nodeId: row.nodeId })}?action=update`}
 													>
 														<CircleArrowUp size={15} aria-hidden="true" />
-														{canApply
-															? m.device_update_to_download({ version: update.version })
-															: m.device_preview_update_to({ version: update.version })}
+														{m.device_update_to_download({ version: update.version })}
 													</a>
 													<!-- eslint-enable svelte/no-navigation-without-resolve -->
 												{/snippet}

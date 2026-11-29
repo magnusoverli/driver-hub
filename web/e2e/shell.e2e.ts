@@ -25,7 +25,7 @@ test('the command palette opens from the keyboard and navigates', async ({ page 
 	await expect(search).toBeFocused();
 	await search.fill('releases');
 	await page.keyboard.press('Enter');
-	await expect(page).toHaveURL('/catalog');
+	await expect(page).toHaveURL('/drivers');
 	await expect(page.getByRole('dialog')).toBeHidden();
 
 	await page.getByRole('button', { name: /Search or jump to/ }).click();
@@ -37,34 +37,50 @@ test('the command palette opens from the keyboard and navigates', async ({ page 
 test('every section deep-links, and unknown addresses get a not-found page', async ({ page }) => {
 	await signIn(page, ADMIN);
 	const sections: [string, string][] = [
-		['/settings', 'Site status'],
-		['/catalog', 'Catalog'],
+		['/', 'Dashboard'],
+		['/devices', 'Devices'],
+		['/drivers', 'Drivers'],
 		['/activity', 'Activity'],
-		['/settings/nomad', 'Nomad cluster'],
-		['/settings/videoipath', 'VideoIPath'],
+		['/environment/nomad', 'Nomad'],
+		['/environment/videoipath', 'VideoIPath'],
 		['/settings/users', 'Users'],
 		['/settings/api-tokens', 'API tokens'],
-		['/settings/advanced', 'Advanced']
+		['/settings/advanced', 'Settings']
 	];
 	for (const [path, heading] of sections) {
 		await page.goto(path);
 		await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
 		await expect(page).toHaveTitle(`${heading} · Driver Hub`);
 	}
+	// Addresses from earlier versions still lead to the same pages.
+	const moved: [string, string][] = [
+		['/catalog', '/drivers'],
+		['/deployments?show=stopped', '/devices?show=stopped'],
+		['/settings/nomad', '/environment/nomad'],
+		['/settings/videoipath', '/environment/videoipath'],
+		['/settings', '/']
+	];
+	for (const [from, to] of moved) {
+		await page.goto(from);
+		await expect(page).toHaveURL(to);
+	}
 	await page.goto('/no/such/page');
 	await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
 });
 
-test('an unconfigured site opens setup and links to the missing connection', async ({ page }) => {
+test('the dashboard shows an unconfigured environment and links to the connection', async ({
+	page
+}) => {
 	await signIn(page, ADMIN);
-	await expect(page).toHaveURL('/settings');
-	const readiness = page.getByRole('region', { name: 'Integrations' });
-	await expect(readiness.getByText('No cluster address is configured yet.')).toBeVisible();
+	await expect(page).toHaveURL('/');
+	await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
+	const environment = page.getByRole('region', { name: 'Environment' });
+	await expect(environment.getByText('Not configured.', { exact: true })).toBeVisible();
 	await expect(
-		readiness.getByText('Starts automatically when you save the Nomad connection.')
+		environment.getByText('Starts automatically when you save the Nomad connection.')
 	).toBeVisible();
-	await readiness.getByRole('link', { name: 'Open settings' }).first().click();
-	await expect(page).toHaveURL('/settings/nomad');
+	await environment.getByRole('link', { name: 'View' }).first().click();
+	await expect(page).toHaveURL('/environment/nomad');
 });
 
 test('on a narrow screen the navigation opens from a menu and closes after choosing', async ({
@@ -75,14 +91,14 @@ test('on a narrow screen the navigation opens from a menu and closes after choos
 	await expect(page.getByRole('navigation', { name: 'Main' })).toBeHidden();
 	await page.getByRole('button', { name: 'Open navigation' }).click();
 	const menu = page.getByRole('dialog', { name: 'Navigation' });
-	await menu.getByRole('link', { name: 'Catalog' }).click();
-	await expect(page).toHaveURL('/catalog');
+	await menu.getByRole('link', { name: 'Drivers' }).click();
+	await expect(page).toHaveURL('/drivers');
 	await expect(menu).toBeHidden();
 	const width = await page.evaluate(() => document.documentElement.scrollWidth);
 	expect(width).toBeLessThanOrEqual(420);
 });
 
-test('running downloads and builds are counted beside Catalog', async ({ page }) => {
+test('running downloads and builds are counted beside Drivers', async ({ page }) => {
 	await page.route('**/api/v1/operations', (route) =>
 		route.fulfill({
 			json: {
@@ -99,5 +115,5 @@ test('running downloads and builds are counted beside Catalog', async ({ page })
 		})
 	);
 	await signIn(page, ADMIN, '/settings/users');
-	await expect(page.getByRole('link', { name: 'Catalog 1 running' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Drivers 1 running' })).toBeVisible();
 });

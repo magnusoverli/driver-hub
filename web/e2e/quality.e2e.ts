@@ -7,7 +7,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 	test.describe(`${colorScheme} theme`, () => {
 		test.use({ colorScheme });
 
-		test('sign-in and site setup meet WCAG 2.2 AA', async ({ page }) => {
+		test('sign-in and the dashboard meet WCAG 2.2 AA', async ({ page }) => {
 			await page.goto('/login');
 			await expect(page.getByLabel('Username')).toBeVisible();
 			expect(await accessibilityViolations(page)).toEqual([]);
@@ -20,7 +20,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
 			await page.getByLabel('Password').fill(ADMIN.password);
 			await page.getByRole('button', { name: 'Sign in' }).click();
-			await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible();
+			await expect(page.getByRole('heading', { name: 'Environment' })).toBeVisible();
 			await expect(page.getByText('Checking…')).toHaveCount(0);
 			expect(await accessibilityViolations(page)).toEqual([]);
 
@@ -43,9 +43,9 @@ test('the app runs under its Content-Security-Policy without violations', async 
 	await signIn(page, ADMIN);
 	await page
 		.getByRole('navigation', { name: 'Main' })
-		.getByRole('link', { name: 'Catalog' })
+		.getByRole('link', { name: 'Drivers' })
 		.click();
-	await expect(page.getByRole('heading', { level: 1, name: 'Catalog' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'Drivers' })).toBeVisible();
 	// Both self-hosted families load under font-src 'self' (none may be inlined as data: URIs).
 	const loadedFamilies = await page.evaluate(async () => {
 		await document.fonts.ready;

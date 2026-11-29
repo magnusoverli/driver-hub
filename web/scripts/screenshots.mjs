@@ -205,9 +205,13 @@ const open = async (path) => {
 };
 
 await open('/');
+await page.getByRole('heading', { name: 'Recent changes' }).waitFor();
+await shot(page, 'dashboard');
+
+await open('/devices');
 await shot(page, 'devices');
 
-// Two devices selected, then the plan for restarting them together.
+// Two devices selected, then the confirmation for restarting them together.
 const devicesTable = page.getByRole('table', { name: 'Devices' });
 await devicesTable.getByLabel('Select Studio 3 meter').check();
 await devicesTable.getByLabel('Select Control room meter').check();
@@ -226,10 +230,12 @@ await bulk
 	.waitFor();
 await bulk.getByRole('contentinfo').getByRole('button', { name: 'Close' }).click();
 
-await open(`/devices/${byName('Studio 3 meter').nodeId}`);
+await open(`/devices/${byName('Control room meter').nodeId}`);
 await shot(page, 'device');
+
+// The header's update goes straight to Nomad's plan for that version.
+await open(`/devices/${byName('Studio 3 meter').nodeId}`);
 await page.getByRole('button', { name: /Update to/ }).click();
-await page.getByRole('button', { name: 'Preview update' }).click();
 await page.getByRole('dialog').getByText('Nomad can place the driver now').waitFor();
 await shot(page, 'update-preview');
 await page.keyboard.press('Escape');
@@ -245,11 +251,11 @@ await page
 	.waitFor();
 await shot(page, 'evaluations');
 
-await open('/catalog');
+await open('/drivers');
 await shot(page, 'catalog');
-await open('/catalog/exampleco-meter');
+await open('/drivers/exampleco-meter');
 await shot(page, 'driver');
-await open('/catalog/exampleco-meter/1.4.0');
+await open('/drivers/exampleco-meter/1.4.0');
 await shot(page, 'release');
 
 await open('/devices/new?driver=exampleco-meter&version=1.4.0');
@@ -268,10 +274,11 @@ await page.getByRole('table', { name: 'Device changes' }).waitFor();
 await shot(page, 'activity');
 await open('/activity?tab=downloads');
 await shot(page, 'downloads');
-await open('/settings');
-await shot(page, 'site-status');
-await open('/settings/videoipath');
-await page.getByText('Driver endpoint reachable').waitFor();
+await open('/environment/nomad?tab=clients');
+await page.getByRole('table', { name: 'Clients' }).waitFor();
+await shot(page, 'nomad');
+await open('/environment/videoipath');
+await page.getByText('Driver endpoint reachable').first().waitFor();
 await shot(page, 'videoipath');
 
 const dark = await session({ colorScheme: 'dark' });

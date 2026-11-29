@@ -17,8 +17,6 @@
 		namespace?: string;
 		/** Site setup items that need attention; shown in place of the namespace while any do. */
 		siteIssues?: number;
-		/** Whether the operator can open Settings to fix them. */
-		canOpenSettings?: boolean;
 		shortcut: string;
 		canChangePassword: boolean;
 		onSearch: () => void;
@@ -32,7 +30,6 @@
 		operator,
 		namespace,
 		siteIssues = 0,
-		canOpenSettings = false,
 		shortcut,
 		canChangePassword,
 		onSearch,
@@ -51,33 +48,19 @@
 		</a>
 		<!-- Site health travels with every page; device pages only show what affects a device. -->
 		{#if siteIssues > 0}
-			{#if canOpenSettings}
-				<a class="scope issues" href={resolve('/(app)/settings')}>
-					<TriangleAlert size={13} aria-hidden="true" />
-					{m.topbar_site_issues({ count: siteIssues })}
-				</a>
-			{:else}
-				<span class="scope issues" title={m.topbar_site_issues_viewer()}>
-					<TriangleAlert size={13} aria-hidden="true" />
-					{m.topbar_site_issues({ count: siteIssues })}
-				</span>
-			{/if}
+			<a class="scope issues" href={resolve('/(app)')}>
+				<TriangleAlert size={13} aria-hidden="true" />
+				{m.topbar_site_issues({ count: siteIssues })}
+			</a>
 		{:else if namespace}
-			{#if canOpenSettings}
-				<a
-					class="scope mono healthy"
-					href={resolve('/(app)/settings')}
-					title={m.topbar_namespace_title()}
-				>
-					<span class="health-dot" aria-hidden="true"></span>
-					{m.topbar_namespace({ namespace })}
-				</a>
-			{:else}
-				<span class="scope mono healthy" title={m.topbar_namespace_title()}>
-					<span class="health-dot" aria-hidden="true"></span>
-					{m.topbar_namespace({ namespace })}
-				</span>
-			{/if}
+			<a
+				class="scope mono healthy"
+				href={resolve('/(app)/environment/nomad')}
+				title={m.topbar_namespace_title()}
+			>
+				<span class="health-dot" aria-hidden="true"></span>
+				{m.topbar_namespace({ namespace })}
+			</a>
 		{/if}
 	</div>
 

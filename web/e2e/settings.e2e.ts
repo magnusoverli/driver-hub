@@ -3,28 +3,31 @@ import type { Site } from '../src/lib/site/settings';
 import { ADMIN, BASE_URL, SERVICE_TOKEN } from './environment.mjs';
 import { signIn } from './support';
 
-test('administrators can find site and access settings under Settings', async ({ page }) => {
+test('administrators find the environment and administration in the side navigation', async ({
+	page
+}) => {
 	await signIn(page, ADMIN);
 	const nav = page.getByRole('navigation', { name: 'Main' });
-	await expect(nav.getByText('Settings', { exact: true })).toBeVisible();
-	const sections = page.getByRole('navigation', { name: 'Settings sections' });
-	for (const name of ['Nomad cluster', 'VideoIPath', 'Users', 'API tokens', 'Advanced'])
-		await expect(sections.getByRole('link', { name })).toBeVisible();
+	const environment = nav.getByRole('list', { name: 'Environment' });
+	for (const name of ['Nomad', 'VideoIPath'])
+		await expect(environment.getByRole('link', { name })).toBeVisible();
+	const administration = nav.getByRole('list', { name: 'Administration' });
+	for (const name of ['Users', 'API tokens', 'Settings', 'About'])
+		await expect(administration.getByRole('link', { name })).toBeVisible();
 });
 
 test('Nomad settings distinguish the Hub download address from the optional Nomad web link', async ({
 	page
 }) => {
-	await signIn(page, ADMIN, '/settings/nomad');
-	await expect(page.getByLabel('Hub download address')).toBeEmpty();
+	await signIn(page, ADMIN, '/environment/nomad');
 	const images = page.getByRole('region', { name: 'Image distribution' });
 	await expect(images).toContainText('Not set up');
 	await expect(images).toContainText('Starts automatically when you save the Nomad connection.');
 
-	await page
-		.getByRole('navigation', { name: 'Settings sections' })
-		.getByRole('link', { name: 'Advanced' })
-		.click();
+	// The configuration is one step away, behind Edit.
+	await page.getByRole('button', { name: 'Edit configuration' }).click();
+	await expect(page).toHaveURL('/environment/nomad?tab=configuration');
+	await expect(page.getByLabel('Hub download address')).toBeEmpty();
 	const jobs = page.getByRole('region', { name: 'Nomad jobs' });
 	const override = jobs.getByRole('checkbox', {
 		name: 'Use a different address for the Nomad web interface'
@@ -77,13 +80,14 @@ test('a saved VideoIPath endpoint can be checked without a Nomad cluster or driv
 			}
 		})
 	);
-	await signIn(page, ADMIN, '/settings/videoipath');
-	const current = page.getByRole('region', { name: 'Connection', exact: true });
-	await expect(current).toContainText('Driver endpoint reachable');
-	await expect(current).toContainText('The saved driver token was not tested.');
+	await signIn(page, ADMIN, '/environment/videoipath');
+	const state = page.getByTestId('videoipath-state');
+	await expect(state).toHaveText('Driver endpoint reachable');
+	await expect(page.getByRole('list', { name: 'Status' })).toContainText(endpoint);
 	missing = true;
-	await current.getByRole('button', { name: 'Check again' }).click();
-	await expect(current).toContainText('not found (HTTP 404)');
+	await page.getByRole('button', { name: 'Check again' }).click();
+	await expect(state).not.toHaveText('Driver endpoint reachable');
+	await expect(page.getByText(/not found \(HTTP 404\)/)).toBeVisible();
 });
 
 test('an API token is shown once, acts with its role, and stops working when revoked', async ({
@@ -138,6 +142,7 @@ test('Advanced lists the startup settings and where each comes from, without sec
 	page
 }) => {
 	await signIn(page, ADMIN, '/settings/advanced');
+	await page.getByRole('tab', { name: /Startup settings/ }).click();
 	const table = page.getByRole('table', { name: 'Startup settings' });
 	const dataDir = table.getByRole('row', { name: /DRIVER_HUB_DATA_DIR/ });
 	await expect(dataDir).toContainText('Data directory');
@@ -149,8 +154,8 @@ test('Advanced lists the startup settings and where each comes from, without sec
 		'Set (not shown)'
 	);
 	await expect(page.getByText(SERVICE_TOKEN)).toHaveCount(0);
-	await expect(page.getByText('environment section of compose.yaml')).toBeVisible();
 
+	await page.getByRole('button', { name: 'Edit configuration' }).click();
 	const features = page.getByRole('region', { name: 'Features' });
 	const timings = features.getByLabel('Request timings');
 	await timings.check();

@@ -102,9 +102,9 @@ describe('site readiness', () => {
 	it('links every item to the settings page where it is changed', () => {
 		const items = siteReadiness(input({ nomad: undefined }));
 		expect(items.map((item) => item.settingsRoute)).toEqual([
-			'/(app)/settings/nomad',
-			'/(app)/settings/videoipath',
-			'/(app)/settings/nomad'
+			'/(app)/environment/nomad',
+			'/(app)/environment/videoipath',
+			'/(app)/environment/nomad'
 		]);
 	});
 });

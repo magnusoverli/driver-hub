@@ -122,7 +122,7 @@
 											onSelect={() =>
 												run(() =>
 													goto(
-														resolve('/(app)/catalog/[driverId]/[version]', {
+														resolve('/(app)/drivers/[driverId]/[version]', {
 															driverId: release.driverId,
 															version: release.version
 														})

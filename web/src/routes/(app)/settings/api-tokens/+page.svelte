@@ -23,6 +23,8 @@
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
+	import HelpTip from '#lib/ui/HelpTip.svelte';
+	import ListToolbar from '#lib/ui/ListToolbar.svelte';
 	import Loading from '#lib/ui/Loading.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Table from '#lib/ui/Table.svelte';
@@ -32,6 +34,30 @@
 	const tokens = createQuery(() => apiTokensQuery(api));
 	const environment = createQuery(() => environmentQuery(api));
 	const sorted = $derived(sortTokens(tokens.data ?? []));
+	const FILTERS = ['all', 'admin', 'viewer'] as const;
+	type Filter = (typeof FILTERS)[number];
+	let search = $state('');
+	let filter = $state<Filter>('all');
+	const matches = (token: ApiToken, value: Filter) => value === 'all' || token.role === value;
+	const visible = $derived(
+		sorted.filter(
+			(token) =>
+				matches(token, filter) &&
+				token.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
+		)
+	);
+	const filters = $derived(
+		FILTERS.map((value) => ({
+			value,
+			label:
+				value === 'all'
+					? m.activity_filter_all()
+					: value === 'admin'
+						? m.users_filter_admins()
+						: m.users_filter_viewers(),
+			count: sorted.filter((token) => matches(token, value)).length
+		}))
+	);
 	const emergencyToken = $derived(
 		environment.data?.some(
 			(setting) => setting.name === 'DRIVER_HUB_ADMIN_TOKEN' && setting.source === 'environment'
@@ -74,7 +100,7 @@
 	}
 </script>
 
-<PageHeader title={m.nav_api_tokens()} description={m.api_tokens_description()}>
+<PageHeader title={m.nav_api_tokens()}>
 	{#snippet actions()}
 		<Button variant="primary" icon={Plus} onclick={() => (createOpen = true)}>
 			{m.api_tokens_create_action()}
@@ -101,6 +127,19 @@
 	</Card>
 {:else}
 	<Card flush>
+		<ListToolbar
+			searchLabel={m.api_tokens_search()}
+			searchPlaceholder={m.api_tokens_search()}
+			bind:search
+			filterLabel={m.users_filter_label()}
+			{filters}
+			bind:filter
+		>
+			{#snippet end()}
+				<span>{m.list_count({ shown: visible.length, total: sorted.length })}</span>
+				<HelpTip label={m.nav_api_tokens()} help={m.api_tokens_footnote()} />
+			{/snippet}
+		</ListToolbar>
 		<Table label={m.api_tokens_table_label()}>
 			<thead>
 				<tr>
@@ -111,7 +150,7 @@
 				</tr>
 			</thead>
 			<tbody>
-				{#each sorted as token (token.id)}
+				{#each visible as token (token.id)}
 					<tr>
 						<td><span class="name">{token.name}</span></td>
 						<td>{roleLabel(token.role)}</td>
@@ -137,7 +176,6 @@
 		</Table>
 	</Card>
 {/if}
-<p class="footnote">{m.api_tokens_footnote()}</p>
 
 <CreateTokenDialog bind:open={createOpen} onCreated={created} />
 
@@ -161,11 +199,5 @@
 
 	.actions {
 		text-align: right;
-	}
-
-	.footnote {
-		margin-top: calc(-1 * var(--space-2));
-		color: var(--text-3);
-		font-size: var(--text-sm);
 	}
 </style>

@@ -20,7 +20,7 @@ On a fresh installation, open [http://localhost:8080](http://localhost:8080) on 
 
 On the official Linux Compose installation, open **About → Enable one-click updates** as an administrator. Hub checks that it can update and roll back; it only installs a release after you choose **Update**. The bundled `updater` service has privileged access to the host Docker socket and installation directory. The web manager has neither mount. For manual-only updates, set `DRIVER_HUB_UPDATER_REPLICAS=0` in `.env` **before** starting Compose. [Existing installations and troubleshooting](OPERATIONS.md#managed-updates-from-about).
 
-The standard installation is **Docker Compose**. The release image includes the manager, web app, Nomad image-service package, Docker CLI and Buildx. Compose starts a dedicated rootless BuildKit worker alongside the manager. **Driver source builds are off by default**; an administrator can turn them on under **Settings → Advanced**, without rebuilding Hub or exposing the host Docker socket.
+The standard installation is **Docker Compose**. The release image includes the manager, web app, Nomad image-service package, Docker CLI and Buildx. Compose starts a dedicated rootless BuildKit worker alongside the manager. **Driver source builds are off by default**; an administrator can turn them on under **Administration → Settings**, without rebuilding Hub or exposing the host Docker socket.
 
 1. Download **`compose.yaml`** into an installation directory. Either copy works without a `.env`:
    - **Always the latest release:** the [`compose.yaml` on `main`](https://raw.githubusercontent.com/magnusoverli/driver-hub/main/compose.yaml) starts `ghcr.io/magnusoverli/driver-hub:latest`. `docker compose pull` then upgrades to each new release.
@@ -51,11 +51,11 @@ docker compose pull
 docker compose up -d
 ```
 
-4. Once Hub is running, sign in with the [default admin login](#default-admin-login) to finish setup. Hub opens **Settings → Site status**, which lists the remaining setup from connecting Nomad to the first device.
+4. Once Hub is running, sign in with the [default admin login](#default-admin-login) to finish setup. The **Dashboard**'s **Environment** panel shows which connections still need configuring.
 
-Under **Settings → Nomad cluster**, enter the Nomad API address (your cluster VIP) and ACL token, then **Check and save**. Allocation log links use this same address. If your browser reaches Nomad through a different URL, set the web interface override under **Settings → Advanced → Nomad jobs**.
+Under **Environment → Nomad → Configuration**, enter the Nomad API address (your cluster VIP) and ACL token, then **Check and save**. Allocation log links use this same address. If your browser reaches Nomad through a different URL, set the web interface override under **Nomad jobs** on the same tab.
 
-On the same page, leave **Hub download address** under **Image distribution** blank for automatic setup. Hub registers `driverhub-images`, a Nomad system job that caches and serves driver images on each eligible client. Check **Image distribution** for the selected Hub address and healthy clients. Clients need TCP `5481` to the manager and TCP `5480` to each other.
+On the same tab, leave **Hub download address** blank for automatic setup. Hub registers `driverhub-images`, a Nomad system job that caches and serves driver images on each eligible client. The Nomad page's **Overview** shows image distribution, the selected Hub address and healthy clients. Clients need TCP `5481` to the manager and TCP `5480` to each other.
 
 By default Hub is reachable at `http://<host>:8080` and accepts sign-in over plain HTTP on a trusted network. For anything else, put an HTTPS reverse proxy in front (see [remote access](OPERATIONS.md#installation)). Using remote HTTP for Nomad credentials is a separate [trusted-network opt-in](OPERATIONS.md#site-setup-after-container-startup).
 
@@ -63,58 +63,66 @@ To [upgrade](OPERATIONS.md#upgrading-a-compose-installation), repeat the pull an
 
 ## Product tour
 
-Driver Hub is a management and monitoring console for VideoIPath external drivers on Nomad. The side navigation has **Devices**, **Catalog**, **Activity** and **Settings**.
+Driver Hub is a management and monitoring console for VideoIPath external drivers on Nomad. The side navigation lists the resources Hub manages (**Dashboard**, **Devices**, **Drivers**, **Activity**), the **Environment** they run in (**Nomad**, **VideoIPath**) and **Administration** (**Users**, **API tokens**, **Settings**, **About**).
 
-![Devices table with state, control check, VideoIPath and client columns, filter chips with counts, available updates and row action menus](docs/screenshots/devices.png)
+![Dashboard with device counts by state, the devices that need attention, the environment's health and recent changes](docs/screenshots/dashboard.png)
 
 *Screenshots use the six demo devices from `npm run demo`, with illustrative upstream releases, downloads and image-distribution status.*
 
+Every page is either a list or one resource's page, and they all work the same way:
+
+- **Lists** have one toolbar (search, filters with counts, then options, the count shown and when it was updated), a dense table whose rows open the resource, and a row menu with the actions an operator can take. Filters and search live in the address.
+- **A resource's page** has a header with its name, its state and its actions, at most one problem banner (the one most likely to explain why it is not in service), a status strip of what Hub observes, and tabs: **Overview** first, details and history after it. Configuration is shown read-only; **Edit** opens it.
+- **Actions match their risk.** Start, stop and restart ask for a one-line confirmation. A change to what runs (an update, a rollback or a configuration change) first shows Nomad's plan: the version, requested state and pinned image before and after, and whether Nomad can place it. Deleting asks you to type the name.
+- **Viewers see everything an administrator sees**, including the environment's health, without the actions and configuration.
+
 | Page | What it is for |
 | --- | --- |
-| **Devices** | The home page: one dense row per device with its **State** (Running, Starting, Failed, Stopped, Unknown), **Control check**, **VideoIPath** Inventory membership, Nomad client and uptime. Filters (**Needs attention**, **Running**, **Stopped**, **Update available**) and search live in the address. Select devices to **Start**, **Stop**, **Restart** or **Update to latest** together; each row's menu does the same for one device. **Add device** creates another. |
-| **Device page** | A header with the device's state, driver, version and actions (**Start** or **Restart** and **Stop**, **Update to**, which plans that version directly and downloads it first if needed, and a menu with **Edit configuration**, version change, rollback, rename, **Duplicate** and delete). Tabs: **Overview** (conditions with their last change, configuration, node ID and technical details), **Allocations** (with each allocation's Nomad task events and log links; a failed driver's Overview shows the reason, with rollback beside it), **Events** (who changed the device and the result), **Evaluations** and **Versions**. |
-| **Catalog** | One row per driver with its latest version, availability, devices using it and devices **behind latest**, which links to those devices on **Devices**. A row's menu downloads the latest version or creates a **New device** with it. A driver's page says what it needs, how it connects and whether Hub can monitor it, and lists every version. Imports and source builds are under **Add custom driver**; **Downloads** opens Activity's downloads and builds. |
-| **Activity** | **Device changes**: every start, stop, restart, update, rollback, rename, creation and deletion made through Hub, with who made it and whether the manager accepted it. **Downloads and builds**: background acquisitions and their outcome. |
-| **Settings** | **Site status** reports each integration (Nomad, VideoIPath, image distribution) and, until a site is complete, the remaining setup. **Connections** holds the Nomad cluster with image distribution, and the VideoIPath target with its driver tokens. **Access** holds users and API tokens. **Advanced** holds source builds, request timings, Nomad job options and the manager's startup settings. |
+| **Dashboard** | Devices by state (each count opens that list), the devices that need attention, the environment's health and recent changes. |
+| **Devices** | One row per device with its **State** (Running, Starting, Failed, Stopped, Unknown), **Control check**, **VideoIPath** status (when an Inventory reader is configured), Nomad client and uptime. Select devices to **Start**, **Stop**, **Restart** or **Update to latest** together; each row's menu does the same for one device. |
+| **Device page** | State, driver, version and node ID in the header, with **Start** or **Restart** and **Stop**, **Update to**, and a menu with **Edit configuration**, version change, rollback, rename, **Duplicate** and delete. The status strip shows what Hub asked Nomad for, the allocation, the control check and VideoIPath, each with when Hub last saw it. Tabs: **Overview**, **Allocations** (Nomad task events and log links), **Events**, **Scheduler evaluations** and **Versions**. |
+| **Drivers** | One row per driver with its latest version, availability, devices using it and devices **behind latest**. A driver's page has a summary strip, **Overview** (what the driver needs, how it connects and whether Hub can monitor it), **Versions** and **Devices**; each version has its own page with **Overview**, **Inputs** and **Devices**. Imports and source builds are under **Add custom driver**. |
+| **Activity** | **Device changes**: every start, stop, restart, update, rollback, rename, creation and deletion made through Hub, with who made it and what became of it. Hub checks each accepted change in Nomad: **In progress** until that job version runs, then **Applied** (with the client), **Failed** (with Nomad's reason, or when it was not running 30 minutes later) or **Superseded** by a newer change. **Downloads and builds**: background acquisitions and their outcome. Both can be searched and filtered to what is in progress or needs attention. |
+| **Nomad** | The connection, usable clients and image distribution in the status strip and **Overview**. **Clients** lists every Nomad client with its status, scheduling eligibility, the Hub drivers on it and its image service (this needs node read access for Hub's token). Administrators change the connection, the Hub download address and Nomad job options under **Configuration**. |
+| **VideoIPath** | The driver endpoint and whether it answers, the driver token pool, the Inventory reader and how many devices VideoIPath lists. Administrators manage the **Token pool** and the **Configuration**. |
+| **Administration** | **Users** and **API tokens** (lists with search and role filters), **Settings** (source builds, request timings and the manager's read-only startup settings) and **About**. |
 
-**Creating a device:** **Add device** (or **New device** in the Catalog, or **Duplicate** on a device) opens one form: release, name and node ID, VideoIPath connection and the driver's configuration, with a summary beside it. **Review plan** asks Nomad to plan the job; the confirmation shows the node ID, image and whether the driver starts. Devices that need secrets in Nomad or replace an external driver are created stopped, and their Overview lists what to do before **Start**. Approve the device in VideoIPath under Inspect → Devices.
+**Creating a device:** **Add device** (or **New device** on a driver, or **Duplicate** on a device) opens one form with release, identity and configuration sections. **Create and start** asks Nomad to plan the job and, when nothing needs doing first, creates and starts it. A device that needs secrets in Nomad or replaces an external driver shows a review first and is created stopped; its page lists what to do before **Start**. Approve the device in VideoIPath under Inspect → Devices.
 
-![New device form with release, identity and configuration sections and a summary with Review plan](docs/screenshots/new-device.png)
+![Device page for Control room meter with a failing control check: one problem banner, the status strip and the configuration and details](docs/screenshots/device.png)
 
-**Review before applying.** Hub asks Nomad to plan a start, stop, restart, update, configuration change or rollback, for one device or for each selected device. The preview shows the version, requested state, pinned image and placement. Hub applies the revision you reviewed; if another operator has changed it, you get a conflict instead of overwriting their work. Viewers can inspect these plans; administrators apply them.
+Hub applies a change against the revision you opened it for; if another operator has changed the device meanwhile, you get a conflict instead of overwriting their work.
 
 **Hub owns the device; Nomad runs the job.** Choose **Save device without staging** to save a configured device before contacting its assigned cluster. Its name, configuration, requested state, selected image and rollback release remain in Hub if the job is purged or the cluster becomes unreachable. **Job missing** means Hub confirmed absence on the assigned target. **Create stopped job** restores that device's saved configuration; starting it is a separate decision. Switching clusters never moves a device. Nomad can still reschedule an existing job while Hub is offline.
 
 Administrators can supply referenced secrets on the stopped device's **Overview** and read bounded stdout/stderr on **Allocations**, with the [corresponding Nomad permissions](OPERATIONS.md#deploy-and-migrate). VideoIPath approval and communication are reported independently of process state.
 
-![Update preview for Studio 3 meter showing the change from version 1.3.0 to 1.4.0, the pinned image and Nomad's placement result](docs/screenshots/update-preview.png)
-
-![Restarting two selected devices together: each device's plan is ready before anything is applied](docs/screenshots/bulk-restart.png)
+![Update plan for Studio 3 meter showing the change from version 1.3.0 to 1.4.0, the pinned image and Nomad's placement result](docs/screenshots/update-preview.png)
 
 <details>
-<summary><strong>See more of the interface</strong> — device conditions, events, catalog, activity and settings</summary>
+<summary><strong>See more of the interface</strong> — devices, events, drivers, activity and the environment</summary>
 
-| A device | Who changed it |
+| Every device at a glance | Who changed it |
 | --- | --- |
-| ![Device Overview with its state, actions, conditions table, configuration and technical details](docs/screenshots/device.png) | ![A device's Events tab listing a restart by an operator, a start and its creation](docs/screenshots/events.png) |
+| ![Devices list with search, filters with counts, state, control check and client columns and row menus](docs/screenshots/devices.png) | ![A device's Events tab listing a restart by an operator, a start and its creation](docs/screenshots/events.png) |
 
 | Investigate placement | Follow device changes |
 | --- | --- |
-| ![Scheduler evaluations for a device Nomad cannot place, with the constraints and resources that ruled out clients](docs/screenshots/evaluations.png) | ![Activity listing device changes across the site, with who made each and its result](docs/screenshots/activity.png) |
+| ![Scheduler evaluations for a device Nomad cannot place, with the constraints and resources that ruled out clients](docs/screenshots/evaluations.png) | ![Activity listing device changes across the site, with who made each and what became of it in Nomad: applied, in progress or superseded](docs/screenshots/activity.png) |
 
 | Find a driver | Know what it needs |
 | --- | --- |
-| ![Catalog with one row per driver, its latest version, availability, devices and devices behind latest](docs/screenshots/catalog.png) | ![Driver page with its summary, versions and the devices that run it](docs/screenshots/driver.png) |
+| ![Drivers list with one row per driver, its latest version, availability, devices and devices behind latest](docs/screenshots/catalog.png) | ![Driver page with its summary strip and what the driver needs](docs/screenshots/driver.png) |
 
-| Inspect a release | Follow downloads and builds |
+| Inspect a version | Restart devices together |
 | --- | --- |
-| ![Release page with every input, how it is passed, monitoring and technical details](docs/screenshots/release.png) | ![Activity's downloads and builds with a running download, a failed build and a completed download](docs/screenshots/downloads.png) |
+| ![Version page with its availability, monitoring, source and image digest](docs/screenshots/release.png) | ![Restarting two selected devices together, with a one-line confirmation](docs/screenshots/bulk-restart.png) |
 
-| Check the site | Connect VideoIPath |
+| Check the cluster | Connect VideoIPath |
 | --- | --- |
-| ![Site status reporting the Nomad cluster, VideoIPath target and image distribution as healthy](docs/screenshots/site-status.png) | ![VideoIPath settings with the endpoint check, connection and driver token pool](docs/screenshots/videoipath.png) |
+| ![Nomad page listing its clients with their status, scheduling eligibility, Hub drivers and image service](docs/screenshots/nomad.png) | ![VideoIPath page with the endpoint, token pool and Inventory reader in its status strip](docs/screenshots/videoipath.png) |
 
-Also pictured: [a failing device in dark mode](docs/screenshots/device-dark.png) · [Devices on a narrow screen](docs/screenshots/mobile.png). Use <kbd>Ctrl</kbd> + <kbd>K</kbd> to jump to a page, release or device.
+Also pictured: [a failing device in dark mode](docs/screenshots/device-dark.png) · [the Dashboard on a narrow screen](docs/screenshots/mobile.png) · [downloads and builds](docs/screenshots/downloads.png). Use <kbd>Ctrl</kbd> + <kbd>K</kbd> to jump to a page, release or device.
 
 </details>
 
@@ -165,7 +173,7 @@ npm --prefix web ci
 npm --prefix web run demo
 ```
 
-Open **[localhost:4182](http://localhost:4182)** and sign in with the details printed in the terminal. Under **Devices → Studio 3 meter**, choose **Update to 1.4.0** to preview a version change against the stand-in Nomad cluster.
+Open **[localhost:4182](http://localhost:4182)** and sign in with the details printed in the terminal. Under **Devices → Studio 3 meter**, choose **Update to 1.4.0** to see Nomad's plan for a version change against the stand-in Nomad cluster.
 
 The Node.js manager serves the SvelteKit web app and `/api/v1` on the same origin. The running manager exposes its OpenAPI 3.1 contract at `/api/v1/openapi.json`. The [frontend guide](web/README.md) covers the dev server, generated types and browser tests.
 

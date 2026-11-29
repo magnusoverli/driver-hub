@@ -1,28 +1,29 @@
 import type { LucideIcon } from '@lucide/svelte';
 import Activity from '@lucide/svelte/icons/activity';
 import Info from '@lucide/svelte/icons/info';
-import ClipboardCheck from '@lucide/svelte/icons/clipboard-check';
 import KeyRound from '@lucide/svelte/icons/key-round';
 import Layers from '@lucide/svelte/icons/layers';
+import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 import Link2 from '@lucide/svelte/icons/link-2';
 import Package from '@lucide/svelte/icons/package';
 import Server from '@lucide/svelte/icons/server';
 import Settings from '@lucide/svelte/icons/settings';
-import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 import Users from '@lucide/svelte/icons/users';
 import type { RouteId } from '$app/types';
 import { m } from '#lib/paraglide/messages.js';
 import type { Role } from '#lib/session/auth-service.js';
 
 /**
- * Where an item is listed. The side navigation shows "main" items at the top and "site" items
- * below them; "settings" pages are listed inside Settings; "other" pages only in the command
- * palette and in links from related pages.
+ * Where an item is listed in the side navigation: the resources operators manage, the systems
+ * Hub runs on, then administration of Hub itself.
  */
-export type NavSection = 'main' | 'site' | 'settings' | 'other';
+export type NavSection = 'main' | 'environment' | 'admin';
 
-/** How the settings pages are grouped inside Settings. */
-export type SettingsGroup = 'setup' | 'connections' | 'access' | 'advanced';
+export const NAV_SECTIONS: readonly { id: NavSection; label?: () => string }[] = [
+	{ id: 'main' },
+	{ id: 'environment', label: m.nav_section_environment },
+	{ id: 'admin', label: m.nav_section_admin }
+];
 
 /** Routes that can be linked without parameters, such as every top-level section. */
 export type StaticRouteId = Exclude<RouteId, `${string}[${string}`>;
@@ -34,12 +35,8 @@ export interface NavItem {
 	label: () => string;
 	icon: LucideIcon;
 	section: NavSection;
-	/** Settings pages only: the group it is listed under. */
-	group?: SettingsGroup;
 	/** Routes whose API requires the admin role are hidden from viewers. */
 	adminOnly?: boolean;
-	/** Matches only its own route, not the routes below it. */
-	exact?: boolean;
 	/** Extra words the command palette matches on. */
 	keywords?: string[];
 }
@@ -48,20 +45,28 @@ const HOME: StaticRouteId = '/(app)';
 
 export const NAVIGATION: readonly NavItem[] = [
 	{
-		id: 'devices',
+		id: 'dashboard',
 		route: HOME,
+		label: m.nav_dashboard,
+		icon: LayoutDashboard,
+		section: 'main',
+		keywords: ['home', 'overview', 'status', 'health', 'site']
+	},
+	{
+		id: 'devices',
+		route: '/(app)/devices',
 		label: m.nav_devices,
 		icon: Layers,
 		section: 'main',
-		keywords: ['home', 'overview', 'deployments', 'status', 'updates']
+		keywords: ['deployments', 'jobs', 'updates']
 	},
 	{
-		id: 'catalog',
-		route: '/(app)/catalog',
-		label: m.nav_catalog,
+		id: 'drivers',
+		route: '/(app)/drivers',
+		label: m.nav_drivers,
 		icon: Package,
 		section: 'main',
-		keywords: ['drivers', 'releases', 'download', 'builds', 'import']
+		keywords: ['catalog', 'releases', 'versions', 'download', 'builds', 'import']
 	},
 	{
 		id: 'activity',
@@ -72,108 +77,64 @@ export const NAVIGATION: readonly NavItem[] = [
 		keywords: ['operations', 'events', 'audit', 'changes', 'downloads', 'builds', 'history']
 	},
 	{
-		id: 'settings',
-		route: '/(app)/settings',
-		label: m.nav_settings,
-		icon: Settings,
-		section: 'site',
-		adminOnly: true,
-		keywords: ['readiness', 'setup', 'site']
-	},
-	{
-		id: 'about',
-		route: '/(app)/about',
-		label: m.nav_about,
-		icon: Info,
-		section: 'site',
-		keywords: ['release', 'version', 'build', 'documentation']
-	},
-	{
-		id: 'setup',
-		route: '/(app)/settings',
-		label: m.nav_site_setup,
-		icon: ClipboardCheck,
-		section: 'settings',
-		group: 'setup',
-		adminOnly: true,
-		exact: true,
-		keywords: ['readiness', 'settings']
-	},
-	{
 		id: 'nomad',
-		route: '/(app)/settings/nomad',
+		route: '/(app)/environment/nomad',
 		label: m.nav_nomad,
 		icon: Server,
-		section: 'settings',
-		group: 'connections',
-		adminOnly: true,
-		keywords: ['cluster', 'scheduler', 'image distribution', 'settings']
+		section: 'environment',
+		keywords: ['cluster', 'scheduler', 'clients', 'image distribution', 'connection']
 	},
 	{
 		id: 'videoipath',
-		route: '/(app)/settings/videoipath',
+		route: '/(app)/environment/videoipath',
 		label: m.nav_videoipath,
 		icon: Link2,
-		section: 'settings',
-		group: 'connections',
-		adminOnly: true,
-		keywords: ['tokens', 'target', 'settings']
+		section: 'environment',
+		keywords: ['tokens', 'target', 'inventory', 'reader', 'connection']
 	},
 	{
 		id: 'users',
 		route: '/(app)/settings/users',
 		label: m.nav_users,
 		icon: Users,
-		section: 'settings',
-		group: 'access',
+		section: 'admin',
 		adminOnly: true,
-		keywords: ['accounts', 'operators', 'settings']
+		keywords: ['accounts', 'operators']
 	},
 	{
 		id: 'api-tokens',
 		route: '/(app)/settings/api-tokens',
 		label: m.nav_api_tokens,
 		icon: KeyRound,
-		section: 'settings',
-		group: 'access',
+		section: 'admin',
 		adminOnly: true,
-		keywords: ['scripts', 'automation', 'bearer', 'settings']
+		keywords: ['scripts', 'automation', 'bearer']
 	},
 	{
-		id: 'advanced',
+		id: 'settings',
 		route: '/(app)/settings/advanced',
-		label: m.nav_advanced,
-		icon: SlidersHorizontal,
-		section: 'settings',
-		group: 'advanced',
+		label: m.nav_settings,
+		icon: Settings,
+		section: 'admin',
 		adminOnly: true,
-		keywords: ['manager', 'source builds', 'timings', 'environment', 'jobs', 'settings']
+		keywords: ['advanced', 'manager', 'source builds', 'timings', 'environment', 'jobs']
+	},
+	{
+		id: 'about',
+		route: '/(app)/about',
+		label: m.nav_about,
+		icon: Info,
+		section: 'admin',
+		keywords: ['release', 'version', 'build', 'updates', 'documentation']
 	}
 ];
 
-export const SETTINGS_GROUPS: readonly { id: SettingsGroup; label: () => string }[] = [
-	{ id: 'setup', label: m.settings_group_setup },
-	{ id: 'connections', label: m.settings_group_connections },
-	{ id: 'access', label: m.settings_group_access },
-	{ id: 'advanced', label: m.settings_group_advanced }
-];
-
-/** Items for the side navigation: the main sections, then site administration. */
-export function sidebarNavigation(items: readonly NavItem[]): NavItem[] {
-	return items.filter((item) => item.section === 'main' || item.section === 'site');
-}
-
-/** Settings pages by group, in the order they are listed inside Settings. */
-export function settingsNavigation(items: readonly NavItem[]) {
-	return SETTINGS_GROUPS.map((group) => ({
-		...group,
-		items: items.filter((item) => item.section === 'settings' && item.group === group.id)
-	})).filter((group) => group.items.length > 0);
-}
-
-/** Every page the command palette offers, without the Settings entry its first page repeats. */
-export function paletteNavigation(items: readonly NavItem[]): NavItem[] {
-	return items.filter((item) => item.section !== 'site');
+/** The side navigation's sections, each with the items the operator may open. */
+export function sidebarSections(items: readonly NavItem[]) {
+	return NAV_SECTIONS.map((section) => ({
+		...section,
+		items: items.filter((item) => item.section === section.id)
+	})).filter((section) => section.items.length > 0);
 }
 
 export function visibleNavigation(
@@ -183,10 +144,10 @@ export function visibleNavigation(
 	return items.filter((item) => !item.adminOnly || role === 'admin');
 }
 
-/** The home page and exact items match only themselves; others also match their sub-routes. */
-export function isActive(item: Pick<NavItem, 'route' | 'exact'>, routeId: string | null): boolean {
+/** The home page matches only itself; other items also match their sub-routes. */
+export function isActive(item: Pick<NavItem, 'route'>, routeId: string | null): boolean {
 	if (!routeId) return false;
-	if (item.route === HOME || item.exact) return routeId === item.route;
+	if (item.route === HOME) return routeId === item.route;
 	return routeId === item.route || routeId.startsWith(`${item.route}/`);
 }
 

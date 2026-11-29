@@ -19,7 +19,7 @@ export interface ReadinessItem {
 	state: ReadinessState;
 	detail: string;
 	/** Where an administrator changes it in Hub. */
-	settingsRoute?: '/(app)/settings/nomad' | '/(app)/settings/videoipath';
+	settingsRoute?: '/(app)/environment/nomad' | '/(app)/environment/videoipath';
 }
 
 export interface ReadinessInput {
@@ -34,7 +34,7 @@ function imagesItem({ images, imagesError }: ReadinessInput): ReadinessItem {
 	const base = {
 		id: 'images',
 		label: m.readiness_images(),
-		settingsRoute: '/(app)/settings/nomad'
+		settingsRoute: '/(app)/environment/nomad'
 	} as const;
 	if (imagesError) {
 		const detail = imagesError instanceof ApiError ? imagesError.message : m.error_unexpected();
@@ -52,7 +52,7 @@ function nomadItem({ nomad, nomadError }: ReadinessInput): ReadinessItem {
 	const base = {
 		id: 'nomad',
 		label: m.readiness_nomad(),
-		settingsRoute: '/(app)/settings/nomad'
+		settingsRoute: '/(app)/environment/nomad'
 	} as const;
 	if (nomadError) {
 		const detail = nomadError instanceof ApiError ? nomadError.message : m.error_unexpected();
@@ -88,7 +88,7 @@ export function siteReadiness(input: ReadinessInput): ReadinessItem[] {
 		{
 			id: 'videoipath',
 			label: m.readiness_videoipath(),
-			settingsRoute: '/(app)/settings/videoipath',
+			settingsRoute: '/(app)/environment/videoipath',
 			...(!capabilities
 				? checking
 				: capabilities.videoIPathConfigured

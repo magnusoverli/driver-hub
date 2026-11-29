@@ -14,6 +14,8 @@
 	import Card from '#lib/ui/Card.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
+	import HelpTip from '#lib/ui/HelpTip.svelte';
+	import ListToolbar from '#lib/ui/ListToolbar.svelte';
 	import Loading from '#lib/ui/Loading.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Table from '#lib/ui/Table.svelte';
@@ -32,7 +34,34 @@
 	const session = getSession();
 	const queryClient = useQueryClient();
 	const users = createQuery(() => usersQuery(api));
-	const accounts = $derived(sortAccounts(users.data ?? []));
+	const all = $derived(sortAccounts(users.data ?? []));
+	const FILTERS = ['all', 'admin', 'viewer', 'disabled'] as const;
+	type Filter = (typeof FILTERS)[number];
+	let search = $state('');
+	let filter = $state<Filter>('all');
+	const matches = (account: Account, value: Filter) =>
+		value === 'all' ||
+		(value === 'disabled' ? !account.enabled : account.enabled && account.role === value);
+	const accounts = $derived(
+		all.filter(
+			(account) =>
+				matches(account, filter) &&
+				account.username.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
+		)
+	);
+	const filterLabels: Record<Filter, () => string> = {
+		all: m.activity_filter_all,
+		admin: m.users_filter_admins,
+		viewer: m.users_filter_viewers,
+		disabled: m.users_filter_disabled
+	};
+	const filters = $derived(
+		FILTERS.map((value) => ({
+			value,
+			label: filterLabels[value](),
+			count: all.filter((account) => matches(account, value)).length
+		}))
+	);
 
 	let createOpen = $state(false);
 	let editOpen = $state(false);
@@ -88,7 +117,7 @@
 	}
 </script>
 
-<PageHeader title={m.nav_users()} description={m.users_description()}>
+<PageHeader title={m.nav_users()}>
 	{#snippet actions()}
 		<Button variant="primary" icon={UserPlus} onclick={() => (createOpen = true)}>
 			{m.users_create_action()}
@@ -104,6 +133,19 @@
 	<Card><Loading label={m.users_loading()} /></Card>
 {:else}
 	<Card flush>
+		<ListToolbar
+			searchLabel={m.users_search()}
+			searchPlaceholder={m.users_search()}
+			bind:search
+			filterLabel={m.users_filter_label()}
+			{filters}
+			bind:filter
+		>
+			{#snippet end()}
+				<span>{m.list_count({ shown: accounts.length, total: all.length })}</span>
+				<HelpTip label={m.nav_users()} help={m.users_footnote()} />
+			{/snippet}
+		</ListToolbar>
 		<Table label={m.users_table_label()}>
 			<thead>
 				<tr>
@@ -155,7 +197,6 @@
 			</tbody>
 		</Table>
 	</Card>
-	<p class="footnote">{m.users_footnote()}</p>
 {/if}
 
 <CreateUserDialog bind:open={createOpen} onCreated={created} />
@@ -207,11 +248,5 @@
 		display: inline-flex;
 		align-items: center;
 		gap: var(--space-2);
-	}
-
-	.footnote {
-		margin-top: calc(-1 * var(--space-2));
-		color: var(--text-3);
-		font-size: var(--text-sm);
 	}
 </style>

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { m } from '#lib/paraglide/messages.js';
-	import { isActive, type NavItem, type NavSection } from './navigation';
+	import { isActive, sidebarSections, type NavItem } from './navigation';
 
 	type Props = {
 		items: NavItem[];
@@ -12,18 +12,17 @@
 
 	let { items, routeId, counts = {} }: Props = $props();
 
-	// The site's own administration sits apart from the everyday sections.
-	const sections = $derived(
-		(['main', 'site'] as NavSection[])
-			.map((section) => ({ section, items: items.filter((item) => item.section === section) }))
-			.filter((group) => group.items.length > 0)
-	);
+	// The resources come first; the environment and Hub's own administration sit below them.
+	const sections = $derived(sidebarSections(items));
+	// The navigation also renders in the narrow-screen sheet, so heading IDs must be unique.
+	const uid = $props.id();
 </script>
 
 <nav class="side-nav" aria-label={m.nav_label()}>
-	{#each sections as group (group.section)}
-		<div class={['group', { site: group.section === 'site' }]}>
-			<ul>
+	{#each sections as group (group.id)}
+		<div class={['group', { secondary: group.id !== 'main' }]}>
+			{#if group.label}<span class="heading" id="{uid}-{group.id}">{group.label()}</span>{/if}
+			<ul aria-labelledby={group.label ? `${uid}-${group.id}` : undefined}>
 				{#each group.items as item (item.id)}
 					{@const Icon = item.icon}
 					{@const active = isActive(item, routeId)}
@@ -63,9 +62,18 @@
 		gap: var(--space-1);
 	}
 
-	.site {
+	.secondary {
 		padding-top: var(--space-4);
 		border-top: 1px solid var(--border);
+	}
+
+	.heading {
+		padding: 0 var(--space-3) var(--space-1);
+		color: var(--text-3);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-semibold);
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
 	}
 
 	ul {

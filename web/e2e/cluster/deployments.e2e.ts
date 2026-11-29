@@ -13,7 +13,11 @@ test.beforeEach(async ({ page }) => {
 });
 
 function statusOf(page: Page) {
-	return page.getByRole('region', { name: 'Conditions' });
+	return page.getByRole('list', { name: 'Status' });
+}
+
+function cellOf(page: Page, condition: 'desired' | 'allocation' | 'control' | 'inventory') {
+	return statusOf(page).locator(`[data-condition="${condition}"]`);
 }
 
 async function openAction(page: Page, button: string) {
@@ -42,7 +46,8 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	const cell = (name: RegExp, column: string) => row(name).locator(`[data-column="${column}"]`);
 	await expect(cell(/Studio 3 meter/, 'state')).toHaveText('Running');
 	await expect(cell(/Studio 3 meter/, 'control')).toHaveText('Passing');
-	await expect(cell(/Studio 3 meter/, 'inventory')).toHaveText('Unknown');
+	// Without an Inventory reader there is nothing to show about VideoIPath, so no column.
+	await expect(page.getByRole('columnheader', { name: 'VideoIPath' })).toHaveCount(0);
 	await expect(row(/Studio 3 meter/)).toContainText('Update 1.4.0 ready');
 	await expect(row(/Studio 3 meter/)).toContainText(/nomad-client-\d/);
 	await expect(cell(/Control room meter/, 'state')).toHaveText('Running');
@@ -56,7 +61,7 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 
 	await page.getByRole('radio', { name: /Needs attention/ }).click();
 	await expect(rows).toHaveCount(3);
-	await expect(page).toHaveURL('/?show=attention');
+	await expect(page).toHaveURL('/devices?show=attention');
 	await page.getByLabel('Filter devices').fill('truck');
 	await expect(rows).toHaveCount(2);
 	await expect(page.getByText('Showing 1 of 6')).toBeVisible();
@@ -67,11 +72,11 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	await page.getByLabel('Filter devices').fill('no such device');
 	await page.getByRole('button', { name: 'Show all devices' }).click();
 	await expect(rows).toHaveCount(7);
-	await expect(page).toHaveURL('/');
+	await expect(page).toHaveURL('/devices');
 });
 
-test('a device explains each step to control and shows its Nomad history', async ({ page }) => {
-	await signIn(page, ADMIN);
+test('a device shows its status at a glance and its Nomad history in tabs', async ({ page }) => {
+	await signIn(page, ADMIN, '/devices');
 	await page.getByRole('link', { name: 'Rack B gateway' }).click();
 	await expect(page).toHaveURL(detail(gateway.nodeId));
 	await expect(page.getByRole('heading', { level: 1, name: 'Rack B gateway' })).toBeVisible();
@@ -79,9 +84,8 @@ test('a device explains each step to control and shows its Nomad history', async
 	await expect(page.getByTestId('device-state')).toHaveText('Starting');
 	const status = statusOf(page);
 	await expect(status).toContainText(/Placed on nomad-client-\d, but not running yet \(pending\)/);
-	await expect(status.getByRole('row', { name: /Control check/ })).toContainText('No check');
-	const deviceStatus = status.getByRole('row', { name: /VideoIPath Inventory/ });
-	await expect(deviceStatus).toContainText('Could not verify');
+	await expect(cellOf(page, 'control')).toContainText('No check');
+	await expect(cellOf(page, 'inventory')).toContainText('Not read');
 	await expect(page.getByText(gateway.nodeId, { exact: true }).first()).toBeVisible();
 	await expect(page.getByRole('region', { name: 'Configuration' })).toContainText(
 		'gw-rack-b.site.example'
@@ -123,9 +127,7 @@ test('a failed driver says what Nomad reported, with its events and logs one cli
 		'href',
 		/\/ui\/allocations\/.+\/driver\/logs/
 	);
-	await expect(statusOf(page).getByRole('row', { name: /Allocation/ })).toContainText(
-		'Driver Failure'
-	);
+	await expect(cellOf(page, 'allocation')).toContainText('Failed');
 
 	await failure.getByRole('button', { name: 'Show task events' }).click();
 	await expect(page).toHaveURL(`${detail(studio.nodeId)}?tab=allocations`);
@@ -135,15 +137,14 @@ test('a failed driver says what Nomad reported, with its events and logs one cli
 	await expect(events).toContainText('Task received by client');
 });
 
-test('an administrator stops and starts a driver, reviewing Nomad’s plan first', async ({
+test('an administrator stops, starts and restarts a driver after a one-line confirmation', async ({
 	page
 }) => {
 	await signIn(page, ADMIN, detail(studio.nodeId));
 
 	let dialog = await openAction(page, 'Stop');
-	await expect(dialog.getByRole('definition').nth(1)).toHaveText(/Running\s*changes to\s*Stopped/);
-	await expect(dialog).toContainText('VideoIPath loses control of this device');
-	await dialog.getByRole('button', { name: 'Stop driver' }).click();
+	await expect(dialog).toContainText('Control and monitoring through this driver stop');
+	await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await expect(page.getByText(/^Stop submitted \(revision \d+\)$/)).toBeVisible();
 	await expect(page.getByTestId('device-state')).toHaveText('Stopped');
@@ -152,15 +153,14 @@ test('an administrator stops and starts a driver, reviewing Nomad’s plan first
 	);
 
 	dialog = await openAction(page, 'Start');
-	await expect(dialog.getByText('Nomad can place the driver now')).toBeVisible();
-	await dialog.getByRole('button', { name: 'Start driver' }).click();
+	await dialog.getByRole('button', { name: 'Start', exact: true }).click();
 	await expect(page.getByText(/^Start submitted \(revision \d+\)$/)).toBeVisible();
 	await expect(statusOf(page)).toContainText(/Running on nomad-client-\d\./);
 	await expect(statusOf(page)).toContainText('reported VideoIPath and the device connected');
 
 	dialog = await openAction(page, 'Restart');
-	await expect(dialog).toContainText('same version, same configuration');
-	await dialog.getByRole('button', { name: 'Restart driver' }).click();
+	await expect(dialog).toContainText('same version and configuration');
+	await dialog.getByRole('button', { name: 'Restart', exact: true }).click();
 	await expect(page.getByText(/^Restart submitted \(revision \d+\)$/)).toBeVisible();
 
 	// Every change is in the device's event log, newest first, with who made it.
@@ -168,13 +168,16 @@ test('an administrator stops and starts a driver, reviewing Nomad’s plan first
 	const events = page.getByRole('table', { name: 'Device changes' }).getByRole('row');
 	await expect(events.nth(1)).toContainText('Restart');
 	await expect(events.nth(1)).toContainText(ADMIN.username);
-	await expect(events.nth(1)).toContainText('Submitted');
+	// Hub checked the result in Nomad: the restarted allocation runs.
+	await expect(events.nth(1).locator('[data-column="result"]')).toContainText(
+		/Applied\s*on nomad-client-\d/
+	);
 	await expect(events.nth(2)).toContainText('Start');
 	await expect(events.nth(3)).toContainText('Stop');
 });
 
-test('selected devices are restarted together, each after its own plan', async ({ page }) => {
-	await signIn(page, ADMIN, '/');
+test('selected devices are restarted together, one at a time', async ({ page }) => {
+	await signIn(page, ADMIN, '/devices');
 	const table = page.getByRole('table', { name: 'Devices' });
 	await table.getByLabel('Select Studio 3 meter').check();
 	await table.getByLabel('Select Unnamed device').check();
@@ -211,7 +214,7 @@ test('an update keeps the previous version and configuration for rollback', asyn
 
 	await page.getByRole('button', { name: 'More actions' }).click();
 	await page.getByRole('menuitem', { name: 'Roll back to 1.3.0' }).click();
-	await expect(dialog).toContainText('Changes made on the device itself are not undone');
+	await expect(dialog.getByRole('definition').first()).toHaveText(/1\.4\.0\s*changes to\s*1\.3\.0/);
 	await dialog.getByRole('button', { name: 'Roll back to 1.3.0' }).click();
 	await expect(page.getByText(/^Rollback to 1\.3\.0 submitted/)).toBeVisible();
 	await expect(page.getByText('exampleco-meter 1.3.0')).toBeVisible();
@@ -270,7 +273,7 @@ test('a published update is downloaded from the device and then offered', async 
 			}
 		})
 	);
-	await signIn(page, ADMIN, '/');
+	await signIn(page, ADMIN, '/devices');
 	await page.getByRole('button', { name: 'Actions for Control room meter' }).click();
 	await page.getByRole('menuitem', { name: 'Update to 1.5.0…' }).click();
 	await expect(page).toHaveURL(new RegExp(`/devices/${control.nodeId}`));
@@ -329,7 +332,7 @@ test('a migrated device starts only once the original driver is confirmed stoppe
 	await signIn(page, ADMIN, detail(migrated.nodeId));
 	await expect(page.getByText('Replaces external driver', { exact: true })).toBeVisible();
 	const dialog = await openAction(page, 'Start');
-	const start = dialog.getByRole('button', { name: 'Start driver' });
+	const start = dialog.getByRole('button', { name: 'Start', exact: true });
 	await expect(start).toBeDisabled();
 	await dialog.getByLabel('The original external driver for this device is stopped').check();
 	await start.click();
@@ -341,11 +344,13 @@ test('a change made elsewhere meanwhile is reported instead of overwritten', asy
 	await signIn(page, ADMIN, detail(studio.nodeId));
 	const dialog = await openAction(page, 'Stop');
 	await changeElsewhere(studio.nodeId, 'update', { version: '1.4.0' });
-	await dialog.getByRole('button', { name: 'Stop driver' }).click();
-	await expect(dialog.getByText(/changed after you opened this preview/)).toBeVisible();
+	await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
+	await expect(dialog.getByText(/changed after you opened this dialog/)).toBeVisible();
 	await dialog.getByRole('button', { name: 'Review current state' }).click();
-	await expect(dialog).toContainText('1.4.0');
-	await expect(dialog.getByRole('button', { name: 'Stop driver' })).toBeEnabled();
+	await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByText(/^Stop submitted/)).toBeVisible();
+	await expect(page.getByText('exampleco-meter 1.4.0')).toBeVisible();
 });
 
 test('naming a device changes neither the driver nor its revision', async ({ page }) => {
@@ -372,19 +377,18 @@ test('naming a device changes neither the driver nor its revision', async ({ pag
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Unnamed device');
 });
 
-test('viewers can preview changes, but not apply them or rename devices', async ({
+test('viewers see the same status, without any way to change a device', async ({
 	page,
 	request
 }) => {
 	const viewer = await createAccount(request, 'viewer');
 	await signIn(page, viewer, detail(control.nodeId));
 	await expect(statusOf(page)).toContainText('reported a failure');
-	const dialog = await openAction(page, 'Preview stop');
-	await expect(dialog).toContainText('You can preview changes; an administrator applies them.');
-	await expect(dialog.getByRole('button', { name: 'Stop driver' })).toHaveCount(0);
-	await page.keyboard.press('Escape');
-	await expect(dialog).toBeHidden();
-	await expect(page.getByRole('button', { name: 'Rename device' })).toHaveCount(0);
+	for (const name of ['Stop', 'Restart', 'More actions', 'Rename device'])
+		await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+	await page.goto('/devices');
+	await expect(page.getByRole('checkbox')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^Actions for/ })).toHaveCount(0);
 });
 
 test('unknown and unreadable devices are reported rather than left loading', async ({ page }) => {
@@ -404,7 +408,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		test.use({ colorScheme });
 
 		test('deployment pages meet WCAG 2.2 AA', async ({ page }) => {
-			await signIn(page, ADMIN, '/');
+			await signIn(page, ADMIN, '/devices');
 			await expect(page.getByRole('table', { name: 'Devices' })).toBeVisible();
 			expect(await accessibilityViolations(page)).toEqual([]);
 

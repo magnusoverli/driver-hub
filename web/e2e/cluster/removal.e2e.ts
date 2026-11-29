@@ -17,7 +17,7 @@ test('purging the runtime leaves the same device accessible and recoverable stop
 		method: 'DELETE'
 	});
 	expect(purge.ok).toBe(true);
-	await signIn(page, ADMIN, '/');
+	await signIn(page, ADMIN, '/devices');
 	const row = page
 		.getByRole('row')
 		.filter({ has: page.getByRole('link', { name: 'Studio 3 meter' }) });
@@ -43,7 +43,7 @@ test('a stopped device is deleted after typing its name, and the list reports it
 		.getByLabel(`Type ${spare.nodeId.slice(0, 8)} to confirm`)
 		.fill(spare.nodeId.slice(0, 8));
 	await confirm.click();
-	await expect(page).toHaveURL('/');
+	await expect(page).toHaveURL('/devices');
 	await expect(page.getByText('Unnamed device was deleted')).toBeVisible();
 	await expect(page.getByRole('table', { name: 'Devices' }).getByRole('row')).toHaveCount(6);
 	await page.goto(`/devices/${spare.nodeId}`);
@@ -63,7 +63,7 @@ test('a running device cannot be deleted until it is stopped', async ({ page }) 
 test('with shared writers on, deletion is explained and refused before anything is typed', async ({
 	page
 }) => {
-	await signIn(page, ADMIN, '/settings/advanced');
+	await signIn(page, ADMIN, '/environment/nomad?tab=configuration');
 	const jobs = page.getByRole('region', { name: 'Nomad jobs', exact: true });
 	await jobs.getByLabel("Other tools also change Hub's jobs").check();
 	await jobs.getByRole('button', { name: 'Save' }).click();
@@ -81,11 +81,10 @@ test('with shared writers on, deletion is explained and refused before anything 
 });
 
 test('a release that devices still use is not removed, and they are named', async ({ page }) => {
-	await signIn(page, ADMIN, '/catalog/exampleco-meter/1.4.0');
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('ExampleCo Meter');
-	await expect(page.getByRole('region', { name: 'Devices on this version' })).toContainText(
-		'Control room meter'
-	);
+	await signIn(page, ADMIN, '/drivers/exampleco-meter/1.4.0');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('ExampleCo Meter 1.4.0');
+	await page.getByRole('tab', { name: /Devices/ }).click();
+	await expect(page.getByRole('table', { name: 'Devices' })).toContainText('Control room meter');
 	await page.getByRole('button', { name: 'Remove…' }).click();
 	const dialog = page.getByRole('dialog');
 	await dialog.getByRole('button', { name: 'Remove release' }).click();
@@ -104,6 +103,7 @@ test('the command palette jumps to a device or a release by name', async ({ page
 	await page.keyboard.press('Control+k');
 	await page.getByPlaceholder('Type a page or an action').fill('acme 2.1.0');
 	await page.keyboard.press('Enter');
-	await expect(page).toHaveURL('/catalog/acme-gateway/2.1.0');
+	await expect(page).toHaveURL('/drivers/acme-gateway/2.1.0');
+	await page.getByRole('tab', { name: /Inputs/ }).click();
 	await expect(page.getByRole('table', { name: 'Inputs' })).toContainText('region');
 });

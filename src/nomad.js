@@ -78,6 +78,10 @@ export class Nomad {
   }
   list() { return this.collection('jobs?prefix=driverhub-&meta=true'); }
   allocations(id) { return this.collection(`job/${id}/allocations`); }
+  // The cluster's clients. Needs node read access, which a namespace-only token may not have.
+  nodes() { return this.collection('nodes'); }
+  // Every allocation of Hub's jobs in the namespace, as stubs: where each runs and its status.
+  hubAllocations() { return this.collection('allocations?prefix=driverhub-'); }
   evaluations(id) { return this.collection(`job/${id}/evaluations`); }
   versions(id) { return this.call(`job/${id}/versions?diffs=false`); }
   checks(id) { return this.call(`client/allocation/${encodeURIComponent(id)}/checks`, { allowMissing: true }); }
