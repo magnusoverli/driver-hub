@@ -394,10 +394,9 @@ test('unknown and unreadable devices are reported rather than left loading', asy
 	await expect(page.getByRole('heading', { level: 1, name: 'Device not found' })).toBeVisible();
 
 	await page.goto(detail(truck.nodeId));
-	await expect(page.getByRole('alert')).toContainText('The device could not be loaded', {
-		timeout: 20_000
-	});
-	await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Truck 2 meter');
+	await expect(page.getByTestId('device-state')).toHaveText('Runtime unavailable');
+	await expect(page.getByRole('button', { name: 'Create stopped job' })).toHaveCount(0);
 });
 
 for (const colorScheme of ['light', 'dark'] as const) {
