@@ -151,6 +151,17 @@ Also pictured: [a failing device in dark mode](docs/screenshots/device-dark.png)
 
 ## Development
 
+### Authoring a driver for Hub
+
+Use the [upstream Driver Hub compatibility guide and checklist](https://github.com/VideoIPath/VideoIPath_External_Drivers/blob/main/Drivers/RELEASING.md#driver-hub-compatibility) for the image, input bindings, shutdown and control check. It covers Hub source builds as well as published releases. For sites running older Hub versions, these are the feature minimums through **v0.0.27**:
+
+| Driver or site feature | First Hub version |
+| --- | --- |
+| Schema v2 `url` and `enum` validation; plaintext VideoIPath registration requires an explicit `ws` scheme | [v0.0.16](docs/releases/v0.0.16.md) |
+| Deliver the site's public CA to an image declaring `VIDEOIPATH_CA_BUNDLE` | [v0.0.19](docs/releases/v0.0.19.md) |
+| Verify Inventory membership by node UUID with a site reader on VideoIPath 2026.4.0 | [v0.0.20](docs/releases/v0.0.20.md) |
+| Seed `DRIVER_DEVICE_LABEL` at creation; report VideoIPath label, lifecycle, connectivity and alarms separately from the driver check | [v0.0.26](docs/releases/v0.0.26.md) |
+
 ### Build the manager image locally
 
 Before the first published release, or when testing a checkout, build the same runtime target yourself. In the installation `.env` described above, set `DRIVER_HUB_IMAGE=driver-hub:local`, then run from the repository root:
@@ -194,7 +205,7 @@ For a release's path through the backend, start with [`src/catalog.js`](src/cata
 
 ## Project status
 
-The manager and web app support release acquisition, verified image distribution, per-device lifecycle operations and site administration. This project is independent of the [public VideoIPath external driver repository](https://github.com/VideoIPath/VideoIPath_External_Drivers). The proposed upstream packaging convention has not been adopted.
+The manager and web app support release acquisition, verified image distribution, per-device lifecycle operations and site administration. The [public VideoIPath external driver repository](https://github.com/VideoIPath/VideoIPath_External_Drivers) has adopted the optional per-driver release convention consumed by Hub. Driver Hub remains an independent project.
 
 **Verified in development:** A three-client Nomad trial rolled out smaller replacement image-service packages, verified the probe manifest on every client, and rescheduled a synthetic driver with the manager stopped. Its HTTP check passed.
 
@@ -215,7 +226,7 @@ The manager and web app support release acquisition, verified image distribution
 </details>
 
 <details>
-<summary><strong>Decision record and upstream proposal</strong> — interview items 1–15</summary>
+<summary><strong>Decision record and upstream convention</strong> — interview items 1–15</summary>
 
 | Interview item | Decision and consequence |
 | --- | --- |
@@ -225,13 +236,13 @@ The manager and web app support release acquisition, verified image distribution
 | 4. Ownership | [Driver Hub](https://github.com/magnusoverli/driver-hub) is a private, independent project, not an official upstream component or fork. |
 | 5–7. Distribution | Prefer versioned maintainer images. Administrators may also build pinned source and run those builds in production; nothing is published upstream. |
 | 8–10. Connectivity and distribution (revised) | Hub needs internet access for upstream discovery and download. The earlier disconnected-installation requirement is superseded. Hub distributes images to eligible clients without integrating a customer registry. |
-| 11. Release discovery | Discover updates per driver, independently of unrelated repository changes. Propose a machine-readable convention to upstream maintainers. |
+| 11. Release discovery | Discover updates per driver using the upstream release convention, independently of unrelated repository changes. |
 | 12. Approval | Approval stays in VideoIPath. Report Nomad process state separately from driver communication. |
 | 13. Migration | Keep the existing `node_id`. Stage the replacement, stop the original, start the replacement, then verify control. To revert, stop the replacement before restarting the original. |
 | 14. Configuration | Releases declare input types, requirements, defaults, secret fields and delivery bindings. Customer values stay local and are validated against the target release before cutover. |
 | 15. Image distribution | Hub manages a service on each eligible client. Drivers pull locally; no separate registry or per-driver image host is required. Hub selects the manager download address automatically, with an optional override. |
 
-**Upstream convention (items 11 and 14).** The VideoIPath External Drivers repository has adopted the per-driver release convention: `Drivers/RELEASING.md`, JSON Schemas for `driver-release.json` and `driver-config.json` under `Drivers/schemas/`, and `drivers/rust-example/v0.3.0` as the first release. Hub accepts every input property those schemas define. The work order in [docs/workorders/external-drivers-driverhub-compatibility.md](docs/workorders/external-drivers-driverhub-compatibility.md) states Hub's full driver contract and the remaining upstream work: schema support for `controlHealth`, `nodeIdInput` and `videoIPathInputs`, a control-health endpoint and a shorter shutdown in the Rust example, and validation for every driver. The release pilot still needs two versions of one driver, a changed required setting, and an update and rollback.
+**Upstream convention (items 11 and 14).** `drivers/rust-example/v0.3.0` was the first upstream driver release using the convention. See [Authoring a driver for Hub](#authoring-a-driver-for-hub) for the current guide and minimum Hub versions. The [original compatibility work order](docs/workorders/external-drivers-driverhub-compatibility.md) records the proposal.
 
 Preserve the interview numbers when revising a decision; add subsequent decisions with the next available number.
 

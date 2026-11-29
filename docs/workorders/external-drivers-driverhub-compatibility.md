@@ -1,5 +1,7 @@
 # Work order: make VideoIPath External Drivers fully Driver Hub compatible
 
+> **Historical work order.** The requirements and open items below describe the original handoff. For current implementation guidance, use the [upstream driver author guide](https://github.com/VideoIPath/VideoIPath_External_Drivers/blob/main/Drivers/RELEASING.md#driver-hub-compatibility) and [Hub feature minimums](../../README.md#authoring-a-driver-for-hub).
+
 - **Repository:** [VideoIPath/VideoIPath_External_Drivers](https://github.com/VideoIPath/VideoIPath_External_Drivers)
 - **Issued:** 2026-11-27, from the Driver Hub project
 - **Deliverable:** one or more pull requests to that repository. **Do not create tags, GitHub Releases or published images.** Releasing stays with the maintainers.
