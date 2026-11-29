@@ -47,12 +47,38 @@ function isoTime(value) {
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
 
+const eventType = /^[A-Za-z][A-Za-z -]{0,47}$/;
+
+// Nomad's explanation of a task event, as its UI shows it: one line, bounded, without control characters.
+function eventText(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/\p{Cc}+/gu, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 500);
+}
+
+// The driver task's newest events, newest last: what Nomad did and why it failed, if it did.
+function taskEvents(a) {
+  const events = a.TaskStates?.driver?.Events;
+  if (!Array.isArray(events)) return [];
+  return events.slice(-10).flatMap(e => {
+    if (!eventType.test(e?.Type ?? '')) return [];
+    const message = [e.DisplayMessage, e.DriverError, e.SetupError, e.ValidationError, e.DownloadError,
+      e.KillReason, e.RestartReason, e.Message].map(eventText).find(Boolean);
+    // Nomad event times are Unix nanoseconds.
+    const time = Number.isSafeInteger(Math.floor(e.Time / 1e6)) && e.Time > 0 ? new Date(Math.floor(e.Time / 1e6)) : null;
+    return [{ type: e.Type, ...(message && { message }), ...(time && !Number.isNaN(time.getTime()) && { time: time.toISOString() }),
+      ...(Number.isSafeInteger(e.ExitCode) && e.ExitCode !== 0 && { exitCode: e.ExitCode }),
+      ...(e.FailsTask === true && { failsTask: true }) }];
+  });
+}
+
 function allocationView(a) {
   const event = a.TaskStates?.driver?.Events?.at(-1);
   return { id: a.ID, host: a.NodeName, desired: a.DesiredStatus, status: a.ClientStatus, jobVersion: a.JobVersion,
-    ...(event && /^[A-Za-z][A-Za-z -]{0,47}$/.test(event.Type) && { lastEvent: event.Type }),
+    ...(event && eventType.test(event.Type) && { lastEvent: event.Type }),
     taskState: a.TaskStates?.driver?.State, restarts: a.TaskStates?.driver?.Restarts,
-    ...(isoTime(a.TaskStates?.driver?.StartedAt) && { startedAt: isoTime(a.TaskStates.driver.StartedAt) }) };
+    ...(isoTime(a.TaskStates?.driver?.StartedAt) && { startedAt: isoTime(a.TaskStates.driver.StartedAt) }),
+    ...(isoTime(a.TaskStates?.driver?.FinishedAt) && { finishedAt: isoTime(a.TaskStates.driver.FinishedAt) }),
+    ...(eventText(a.ClientDescription) && { description: eventText(a.ClientDescription) }) };
 }
 
 // The allocation an operator means by "where it runs": the newest one Nomad still wants running.
@@ -216,7 +242,7 @@ export class Deployments {
       previousVersion: JSON.parse(job.Meta.previous ?? 'null')?.version ?? null,
       ...observation, ...(backup && { backupImageClient: backup }),
       allocations: allocations.sort((a, b) => (b.CreateIndex ?? 0) - (a.CreateIndex ?? 0)).map(a => ({
-        ...allocationView(a), ...(this.nomadUi && uuidPattern.test(a.ID) && {
+        ...allocationView(a), events: taskEvents(a), ...(this.nomadUi && uuidPattern.test(a.ID) && {
           logsUrl: `${this.nomadUi}/ui/allocations/${a.ID}/driver/logs?namespace=${encodeURIComponent(this.nomad.namespace)}`
         })
       }))

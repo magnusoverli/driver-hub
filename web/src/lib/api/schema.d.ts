@@ -1204,6 +1204,22 @@ export interface components {
                  * @description When the driver task last started in this allocation.
                  */
                 startedAt?: string;
+                /**
+                 * Format: date-time
+                 * @description When the driver task last stopped or failed in this allocation.
+                 */
+                finishedAt?: string;
+                /** @description Nomad's summary of the allocation, such as "Failed tasks". */
+                description?: string;
+                /** @description Detail only: the driver task's newest events from Nomad, oldest first, such as a failed image pull. */
+                events?: {
+                    type: string;
+                    message?: string;
+                    /** Format: date-time */
+                    time?: string;
+                    exitCode?: number;
+                    failsTask?: boolean;
+                }[];
             }[];
             backupImageClient?: string;
         };
@@ -1254,6 +1270,22 @@ export interface components {
                  * @description When the driver task last started in this allocation.
                  */
                 startedAt?: string;
+                /**
+                 * Format: date-time
+                 * @description When the driver task last stopped or failed in this allocation.
+                 */
+                finishedAt?: string;
+                /** @description Nomad's summary of the allocation, such as "Failed tasks". */
+                description?: string;
+                /** @description Detail only: the driver task's newest events from Nomad, oldest first, such as a failed image pull. */
+                events?: {
+                    type: string;
+                    message?: string;
+                    /** Format: date-time */
+                    time?: string;
+                    exitCode?: number;
+                    failsTask?: boolean;
+                }[];
             } | null;
         };
     };

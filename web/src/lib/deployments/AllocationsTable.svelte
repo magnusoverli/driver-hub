@@ -5,6 +5,9 @@
 	import type { Allocation } from './queries';
 	import { currentAllocation } from './status-path';
 	import { shortId } from './view';
+	import { formatTimestamp } from '#lib/time/format.js';
+
+	const failedStates = new Set(['failed', 'lost']);
 
 	let { allocations }: { allocations: Allocation[] } = $props();
 
@@ -55,6 +58,36 @@
 				<td class="number">{allocation.restarts ?? '—'}</td>
 				<td class="number">{allocation.jobVersion ?? '—'}</td>
 			</tr>
+			{#if allocation.events?.length}
+				<tr class="events-row">
+					<td colspan="6">
+						<details open={allocation === ordered[0] && failedStates.has(allocation.status)}>
+							<summary>
+								{m.allocations_task_events({ count: allocation.events.length })}
+								{#if allocation.description}<span class="secondary-inline">
+										· {allocation.description}
+									</span>{/if}
+							</summary>
+							<ol class="events">
+								{#each [...allocation.events].reverse() as event, index (index)}
+									<li data-fails={event.failsTask || undefined}>
+										<time datetime={event.time}>
+											{event.time ? formatTimestamp(event.time) : ''}
+										</time>
+										<span class="type">{event.type}</span>
+										<span class="message">
+											{event.message ?? ''}
+											{#if event.exitCode !== undefined}
+												({m.allocations_exit_code({ code: event.exitCode })})
+											{/if}
+										</span>
+									</li>
+								{/each}
+							</ol>
+						</details>
+					</td>
+				</tr>
+			{/if}
 		{/each}
 	</tbody>
 </Table>
@@ -70,6 +103,61 @@
 		display: block;
 		color: var(--text-3);
 		font-size: var(--text-sm);
+	}
+
+	/* The events belong to the allocation above: no divider between them. */
+	tr:has(+ .events-row) td {
+		border-bottom: 0;
+	}
+
+	.events-row td {
+		padding-top: 0;
+	}
+
+	summary {
+		color: var(--text-2);
+		font-size: var(--text-sm);
+		font-weight: var(--weight-semibold);
+		cursor: pointer;
+	}
+
+	.secondary-inline {
+		color: var(--text-3);
+		font-weight: var(--weight-regular);
+	}
+
+	.events {
+		display: grid;
+		grid-template-columns: max-content max-content minmax(0, 1fr);
+		gap: var(--space-1) var(--space-4);
+		margin: var(--space-2) 0 0;
+		padding: 0;
+		list-style: none;
+		font-size: var(--text-sm);
+	}
+
+	.events li {
+		display: contents;
+	}
+
+	.events time {
+		color: var(--text-3);
+		white-space: nowrap;
+	}
+
+	.type {
+		font-weight: var(--weight-semibold);
+		white-space: nowrap;
+	}
+
+	.message {
+		color: var(--text-2);
+		overflow-wrap: anywhere;
+	}
+
+	[data-fails] .type,
+	[data-fails] .message {
+		color: var(--fail);
 	}
 
 	.number {

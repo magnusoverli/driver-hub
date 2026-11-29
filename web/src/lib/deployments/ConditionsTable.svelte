@@ -6,6 +6,7 @@
 	import type { IndicatorTone } from '#lib/ui/indicator.js';
 	import Table from '#lib/ui/Table.svelte';
 	import type { CommunicationEvidence } from './queries';
+	import { failureReason, failureText } from './failure';
 	import { checkTone, inventoryTone, runTone } from './states';
 	import type { StatusInput } from './status-path';
 	import {
@@ -35,6 +36,11 @@
 
 	const rows = $derived.by((): Row[] => {
 		const explanations = hopExplanations(input);
+		// Why it failed, when Nomad says: only for a failed or restarting driver.
+		const reason =
+			runState(input) === 'failed' || (input.allocation?.restarts ?? 0) > 0
+				? failureReason(input.allocation)
+				: null;
 		const run = runState(input);
 		const check = checkState(input);
 		const inventory = inventoryState(input);
@@ -59,7 +65,9 @@
 				state: runStateLabel(run),
 				at: run === 'running' ? input.allocation?.startedAt : undefined,
 				atKind: 'since',
-				detail: explanations.allocation
+				detail: reason
+					? `${explanations.allocation} ${failureText(reason)}`
+					: explanations.allocation
 			},
 			{
 				id: 'control',

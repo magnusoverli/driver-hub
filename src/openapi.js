@@ -24,7 +24,11 @@ const settings = { type: 'object', additionalProperties: {
 const deviceLabel = { type: ['string', 'null'], maxLength: 80,
   description: 'Operator-facing device name kept by Hub, not by Nomad. Null when unnamed.' };
 const allocation = object({ id: str, host: str, desired: str, status: str, jobVersion: integer, taskState: str, restarts: integer, lastEvent: str, logsUrl: str,
-  startedAt: { ...date, description: 'When the driver task last started in this allocation.' } },
+  startedAt: { ...date, description: 'When the driver task last started in this allocation.' },
+  finishedAt: { ...date, description: 'When the driver task last stopped or failed in this allocation.' },
+  description: { type: 'string', description: 'Nomad\'s summary of the allocation, such as "Failed tasks".' },
+  events: { ...array(object({ type: str, message: str, time: date, exitCode: integer, failsTask: bool }, ['type'])),
+    description: 'Detail only: the driver task\'s newest events from Nomad, oldest first, such as a failed image pull.' } },
   ['id', 'desired', 'status']);
 const observation = {
   communication: values('unknown', 'driver-reports-connected', 'check-failed'), approval: values('verified', 'not-added', 'unknown'),

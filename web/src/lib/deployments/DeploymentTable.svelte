@@ -207,6 +207,23 @@
 												? m.device_update_to({ version: update.version })
 												: m.device_preview_update_to({ version: update.version })}
 										</DropdownMenu.Item>
+									{:else if update}
+										<!-- Not downloaded yet: the device's update dialog downloads it first. -->
+										<DropdownMenu.Item class="menu-item">
+											{#snippet child({ props })}
+												<!-- eslint-disable svelte/no-navigation-without-resolve -- resolve()d path plus query -->
+												<a
+													{...props}
+													href={`${resolve('/(app)/devices/[nodeId]', { nodeId: row.nodeId })}?action=update`}
+												>
+													<CircleArrowUp size={15} aria-hidden="true" />
+													{canApply
+														? m.device_update_to_download({ version: update.version })
+														: m.device_preview_update_to({ version: update.version })}
+												</a>
+												<!-- eslint-enable svelte/no-navigation-without-resolve -->
+											{/snippet}
+										</DropdownMenu.Item>
 									{/if}
 									<DropdownMenu.Item class="menu-item">
 										{#snippet child({ props })}

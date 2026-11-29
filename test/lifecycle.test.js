@@ -376,7 +376,11 @@ test('restart replaces the allocation of a running device, and every change is r
       return Response.json({ JobModifyIndex: job.JobModifyIndex, EvalID: 'eval' });
     }
     if (url.pathname.endsWith('/allocations')) return Response.json([{ ID: 'alloc', DesiredStatus: 'run', ClientStatus: 'running',
-      JobVersion: job.Version, TaskStates: { driver: { State: 'running', StartedAt: '2026-11-29T08:00:00.123456789Z' } } }]);
+      JobVersion: job.Version, TaskStates: { driver: { State: 'running', StartedAt: '2026-11-29T08:00:00.123456789Z',
+        Events: [{ Type: 'Received', Time: 1764403200000000000 },
+          { Type: 'Driver Failure', DisplayMessage: 'Failed to pull `img`:\u0007 manifest unknown', ExitCode: 0,
+            Time: 1764403205000000000, FailsTask: true },
+          { Type: '<script>', DisplayMessage: 'dropped' }] } } }]);
     if (url.pathname.endsWith('/checks')) return Response.json({});
     return job ? Response.json(job) : new Response(null, { status: 404 });
   });
@@ -404,6 +408,10 @@ test('restart replaces the allocation of a running device, and every change is r
 
   const status = await (await fetch(`${origin}/api/v1/deployments/${nodeId}`, { headers: { Authorization: 'Bearer automation' } })).json();
   assert.equal(status.allocations[0].startedAt, '2026-11-29T08:00:00.123Z');
+  assert.deepEqual(status.allocations[0].events, [
+    { type: 'Received', time: '2025-11-29T08:00:00.000Z' },
+    { type: 'Driver Failure', message: 'Failed to pull `img`: manifest unknown', time: '2025-11-29T08:00:05.000Z', failsTask: true }
+  ], 'events keep their reason, drop control characters and unexpected types');
 
   const list = async query => (await (await fetch(`${origin}/api/v1/events${query}`,
     { headers: { Authorization: 'Bearer automation' } })).json()).events;

@@ -2,7 +2,7 @@ import { accessibilityViolations } from '../accessibility';
 import { expect, test, type Page } from '@playwright/test';
 import { ADMIN, FAKE_NOMAD_URL } from '../environment.mjs';
 import { createAccount, signIn } from '../support';
-import { changeElsewhere, DEVICES, resetCluster, stubUpdates } from './fixture';
+import { changeElsewhere, DEVICES, resetCluster, setScenario, stubUpdates } from './fixture';
 
 const { studio, gateway, control, truck, migrated } = DEVICES;
 const detail = (nodeId: string) => `/devices/${nodeId}`;
@@ -109,6 +109,32 @@ test('a device explains each step to control and shows its Nomad history', async
 	await expect(history.getByRole('row').nth(1)).toContainText('Current');
 });
 
+test('a failed driver says what Nomad reported, with its events and logs one click away', async ({
+	page
+}) => {
+	await setScenario(studio.nodeId, { allocation: 'failed' });
+	await signIn(page, ADMIN, detail(studio.nodeId));
+	await expect(page.getByTestId('device-state')).toHaveText('Failed');
+	const failure = page.getByTestId('failure-reason');
+	await expect(failure).toContainText(
+		'Driver Failure: Failed to start container: exec: "/usr/local/bin/driver": no such file or directory'
+	);
+	await expect(failure.getByRole('link', { name: 'Nomad logs' })).toHaveAttribute(
+		'href',
+		/\/ui\/allocations\/.+\/driver\/logs/
+	);
+	await expect(statusOf(page).getByRole('row', { name: /Allocation/ })).toContainText(
+		'Driver Failure'
+	);
+
+	await failure.getByRole('button', { name: 'Show task events' }).click();
+	await expect(page).toHaveURL(`${detail(studio.nodeId)}?tab=allocations`);
+	const events = page.getByRole('table', { name: 'Allocations' }).locator('.events');
+	await expect(events).toBeVisible();
+	await expect(events).toContainText('Not Restarting');
+	await expect(events).toContainText('Task received by client');
+});
+
 test('an administrator stops and starts a driver, reviewing Nomad’s plan first', async ({
 	page
 }) => {
@@ -173,11 +199,11 @@ test('selected devices are restarted together, each after its own plan', async (
 
 test('an update keeps the previous version and configuration for rollback', async ({ page }) => {
 	await signIn(page, ADMIN, detail(studio.nodeId));
+	// The header's update goes straight to Nomad's plan for that version.
 	await page.getByRole('button', { name: 'Update to 1.4.0' }).click();
 	const dialog = page.getByRole('dialog');
-	await expect(dialog.getByRole('radio', { name: /1\.4\.0/ })).toBeChecked();
-	await dialog.getByRole('button', { name: 'Preview update' }).click();
 	await expect(dialog.getByText('Nomad can place the driver now')).toBeVisible();
+	await expect(dialog.getByRole('radio')).toHaveCount(0);
 	await dialog.getByRole('button', { name: 'Update to 1.4.0' }).click();
 	await expect(page.getByText(/^Update to 1\.4\.0 submitted/)).toBeVisible();
 	const device = page.getByRole('region', { name: 'Details', exact: true });
@@ -192,13 +218,94 @@ test('an update keeps the previous version and configuration for rollback', asyn
 	await expect(device).toContainText('Previous: 1.4.0');
 });
 
+test('a published update is downloaded from the device and then offered', async ({ page }) => {
+	await stubUpdates(page, [
+		{
+			nodeId: control.nodeId,
+			driverId: 'exampleco-meter',
+			version: '1.4.0',
+			availableVersion: '1.5.0'
+		}
+	]);
+	const target = { driverId: 'exampleco-meter', version: '1.5.0' };
+	const operation = {
+		id: crypto.randomUUID(),
+		kind: 'retain',
+		target,
+		startedAt: new Date().toISOString()
+	};
+	let downloaded = false;
+	await page.route('**/api/v1/retained/exampleco-meter/1.5.0', async (route) => {
+		expect(route.request().method()).toBe('PUT');
+		downloaded = true;
+		await route.fulfill({ status: 202, json: { ...operation, state: 'running' } });
+	});
+	await page.route('**/api/v1/operations', (route) =>
+		route.fulfill({
+			json: { operations: downloaded ? [{ ...operation, state: 'succeeded' }] : [] }
+		})
+	);
+	await page.route(/\/api\/v1\/retained$/, async (route) => {
+		const response = await route.fetch();
+		const { releases } = (await response.json()) as { releases: unknown[] };
+		const added = {
+			...target,
+			displayName: 'ExampleCo Meter',
+			origin: 'maintainer',
+			digest: 'sha256:abc'
+		};
+		await route.fulfill({ json: { releases: downloaded ? [...releases, added] : releases } });
+	});
+
+	// The fake manager never really downloads 1.5.0, so its plan is answered here.
+	await page.route(`**/api/v1/deployments/${control.nodeId}/update?dryRun=true`, (route) =>
+		route.fulfill({
+			json: {
+				preview: true,
+				requested: 'running',
+				image: `127.0.0.1:5480/driverhub/meter@sha256:${'c'.repeat(64)}`,
+				currentRevision: 1,
+				schedulable: true,
+				placementFailures: []
+			}
+		})
+	);
+	await signIn(page, ADMIN, '/');
+	await page.getByRole('button', { name: 'Actions for Control room meter' }).click();
+	await page.getByRole('menuitem', { name: 'Update to 1.5.0…' }).click();
+	await expect(page).toHaveURL(new RegExp(`/devices/${control.nodeId}`));
+	await expect(page.getByRole('button', { name: 'Update to 1.5.0' })).toBeVisible();
+	const dialog = page.getByRole('dialog', { name: 'Update Control room meter' });
+	await expect(dialog).toContainText('Version 1.5.0 is published');
+	await expect(dialog.getByRole('radio')).toHaveCount(0);
+	await dialog.getByRole('button', { name: 'Download 1.5.0' }).click();
+	// Once downloaded, the dialog plans the update without a version list.
+	await expect(dialog.getByText('Nomad can place the driver now')).toBeVisible();
+	await expect(dialog.getByRole('definition').first()).toHaveText(/1\.4\.0\s*changes to\s*1\.5\.0/);
+	await expect(dialog.getByRole('button', { name: 'Update to 1.5.0' })).toBeEnabled();
+});
+
+test('the version list stays available from the device details', async ({ page }) => {
+	await signIn(page, ADMIN, detail(studio.nodeId));
+	await page
+		.getByRole('region', { name: 'Details', exact: true })
+		.getByRole('button', { name: 'Change…' })
+		.click();
+	const dialog = page.getByRole('dialog', { name: 'Update Studio 3 meter' });
+	await expect(dialog.getByRole('radio', { name: /1\.4\.0/ })).toBeChecked();
+	await expect(dialog.getByRole('radio')).not.toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'More actions' }).click();
+	await page.getByRole('menuitem', { name: 'Change version…' }).click();
+	await expect(dialog.getByRole('radio', { name: /1\.4\.0/ })).toBeVisible();
+});
+
 test('an update that needs new configuration is refused with the missing fields', async ({
 	page
 }) => {
 	await signIn(page, ADMIN, detail(gateway.nodeId));
 	await page.getByRole('button', { name: 'Update to 2.1.0' }).click();
 	const dialog = page.getByRole('dialog');
-	await dialog.getByRole('button', { name: 'Preview update' }).click();
 	await expect(dialog.getByRole('alert')).toContainText('region is required');
 	await expect(dialog.getByRole('button', { name: /Update to/ })).toHaveCount(0);
 

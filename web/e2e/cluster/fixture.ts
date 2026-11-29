@@ -79,3 +79,15 @@ export async function deleteDeployment(nodeId: string): Promise<void> {
 	);
 	if (!response.ok) throw new Error(`delete failed: ${response.status} ${await response.text()}`);
 }
+
+/** Sets what the fake Nomad reports for a device, such as a failed allocation. */
+export async function setScenario(
+	nodeId: string,
+	scenario: Record<string, unknown>
+): Promise<void> {
+	const response = await fetch(new URL(`/_fake/scenario/driverhub-${nodeId}`, FAKE_NOMAD_URL), {
+		method: 'PUT',
+		body: JSON.stringify(scenario)
+	});
+	if (!response.ok) throw new Error(`Setting the fake Nomad scenario failed: ${response.status}`);
+}

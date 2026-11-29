@@ -326,7 +326,7 @@
 	"update_none_title": "No other version is downloaded",
 	"update_none_body": "This Hub has no other downloaded version of {driver}. Download one in the catalog first.",
 	"update_published_title": "Version {version} is published",
-	"update_published_body": "Download it in the catalog to use it here.",
+	"update_published_body": "An administrator can download it here to update this device.",
 	"update_configuration_note": "The update keeps this device's configuration and node ID.",
 	"update_preview": "Preview update",
 
@@ -1087,7 +1087,7 @@
 	"bulk_skip_running": "Already running.",
 	"bulk_skip_stopped": "Stopped.",
 	"bulk_skip_migration": "Replaces an external driver: start it from its own page.",
-	"bulk_skip_no_update": "No newer version is downloaded.",
+	"bulk_skip_no_update": "The newer version is not downloaded. Update this device from its page, which downloads it first.",
 	"bulk_stop_warning": "Control and monitoring through these drivers stop until they run again. Devices and their configuration are kept.",
 	"bulk_selected": "{count} selected",
 	"bulk_clear": "Clear selection",
@@ -1154,5 +1154,18 @@
 	"catalog_behind": "Behind latest",
 	"catalog_row_actions": "Actions for {name}",
 	"catalog_download_version": "Download {version}",
-	"catalog_open_driver": "Open driver"
+	"catalog_open_driver": "Open driver",
+	"update_published_download_body": "Download it to this Hub, then review the update.",
+	"update_published_downloading": "Downloading {version}… It is selected when the download finishes.",
+	"update_download": "Download {version}",
+	"device_update_to_download": "Update to {version}…",
+	"device_change_version_short": "Change…",
+	"device_failure_title": "The driver failed on {host}",
+	"device_restarting_title": "The driver keeps failing and restarting ({count} restarts)",
+	"device_failure_exit": "(exit code {code})",
+	"device_failure_job_version": "version {version}, job version {job}",
+	"device_failure_no_reason": "Nomad gave no reason for the failure. The task events and Nomad logs may tell more.",
+	"device_failure_events": "Show task events",
+	"allocations_task_events": "Task events ({count})",
+	"allocations_exit_code": "exit code {code}"
 }

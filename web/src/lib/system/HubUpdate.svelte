@@ -42,6 +42,16 @@
 	const visible = $derived(release && (about || data?.ignored !== release.version));
 	const pending = $derived(active(op?.phase));
 	const verified = $derived(op?.phase === 'succeeded' && op.version === data?.installed);
+	/** This page still runs the previous release's frontend, so it has to reload. */
+	const frontend = import.meta.env.VITE_DRIVER_HUB_VERSION as string | undefined;
+	const needsReload = $derived(verified && !!frontend && frontend !== data?.installed);
+	// A verified update needs no notice once this page runs it: forget that this tab started it.
+	$effect(() => {
+		if (verified && !needsReload && reviewed === op?.version) {
+			sessionStorage.removeItem(watchKey);
+			reviewed = '';
+		}
+	});
 	const phases: Record<string, () => string> = {
 		downloading: m.update_pulling,
 		restarting: m.update_restarting,
@@ -98,14 +108,15 @@
 {#if watching && status.error && !pending}
 	<Callout live>{m.update_reconnecting()}</Callout>
 {/if}
-{#if pending || (op && (about || reviewed === op.version) && op.phase !== 'idle' && (op.phase !== 'succeeded' || verified))}
+<!-- Outside About, a finished update is shown only while it needs something: a reload, or attention. -->
+{#if pending || (op && (about || reviewed === op.version) && op.phase !== 'idle' && (op.phase !== 'succeeded' || (verified && (about || needsReload))))}
 	<Callout
 		title={`${phases[op?.phase ?? '']?.() ?? m.update_unavailable()} · ${op?.version}`}
 		tone={op?.phase === 'succeeded' ? 'ok' : pending ? 'info' : 'warn'}
 		live
 	>
 		{#if status.error && pending}{m.update_reconnecting()}{:else if op?.message}{op.message}{/if}
-		{#if verified && import.meta.env.VITE_DRIVER_HUB_VERSION !== data?.installed}
+		{#if needsReload}
 			<Button size="sm" onclick={() => window.location.reload()}>{m.update_reload()}</Button>
 		{/if}
 	</Callout>

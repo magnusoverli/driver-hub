@@ -1,8 +1,13 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
-	import { createQuery } from '@tanstack/svelte-query';
+	import Download from '@lucide/svelte/icons/download';
+	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { getApi } from '#lib/api/context.js';
+	import { Acquisitions } from '#lib/catalog/acquisitions.svelte.js';
+	import { catalogKeys } from '#lib/catalog/queries.js';
+	import { operationsQuery } from '#lib/operations/operations.js';
+	import { capabilitiesQuery } from '#lib/system/queries.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -47,6 +52,11 @@
 		canApply: boolean;
 		/** Update only: change the configuration and keep the current version. */
 		configure?: boolean;
+		/**
+		 * Update only: go straight to the plan for this version, without the version list. A
+		 * published version that is not downloaded yet is downloaded first.
+		 */
+		fixedVersion?: string;
 		/** Reloads the deployment, resolving once the new state is shown. */
 		onReload: () => Promise<unknown>;
 		onApplied: (change: AppliedChange) => void;
@@ -60,12 +70,73 @@
 		published,
 		canApply,
 		configure = false,
+		fixedVersion,
 		onReload,
 		onApplied
 	}: Props = $props();
 
 	const api = getApi();
+	const client = useQueryClient();
 	const formId = $props.id();
+
+	// A newer version that is only published can be downloaded from here, then selected.
+	const offerDownload = $derived(open && action === 'update' && !configure && !!published);
+	const capabilities = createQuery(() => ({ ...capabilitiesQuery(api), enabled: offerDownload }));
+	const background = $derived(capabilities.data?.asyncAcquisition === true);
+	const operations = createQuery(() => ({
+		...operationsQuery(api),
+		enabled: offerDownload && background
+	}));
+	const acquisitions = new Acquisitions({
+		api,
+		client,
+		operations: () => operations.data,
+		background: () => background
+	});
+	/** The version a download was started for, selected once it is on this Hub. */
+	let fetching = $state<string | undefined>();
+	const downloadRunning = $derived(
+		(operations.data ?? []).some(
+			(op) =>
+				op.state === 'running' &&
+				op.kind === 'retain' &&
+				op.target?.driverId === deployment.driverId &&
+				op.target.version === published
+		)
+	);
+	const downloadDone = $derived(
+		(operations.data ?? []).some(
+			(op) =>
+				op.state === 'succeeded' &&
+				op.kind === 'retain' &&
+				op.target?.driverId === deployment.driverId &&
+				op.target.version === fetching
+		)
+	);
+	// The finished download adds a downloaded release, which makes it an update target.
+	$effect(() => {
+		if (downloadDone) void client.invalidateQueries({ queryKey: catalogKeys.retained() });
+	});
+	$effect(() => {
+		const wanted = fetching;
+		if (wanted && targets.some((target) => target.version === wanted)) {
+			untrack(() => {
+				version = wanted;
+				fetching = undefined;
+				acquisitions.clear();
+				if (fixedVersion === wanted && !changeSettings) {
+					step = 'review';
+					void runPreview();
+				}
+			});
+		}
+	});
+
+	function download() {
+		if (!published) return;
+		fetching = published;
+		void acquisitions.start({ driverId: deployment.driverId, version: published });
+	}
 
 	let step = $state<'choose' | 'review'>('review');
 	let version = $state<string | undefined>();
@@ -117,6 +188,8 @@
 	});
 
 	function begin() {
+		fetching = undefined;
+		acquisitions.clear();
 		preview = problem = null;
 		originalStopped = applying = changeSettings = settingsAttempted = false;
 		revision = deployment.revision;
@@ -124,6 +197,15 @@
 			step = 'choose';
 			version = deployment.version;
 			changeSettings = true;
+		} else if (action === 'update' && fixedVersion) {
+			version = fixedVersion;
+			if (targets.some((target) => target.version === fixedVersion)) {
+				step = 'review';
+				void runPreview();
+			} else {
+				// Not downloaded yet: the choose step shows only the download.
+				step = 'choose';
+			}
 		} else if (action === 'update') {
 			step = 'choose';
 			version = (targets.find((target) => target.newer) ?? targets[0])?.version;
@@ -205,7 +287,8 @@
 
 	/** Back to choosing; after a settings refusal, straight to the settings it needs. */
 	function back() {
-		if (problem?.kind === 'settings') {
+		// With a fixed version there is no list to go back to, only its configuration.
+		if (problem?.kind === 'settings' || fixedVersion) {
 			changeSettings = settingsAttempted = true;
 		}
 		step = 'choose';
@@ -259,8 +342,8 @@
 >
 	{#if step === 'choose'}
 		<form id={formId} class="stack" onsubmit={review}>
-			{#if configuring}
-				<!-- Only the configuration changes; the version stays as it is. -->
+			{#if configuring || fixedVersion}
+				<!-- The version is already chosen; only the configuration or a download remains. -->
 			{:else if targets.length}
 				<fieldset class="versions">
 					<legend>{m.update_choose_legend({ driver: deployment.driverId })}</legend>
@@ -283,11 +366,37 @@
 				</Callout>
 			{/if}
 			{#if published && !configuring}
-				<Callout title={m.update_published_title({ version: published })}>
-					{m.update_published_body()}
+				{@const outcome = acquisitions.outcome}
+				<Callout
+					tone={acquisitions.problem || outcome?.tone === 'fail' ? 'fail' : 'info'}
+					title={m.update_published_title({ version: published })}
+				>
+					{#if !canApply}
+						<p>{m.update_published_body()}</p>
+					{:else if acquisitions.problem}
+						<p>{acquisitions.problem}</p>
+					{:else if outcome && outcome.tone !== 'info'}
+						<p>{outcome.title}</p>
+					{:else if downloadRunning || fetching}
+						<p>{m.update_published_downloading({ version: published })}</p>
+					{:else}
+						<p>{m.update_published_download_body()}</p>
+					{/if}
+					{#if canApply}
+						<div>
+							<Button
+								size="sm"
+								icon={Download}
+								busy={acquisitions.submitting || downloadRunning || !!fetching}
+								onclick={download}
+							>
+								{m.update_download({ version: published })}
+							</Button>
+						</div>
+					{/if}
 				</Callout>
 			{/if}
-			{#if targets.length && !configuring}
+			{#if targets.length && !configuring && !fixedVersion}
 				<Checkbox bind:checked={changeSettings} hint={m.update_change_configuration_hint()}>
 					{m.update_change_configuration()}
 				</Checkbox>
@@ -428,13 +537,20 @@
 	{#snippet footer()}
 		{#if step === 'choose'}
 			<Button variant="ghost" onclick={() => (open = false)}>{m.common_cancel()}</Button>
-			<Button variant="primary" type="submit" form={formId} disabled={!version}>
+			<Button
+				variant="primary"
+				type="submit"
+				form={formId}
+				disabled={!version || !(configuring || targets.some((t) => t.version === version))}
+			>
 				{configuring ? m.configure_preview() : m.update_preview()}
 			</Button>
 		{:else}
 			{#if action === 'update'}
 				<Button variant="ghost" class="back" onclick={back}>
-					{problem?.kind === 'settings' ? m.update_fix_configuration() : m.common_back()}
+					{problem?.kind === 'settings' || fixedVersion
+						? m.update_fix_configuration()
+						: m.common_back()}
 				</Button>
 			{/if}
 			<Button variant="ghost" onclick={() => (open = false)}>

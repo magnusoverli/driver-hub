@@ -42,11 +42,16 @@
 	import { eventKeys, eventsQuery } from '#lib/events/queries.js';
 	import StateIndicator from '#lib/ui/StateIndicator.svelte';
 	import { secretReferences } from '#lib/deployments/configuration-form.js';
+	import { failureReason } from '#lib/deployments/failure.js';
+	import { formatTimestamp } from '#lib/time/format.js';
+	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import { detailStatusInput } from '#lib/deployments/status-path.js';
 	import { freshObservations } from '#lib/deployments/observations.svelte.js';
 	import {
+		compareVersions,
 		condition,
 		deviceName,
+		evidenceText,
 		runState,
 		runStateLabel,
 		shortId,
@@ -155,14 +160,38 @@
 	let notice = $state<Notice | null>(null);
 	const visibleNotice = $derived(notice?.nodeId === nodeId ? notice : null);
 
-	function openAction(next: LifecycleAction, options: { configure?: boolean } = {}) {
+	/** Update only: the version the dialog plans directly, without its version list. */
+	let fixedVersion = $state<string | undefined>();
+
+	function openAction(
+		next: LifecycleAction,
+		options: { configure?: boolean; version?: string } = {}
+	) {
 		action = next;
 		configure = options.configure ?? false;
+		fixedVersion = options.version;
 		actionOpen = true;
 	}
 
 	/** The newest downloaded version the device can move to, offered as the main update action. */
 	const newer = $derived(targets.find((target) => target.newer));
+	/**
+	 * The version the header offers to update to: a newer published one that still has to be
+	 * downloaded (the dialog downloads it), or else the newest downloaded one.
+	 */
+	const offered = $derived(
+		published && (!newer || compareVersions(published, newer.version) > 0)
+			? published
+			: newer?.version
+	);
+	// Links such as the device list's "Update to…" open the update dialog right away.
+	let requestedAction = new URL(location.href).searchParams.get('action');
+	$effect(() => {
+		if (requestedAction === 'update' && deployment && retained.data && !updates.isPending) {
+			requestedAction = null;
+			openAction('update', { version: offered });
+		}
+	});
 	const current = $derived<Condition>(
 		deployment ? condition(detailStatusInput(deployment)) : 'unavailable'
 	);
@@ -180,6 +209,14 @@
 		'check-failed': m.device_next_check_failed
 	};
 	const hint = $derived(problemHint[current]);
+	/** The newest allocation: after a failed start or update, the one that failed. */
+	const latest = $derived(deployment?.allocations[0] ?? null);
+	/** What Nomad reported about the failure, if it explains one. */
+	const reason = $derived(failureReason(latest));
+	const failing = $derived(
+		current === 'allocation-failed' ||
+			(current === 'starting' && reason !== null && (latest?.restarts ?? 0) > 0)
+	);
 
 	function refresh() {
 		void queryClient.invalidateQueries({ queryKey: deploymentKeys.list() });
@@ -292,11 +329,11 @@
 			{/if}
 		{/snippet}
 		{#snippet actions()}
-			{#if newer}
-				<Button icon={CircleArrowUp} onclick={() => openAction('update')}>
+			{#if offered}
+				<Button icon={CircleArrowUp} onclick={() => openAction('update', { version: offered })}>
 					{admin
-						? m.device_update_to({ version: newer.version })
-						: m.device_preview_update_to({ version: newer.version })}
+						? m.device_update_to({ version: offered })
+						: m.device_preview_update_to({ version: offered })}
 				</Button>
 			{/if}
 			{#if deployment.requested === 'stopped'}
@@ -419,6 +456,7 @@
 		bind:open={actionOpen}
 		{action}
 		{configure}
+		{fixedVersion}
 		{deployment}
 		{targets}
 		{published}
@@ -438,10 +476,71 @@
 
 	{#snippet overviewPanel()}
 		<div class="overview">
-			{#if hint || imageProblem || beforeStart}
+			{#if hint || failing || imageProblem || beforeStart}
 				<div class="hints">
-					{#if hint}
-						<Callout tone={current === 'unavailable' ? 'warn' : 'fail'}>{hint()}</Callout>
+					{#if failing}
+						<Callout
+							tone="fail"
+							title={current === 'allocation-failed'
+								? m.device_failure_title({ host: latest?.host ?? m.hop_unknown_host() })
+								: m.device_restarting_title({ count: latest?.restarts ?? 0 })}
+							live
+						>
+							<div class="failure" data-testid="failure-reason">
+								{#if reason}
+									<p class="reason">
+										<strong>{reason.type}</strong>{#if reason.message}: {reason.message}{/if}
+										{#if reason.exitCode !== undefined}
+											<span class="exit">{m.device_failure_exit({ code: reason.exitCode })}</span>
+										{/if}
+									</p>
+									<p class="when">
+										{reason.time ? formatTimestamp(reason.time) : ''}
+										{#if latest?.jobVersion !== undefined}
+											· {m.device_failure_job_version({
+												version: deployment.version,
+												job: latest.jobVersion
+											})}
+										{/if}
+									</p>
+								{:else}
+									<p>{m.device_failure_no_reason()}</p>
+								{/if}
+								<div class="failure-actions">
+									{#if deployment.previousVersion}
+										<Button size="sm" icon={Undo2} onclick={() => openAction('rollback')}>
+											{admin
+												? m.action_rollback({ version: deployment.previousVersion })
+												: m.action_preview_rollback({ version: deployment.previousVersion })}
+										</Button>
+									{/if}
+									<Button size="sm" variant="ghost" onclick={() => (tab = 'allocations')}>
+										{m.device_failure_events()}
+									</Button>
+									{#if latest?.logsUrl}
+										<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external operator-configured Nomad UI -->
+										<a class="logs" href={latest.logsUrl} rel="noreferrer" target="_blank">
+											{m.allocations_nomad_logs()}
+											<ExternalLink size={13} aria-hidden="true" />
+										</a>
+									{/if}
+								</div>
+							</div>
+						</Callout>
+					{:else if hint}
+						<Callout tone={current === 'unavailable' ? 'warn' : 'fail'}>
+							<p>{hint()}</p>
+							{#if current === 'check-failed'}
+								<p class="when">{evidenceText(deployment.communicationEvidence)}</p>
+								{#if latest?.logsUrl}
+									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external operator-configured Nomad UI -->
+									<a class="logs" href={latest.logsUrl} rel="noreferrer" target="_blank">
+										{m.allocations_nomad_logs()}
+										<ExternalLink size={13} aria-hidden="true" />
+									</a>
+								{/if}
+							{/if}
+						</Callout>
 					{/if}
 					{#if imageProblem && images.data}
 						<Callout tone="warn" title={m.device_image_problem_title()}>
@@ -527,6 +626,9 @@
 							<dt>{m.facts_version()}</dt>
 							<dd>
 								<span class="mono">{deployment.version}</span>
+								<button type="button" class="inline-action" onclick={() => openAction('update')}>
+									{admin ? m.device_change_version_short() : m.device_preview_change_version()}
+								</button>
 								{#if deployment.previousVersion}
 									<span class="secondary">
 										{m.facts_previous_version({ version: deployment.previousVersion })}
@@ -692,6 +794,59 @@
 		margin-top: var(--space-3);
 		padding-top: var(--space-3);
 		border-top: 1px solid var(--border);
+	}
+
+	.failure {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.reason {
+		color: var(--text);
+		overflow-wrap: anywhere;
+	}
+
+	.exit {
+		margin-left: var(--space-1);
+		color: var(--text-2);
+	}
+
+	.when {
+		color: var(--text-2);
+		font-size: var(--text-sm);
+	}
+
+	.failure-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		margin-top: var(--space-1);
+	}
+
+	.logs {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		font-size: var(--text-sm);
+		font-weight: var(--weight-semibold);
+	}
+
+	.inline-action {
+		margin-left: var(--space-2);
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--accent-text);
+		font: inherit;
+		font-size: var(--text-sm);
+		font-weight: var(--weight-semibold);
+		cursor: pointer;
+	}
+
+	.inline-action:hover {
+		text-decoration: underline;
 	}
 
 	.secondary {

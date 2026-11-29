@@ -86,3 +86,32 @@ test('About can check eligibility before a release exists and explains a blocked
 	await expect(page.getByText('Missing rollback image')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeHidden();
 });
+
+test('a verified update is not announced once the new version runs, but About still reports it', async ({
+	page
+}) => {
+	await page.route('**/api/v1/hub-updates**', (route) =>
+		route.fulfill({
+			json: {
+				installed: 'v0.0.22',
+				updater: 'enabled',
+				managed: true,
+				checked: 1,
+				checkError: false,
+				ignored: '',
+				operation: { phase: 'succeeded', version: 'v0.0.22' },
+				candidate: null
+			}
+		})
+	);
+	// As if this tab had started the update before the manager restarted.
+	await page.addInitScript(() => sessionStorage.setItem(`hub-update:${'admin'}`, 'v0.0.22'));
+	await signIn(page, ADMIN, '/');
+	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+	await expect(page.getByText('Update verified · v0.0.22')).toBeHidden();
+	await page.goto('/about');
+	await expect(page.getByText('Update verified · v0.0.22')).toBeVisible();
+	await page.goto('/');
+	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+	await expect(page.getByText('Update verified · v0.0.22')).toBeHidden();
+});

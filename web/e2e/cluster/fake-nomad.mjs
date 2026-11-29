@@ -27,7 +27,8 @@ const HOSTS = ['nomad-client-1', 'nomad-client-2', 'nomad-client-3'];
  *   ClientStatus: string,
  *   JobVersion: number,
  *   CreateIndex: number,
- *   TaskStates: { driver: { State: string, Restarts: number, StartedAt?: string } }
+ *   ClientDescription?: string,
+ *   TaskStates: { driver: { State: string, Restarts: number, StartedAt?: string, Events?: unknown[] } }
  * }} Allocation
  * @typedef {{
  *   ID: string,
@@ -152,14 +153,44 @@ export class FakeNomad {
 		return (record?.allocations ?? []).map((allocation) => {
 			if (allocation !== latest || allocation.DesiredStatus !== 'run') return allocation;
 			const { State, Restarts, StartedAt } = allocation.TaskStates.driver;
+			const failed = scenario.allocation === 'failed';
+			const started = Date.parse(StartedAt ?? '') || Date.now();
+			// Task events as Nomad reports them, with times in Unix nanoseconds.
+			const event = (
+				/** @type {number} */ seconds,
+				/** @type {Record<string, unknown>} */ fields
+			) => ({
+				Time: (started + seconds * 1000) * 1e6,
+				...fields
+			});
 			return {
 				...allocation,
 				ClientStatus: scenario.allocation ?? allocation.ClientStatus,
+				...(failed && { ClientDescription: 'Failed tasks' }),
 				TaskStates: {
 					driver: {
 						StartedAt,
-						State: scenario.allocation === 'pending' ? 'pending' : State,
-						Restarts: scenario.restarts ?? Restarts
+						State: scenario.allocation === 'pending' ? 'pending' : failed ? 'dead' : State,
+						Restarts: scenario.restarts ?? Restarts,
+						Events: [
+							event(0, { Type: 'Received', DisplayMessage: 'Task received by client' }),
+							event(1, { Type: 'Task Setup', DisplayMessage: 'Building Task Directory' }),
+							...(failed
+								? [
+										event(2, {
+											Type: 'Driver Failure',
+											DisplayMessage:
+												'Failed to start container: exec: "/usr/local/bin/driver": no such file or directory',
+											FailsTask: true
+										}),
+										event(3, {
+											Type: 'Not Restarting',
+											DisplayMessage: 'Error was unrecoverable',
+											FailsTask: true
+										})
+									]
+								: [event(2, { Type: 'Started', DisplayMessage: 'Task started by client' })])
+						]
 					}
 				}
 			};
