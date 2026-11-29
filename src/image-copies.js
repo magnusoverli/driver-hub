@@ -45,6 +45,7 @@ async function download(url, file, digest, size, request) {
 // Copies of Hub's verified images, kept by the image service on a Nomad client. Each image is
 // fetched whole into a staging directory and published by one rename, like the manager's store.
 async function olderThan(path, milliseconds) {
+  if (milliseconds === 0) return true;
   const info = await stat(path).catch(() => null);
   return !info || Date.now() - info.mtimeMs > milliseconds;
 }

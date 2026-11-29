@@ -71,9 +71,11 @@
 	const recent = $derived((events.data ?? []).slice(0, RECENT_EVENTS));
 
 	const devices = resolve('/(app)/devices');
-	const tiles = $derived<{ filter: DeploymentFilter; label: string; tone?: 'fail' | 'accent' }[]>([
+	const tiles = $derived<
+		{ filter: DeploymentFilter; label: string; tone?: 'ok' | 'fail' | 'accent' }[]
+	>([
 		{ filter: 'all', label: m.dashboard_tile_devices() },
-		{ filter: 'running', label: m.devices_filter_running() },
+		{ filter: 'running', label: m.devices_filter_running(), tone: 'ok' },
 		{ filter: 'stopped', label: m.devices_filter_stopped() },
 		{
 			filter: 'attention',

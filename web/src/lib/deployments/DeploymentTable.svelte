@@ -137,7 +137,9 @@
 				</td>
 				<td>
 					<div class="driver">
-						<span class="driver-line"><span class="mono">{row.driverId}</span> {row.version}</span>
+						<span class="driver-line mono">
+							{row.driverId} <span class="version">{row.version}</span>
+						</span>
 						{#if update}
 							<Badge tone={update.retained ? 'accent' : 'neutral'}>
 								{update.retained
@@ -163,13 +165,15 @@
 				</td>
 				{#if showInventory}
 					<td data-column="inventory">
-						<StateIndicator
-							tone={inventoryTone[inventory]}
-							label={inventoryStateLabel(inventory)}
-						/>
-						{#if row.approvalEvidence?.device?.stateName}<span>
-								{row.approvalEvidence.device.stateName}
-							</span>{/if}
+						<div class="stacked">
+							<StateIndicator
+								tone={inventoryTone[inventory]}
+								label={inventoryStateLabel(inventory)}
+							/>
+							{#if row.approvalEvidence?.device?.stateName}
+								<span class="sub">{row.approvalEvidence.device.stateName}</span>
+							{/if}
+						</div>
 					</td>
 				{/if}
 				{#if !compact}
@@ -314,12 +318,20 @@
 		white-space: nowrap;
 	}
 
-	.client {
+	.client,
+	.stacked {
 		display: flex;
 		flex-direction: column;
+		align-items: flex-start;
 		gap: 2px;
 	}
 
+	.version {
+		color: var(--text-2);
+	}
+
+	/* Facts under a state, such as uptime or VideoIPath's own state name, recede behind it. */
+	.sub,
 	.uptime {
 		color: var(--text-3);
 		font-size: var(--text-xs);

@@ -57,7 +57,7 @@ The top bar's site-health indicator, the Dashboard's **Environment** panel, **En
 
 ## Design
 
-The "Slate" direction: cool neutrals, teal accent, soft card surfaces, Hanken Grotesk with DM Mono for identifiers, light and dark themes from one set of `light-dark()` tokens. Status uses blue for verified and orange for failed (they differ in lightness, not only hue) and always pairs colour with shape and text. Devices report three independent states: whether Nomad runs the driver, what its control check reports, and VideoIPath Inventory membership. Each has its own evidence and expiry time; none implies another.
+The "Slate" direction: cool neutrals, teal accent, soft card surfaces, Hanken Grotesk with DM Mono for identifiers, light and dark themes from one set of `light-dark()` tokens. Status colours run on one scale from red to green, the same everywhere: red for failed (a square), orange for unknown or degraded (a dashed ring), yellow for in progress (a ring), green for healthy (a filled dot), grey for inactive. Every tone keeps 4.5:1 contrast in both themes, and colour always comes with shape and text. Teal is reserved for actions and selection, never for status. Devices report three independent states: whether Nomad runs the driver, what its control check reports, and VideoIPath Inventory membership. Each has its own evidence and expiry time; none implies another.
 
 Pages are built for operating a fleet: every page is a resource list or one resource's page, and both are assembled from the same parts in `src/lib/ui`, so a new page looks and behaves like the others:
 

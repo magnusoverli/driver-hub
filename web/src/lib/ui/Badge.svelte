@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export type Tone = 'neutral' | 'accent' | 'ok' | 'fail' | 'warn';
+	export type Tone = 'neutral' | 'accent' | 'ok' | 'progress' | 'fail' | 'warn';
 </script>
 
 <script lang="ts">
@@ -36,6 +36,11 @@
 	[data-tone='ok'] {
 		background: var(--ok-soft);
 		color: var(--ok);
+	}
+
+	[data-tone='progress'] {
+		background: var(--progress-soft);
+		color: var(--progress);
 	}
 
 	[data-tone='fail'] {

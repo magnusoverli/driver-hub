@@ -84,13 +84,18 @@
 		background: var(--warn-soft);
 	}
 
+	/* In progress is a ring: on its way to the filled dot of a healthy state. */
 	[data-tone='progress'] {
-		color: var(--text);
+		color: var(--progress);
 	}
 
 	[data-tone='progress'] .dot {
-		box-shadow: inset 0 0 0 1.5px var(--ok);
+		box-shadow: inset 0 0 0 1.5px var(--progress);
 		background: transparent;
+	}
+
+	[data-tone='progress'][data-variant='pill'] {
+		background: var(--progress-soft);
 	}
 
 	[data-tone='muted'] {
