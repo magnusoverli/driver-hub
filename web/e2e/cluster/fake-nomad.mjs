@@ -8,6 +8,8 @@ import { createServer } from 'node:http';
 import { text } from 'node:stream/consumers';
 
 const HOSTS = ['nomad-client-1', 'nomad-client-2', 'nomad-client-3'];
+/** @param {string} name */
+const nodeIdOf = (name) => `node-${name.split('-').at(-1)}`;
 
 /**
  * The parts of a Nomad job the manager reads back.
@@ -284,6 +286,42 @@ async function handle(nomad, request, response) {
 	if (scenario && method === 'PUT') {
 		nomad.setScenario(scenario[1], /** @type {Scenario} */ (await json(request)));
 		return send(response, 200, {});
+	}
+
+	// The clients allocations are placed on, all ready in the default datacenter.
+	if (path === '/v1/nodes' && method === 'GET') {
+		return send(
+			response,
+			200,
+			HOSTS.map((name, index) => ({
+				ID: nodeIdOf(name),
+				Name: name,
+				Datacenter: 'dc1',
+				Status: 'ready',
+				SchedulingEligibility: 'eligible',
+				Drain: false,
+				Version: '1.9.3',
+				Address: `10.0.0.${index + 11}`
+			}))
+		);
+	}
+	// Allocation stubs across the namespace, filtered by job ID prefix as Nomad does.
+	if (path === '/v1/allocations' && method === 'GET') {
+		const prefix = url.searchParams.get('prefix') ?? '';
+		const stubs = [...nomad.jobs.keys()]
+			.filter((id) => id.startsWith(prefix))
+			.flatMap((id) =>
+				nomad.allocations(id).map(({ ID, NodeName, DesiredStatus, ClientStatus, JobVersion }) => ({
+					ID,
+					JobID: id,
+					NodeID: nodeIdOf(NodeName),
+					NodeName,
+					DesiredStatus,
+					ClientStatus,
+					JobVersion
+				}))
+			);
+		return send(response, 200, stubs);
 	}
 
 	// Nomad answers with a JSON-encoded string, sent here as raw text.

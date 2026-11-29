@@ -28,13 +28,17 @@
 	import {
 		imageDistributionQuery,
 		nomadConnectionQuery,
+		nomadClientsQuery,
 		systemKeys,
-		type ImageDistribution
+		type ImageDistribution,
+		type NomadClient
 	} from '#lib/system/queries.js';
 	import DetailSection from '#lib/ui/DetailSection.svelte';
 	import DetailTabs from '#lib/ui/DetailTabs.svelte';
 	import Facts from '#lib/ui/Facts.svelte';
+	import ListToolbar from '#lib/ui/ListToolbar.svelte';
 	import StateIndicator from '#lib/ui/StateIndicator.svelte';
+	import Table from '#lib/ui/Table.svelte';
 	import StatusStrip, { type StatusCell } from '#lib/ui/StatusStrip.svelte';
 	import type { IndicatorTone } from '#lib/ui/indicator.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -160,6 +164,70 @@
 				return { tone: 'neutral', label: m.readiness_checking() };
 		}
 	});
+	const clients = createQuery(() => nomadClientsQuery(api));
+	const clientList = $derived(clients.data?.clients ?? []);
+	// Clients in the datacenters Hub places drivers in, and those that can take one now.
+	const hubClients = $derived(clientList.filter((client) => client.inDatacenters));
+	const usable = $derived(
+		hubClients.filter((client) => client.status === 'ready' && client.eligible && !client.draining)
+	);
+	const unusable = $derived(hubClients.length - usable.length);
+	let clientSearch = $state('');
+	const CLIENT_FILTERS = ['all', 'usable', 'unusable'] as const;
+	type ClientFilter = (typeof CLIENT_FILTERS)[number];
+	let clientFilter = $state<ClientFilter>('all');
+	const isUsable = (client: NomadClient) =>
+		client.status === 'ready' && client.eligible && !client.draining;
+	const matchesClient = (client: NomadClient, value: ClientFilter) =>
+		value === 'all' || (value === 'usable') === isUsable(client);
+	const visibleClients = $derived(
+		clientList.filter(
+			(client) =>
+				matchesClient(client, clientFilter) &&
+				[client.name, client.datacenter].some((text) =>
+					text.toLocaleLowerCase().includes(clientSearch.trim().toLocaleLowerCase())
+				)
+		)
+	);
+	const clientFilters = $derived(
+		CLIENT_FILTERS.map((value) => ({
+			value,
+			label:
+				value === 'all'
+					? m.activity_filter_all()
+					: value === 'usable'
+						? m.nomad_clients_filter_usable()
+						: m.nomad_clients_filter_unusable(),
+			count: clientList.filter((client) => matchesClient(client, value)).length
+		}))
+	);
+	const clientTone: Record<NomadClient['status'], IndicatorTone> = {
+		ready: 'ok',
+		initializing: 'progress',
+		down: 'fail',
+		disconnected: 'warn',
+		unknown: 'warn'
+	};
+	const clientStatus: Record<NomadClient['status'], () => string> = {
+		ready: m.nomad_client_ready,
+		initializing: m.nomad_client_initializing,
+		down: m.nomad_client_down,
+		disconnected: m.nomad_client_disconnected,
+		unknown: m.state_unknown
+	};
+	const imageServiceLabel: Record<string, () => string> = {
+		running: m.nomad_client_image_running,
+		pending: m.nomad_client_image_pending,
+		failed: m.nomad_client_image_failed,
+		lost: m.nomad_client_image_lost
+	};
+	const imageServiceTone: Record<string, IndicatorTone> = {
+		running: 'ok',
+		pending: 'progress',
+		failed: 'fail',
+		lost: 'fail'
+	};
+
 	const cells = $derived<StatusCell[]>([
 		{
 			id: 'connection',
@@ -170,6 +238,17 @@
 			explanation: m.nomad_current_note()
 		},
 		{
+			id: 'clients',
+			label: m.nomad_clients_title(),
+			tone: !clientList.length ? 'muted' : usable.length === hubClients.length ? 'ok' : 'warn',
+			state: clients.data?.reason
+				? m.nomad_clients_no_access_short()
+				: clientList.length
+					? m.nomad_clients_ready({ ready: usable.length, total: hubClients.length })
+					: '—',
+			sub: unusable ? m.nomad_clients_unusable({ count: unusable }) : undefined
+		},
+		{
 			id: 'images',
 			label: m.images_title(),
 			tone: images.data ? imageTone[images.data.state] : images.error ? 'fail' : 'neutral',
@@ -178,19 +257,10 @@
 				: images.error
 					? m.nomad_state_error()
 					: m.readiness_checking(),
-			explanation: m.images_note()
-		},
-		{
-			id: 'clients',
-			label: m.images_clients(),
-			tone: !images.data?.running
-				? 'muted'
-				: images.data.upToDate === images.data.running
-					? 'ok'
-					: 'progress',
-			state: images.data?.running
+			sub: images.data?.running
 				? m.images_clients_value({ upToDate: images.data.upToDate, running: images.data.running })
-				: '—'
+				: undefined,
+			explanation: m.images_note()
 		},
 		{
 			id: 'stored',
@@ -268,6 +338,12 @@
 	bind:value={tab}
 	tabs={[
 		{ value: 'overview', label: m.device_tab_overview(), panel: overviewPanel },
+		{
+			value: 'clients',
+			label: m.nomad_clients_title(),
+			count: clients.data?.reason ? undefined : clientList.length,
+			panel: clientsPanel
+		},
 		...(admin
 			? [
 					{
@@ -330,6 +406,89 @@
 			</DetailSection>
 		</div>
 	</div>
+{/snippet}
+
+{#snippet clientsPanel()}
+	{#if clients.error}
+		<p class="panel muted">{clients.error.message}</p>
+	{:else if !clients.data}
+		<Loading label={m.readiness_checking()} />
+	{:else if clients.data.reason === 'access_denied'}
+		<p class="panel muted">{m.nomad_clients_no_access()}</p>
+	{:else}
+		<ListToolbar
+			searchLabel={m.nomad_clients_search()}
+			searchPlaceholder={m.nomad_clients_search()}
+			bind:search={clientSearch}
+			filterLabel={m.nomad_clients_filter_label()}
+			filters={clientFilters}
+			bind:filter={clientFilter}
+		>
+			{#snippet end()}
+				<span>{m.list_count({ shown: visibleClients.length, total: clientList.length })}</span>
+			{/snippet}
+		</ListToolbar>
+		{#if visibleClients.length}
+			<Table label={m.nomad_clients_title()}>
+				<thead>
+					<tr>
+						<th scope="col">{m.nomad_client_name()}</th>
+						<th scope="col">{m.nomad_client_datacenter()}</th>
+						<th scope="col">{m.nomad_client_status()}</th>
+						<th scope="col">{m.nomad_client_scheduling()}</th>
+						<th scope="col" class="numeric">{m.nav_devices()}</th>
+						<th scope="col">{m.images_title()}</th>
+						<th scope="col">{m.nomad_client_version()}</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each visibleClients as client (client.id)}
+						<tr data-client={client.name}>
+							<td>
+								<span class="mono strong">{client.name}</span>
+								{#if !client.inDatacenters}
+									<span class="secondary">{m.nomad_client_outside()}</span>
+								{/if}
+							</td>
+							<td class="mono">{client.datacenter || '—'}</td>
+							<td>
+								<StateIndicator
+									variant="pill"
+									tone={clientTone[client.status]}
+									label={clientStatus[client.status]()}
+								/>
+							</td>
+							<td>
+								{#if client.draining}
+									<StateIndicator tone="warn" label={m.nomad_client_draining()} />
+								{:else if client.eligible}
+									<StateIndicator tone="ok" label={m.nomad_client_eligible()} />
+								{:else}
+									<StateIndicator tone="muted" label={m.nomad_client_ineligible()} />
+								{/if}
+							</td>
+							<td class="numeric mono">{client.devices || '—'}</td>
+							<td>
+								{#if client.imageService}
+									<StateIndicator
+										tone={imageServiceTone[client.imageService] ?? 'warn'}
+										label={imageServiceLabel[client.imageService]?.() ?? m.state_unknown()}
+									/>
+								{:else}
+									<span class="secondary">—</span>
+								{/if}
+							</td>
+							<td class="mono">{client.version || '—'}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</Table>
+		{:else}
+			<p class="panel muted">
+				{clientList.length ? m.nomad_clients_no_match() : m.nomad_clients_none()}
+			</p>
+		{/if}
+	{/if}
 {/snippet}
 
 {#snippet configurationPanel()}
@@ -481,5 +640,20 @@
 
 	.panel {
 		padding: var(--space-4);
+	}
+
+	.strong {
+		font-weight: var(--weight-semibold);
+	}
+
+	.secondary {
+		display: block;
+		color: var(--text-3);
+		font-size: var(--text-sm);
+	}
+
+	.numeric {
+		font-variant-numeric: tabular-nums;
+		text-align: right;
 	}
 </style>

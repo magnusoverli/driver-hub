@@ -168,7 +168,10 @@ test('an administrator stops, starts and restarts a driver after a one-line conf
 	const events = page.getByRole('table', { name: 'Device changes' }).getByRole('row');
 	await expect(events.nth(1)).toContainText('Restart');
 	await expect(events.nth(1)).toContainText(ADMIN.username);
-	await expect(events.nth(1)).toContainText('Submitted');
+	// Hub checked the result in Nomad: the restarted allocation runs.
+	await expect(events.nth(1).locator('[data-column="result"]')).toContainText(
+		/Applied\s*on nomad-client-\d/
+	);
 	await expect(events.nth(2)).toContainText('Start');
 	await expect(events.nth(3)).toContainText('Stop');
 });

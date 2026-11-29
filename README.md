@@ -82,8 +82,8 @@ Every page is either a list or one resource's page, and they all work the same w
 | **Devices** | One row per device with its **State** (Running, Starting, Failed, Stopped, Unknown), **Control check**, **VideoIPath** status (when an Inventory reader is configured), Nomad client and uptime. Select devices to **Start**, **Stop**, **Restart** or **Update to latest** together; each row's menu does the same for one device. |
 | **Device page** | State, driver, version and node ID in the header, with **Start** or **Restart** and **Stop**, **Update to**, and a menu with **Edit configuration**, version change, rollback, rename, **Duplicate** and delete. The status strip shows what Hub asked Nomad for, the allocation, the control check and VideoIPath, each with when Hub last saw it. Tabs: **Overview**, **Allocations** (Nomad task events and log links), **Events**, **Scheduler evaluations** and **Versions**. |
 | **Drivers** | One row per driver with its latest version, availability, devices using it and devices **behind latest**. A driver's page has a summary strip, **Overview** (what the driver needs, how it connects and whether Hub can monitor it), **Versions** and **Devices**; each version has its own page with **Overview**, **Inputs** and **Devices**. Imports and source builds are under **Add custom driver**. |
-| **Activity** | **Device changes**: every start, stop, restart, update, rollback, rename, creation and deletion made through Hub, with who made it and the result. **Downloads and builds**: background acquisitions and their outcome. Both can be searched and filtered to the ones that need attention. |
-| **Nomad** | The connection, image distribution and its clients in the status strip and **Overview**; administrators change the connection, the Hub download address and Nomad job options under **Configuration**. |
+| **Activity** | **Device changes**: every start, stop, restart, update, rollback, rename, creation and deletion made through Hub, with who made it and what became of it. Hub checks each accepted change in Nomad: **In progress** until that job version runs, then **Applied** (with the client), **Failed** (with Nomad's reason, or when it was not running 30 minutes later) or **Superseded** by a newer change. **Downloads and builds**: background acquisitions and their outcome. Both can be searched and filtered to what is in progress or needs attention. |
+| **Nomad** | The connection, usable clients and image distribution in the status strip and **Overview**. **Clients** lists every Nomad client with its status, scheduling eligibility, the Hub drivers on it and its image service (this needs node read access for Hub's token). Administrators change the connection, the Hub download address and Nomad job options under **Configuration**. |
 | **VideoIPath** | The driver endpoint and whether it answers, the driver token pool, the Inventory reader and how many devices VideoIPath lists. Administrators manage the **Token pool** and the **Configuration**. |
 | **Administration** | **Users** and **API tokens** (lists with search and role filters), **Settings** (source builds, request timings and the manager's read-only startup settings) and **About**. |
 
@@ -108,7 +108,7 @@ Administrators can supply referenced secrets on the stopped device's **Overview*
 
 | Investigate placement | Follow device changes |
 | --- | --- |
-| ![Scheduler evaluations for a device Nomad cannot place, with the constraints and resources that ruled out clients](docs/screenshots/evaluations.png) | ![Activity listing device changes across the site, with search, a filter for problems, who made each and its result](docs/screenshots/activity.png) |
+| ![Scheduler evaluations for a device Nomad cannot place, with the constraints and resources that ruled out clients](docs/screenshots/evaluations.png) | ![Activity listing device changes across the site, with who made each and what became of it in Nomad: applied, in progress or superseded](docs/screenshots/activity.png) |
 
 | Find a driver | Know what it needs |
 | --- | --- |
@@ -120,7 +120,7 @@ Administrators can supply referenced secrets on the stopped device's **Overview*
 
 | Check the cluster | Connect VideoIPath |
 | --- | --- |
-| ![Nomad page with the connection, image distribution and clients in its status strip](docs/screenshots/nomad.png) | ![VideoIPath page with the endpoint, token pool and Inventory reader in its status strip](docs/screenshots/videoipath.png) |
+| ![Nomad page listing its clients with their status, scheduling eligibility, Hub drivers and image service](docs/screenshots/nomad.png) | ![VideoIPath page with the endpoint, token pool and Inventory reader in its status strip](docs/screenshots/videoipath.png) |
 
 Also pictured: [a failing device in dark mode](docs/screenshots/device-dark.png) · [the Dashboard on a narrow screen](docs/screenshots/mobile.png) · [downloads and builds](docs/screenshots/downloads.png). Use <kbd>Ctrl</kbd> + <kbd>K</kbd> to jump to a page, release or device.
 

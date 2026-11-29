@@ -11,7 +11,7 @@ import { fingerprint, uuidPattern } from './request-key.js';
 import { selectProfile, validateNodeId } from './deployment-inputs.js';
 import { normalizeLabel } from './labels.js';
 import { isObject } from './settings.js';
-import { backupImageClient, IMAGE_HOST } from './image-distribution.js';
+import { backupImageClient, IMAGE_HOST, IMAGE_JOB } from './image-distribution.js';
 
 const managed = job => job?.Meta?.managed_by === 'driver-hub';
 const running = job => !job.Stop && job.TaskGroups[0].Count === 1;
@@ -49,6 +49,15 @@ function isoTime(value) {
 }
 
 const eventType = /^[A-Za-z][A-Za-z -]{0,47}$/;
+// Nomad matches job datacenters as globs, where * stands for any run of characters.
+function datacenterMatches(patterns, datacenter) {
+  if (typeof datacenter !== 'string') return false;
+  return (patterns ?? ['*']).some(pattern => new RegExp(`^${pattern.split('*').map(part =>
+    part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(datacenter));
+}
+
+// A Nomad client name, kept with a change's result as where it runs.
+const hostPattern = /^[A-Za-z0-9][\w.-]{0,99}$/;
 
 // Nomad's explanation of a task event, as its UI shows it: one line, bounded, without control characters.
 function eventText(value) {
@@ -496,6 +505,67 @@ export class Deployments {
       rollout.Namespace !== this.nomad.namespace) return null;
     expect(typeof rollout.Status === 'string' && typeof rollout.ID === 'string', 'Invalid Nomad rollout', 502);
     return { id: rollout.ID, jobVersion: rollout.JobVersion, status: rollout.Status };
+  }
+
+  // What became of a change Nomad accepted, from the job version it created: `applied` once that
+  // version runs (or, for a stop, once nothing older still runs), `failed` when its allocation
+  // failed, `superseded` when a newer change replaced it first. Null while there is no answer
+  // yet, including when Nomad's reply is not what Hub expects.
+  async verify({ nodeId, revision }) {
+    const id = jobId(nodeId);
+    const history = await this.nomad.call(`job/${id}/versions`, { allowMissing: true });
+    if (history === null) return { state: 'superseded', detail: 'job_missing' };
+    const versions = Array.isArray(history?.Versions) ? history.Versions.filter(isObject) : null;
+    if (!versions) return null;
+    const newer = versions.some(v => Number.isSafeInteger(v.JobModifyIndex) && v.JobModifyIndex > revision);
+    const version = versions.find(v => v.JobModifyIndex === revision);
+    // Nomad keeps only recent versions; one this old was replaced before it could be checked.
+    if (!version || !Number.isSafeInteger(version.Version)) return newer ? { state: 'superseded' } : null;
+    const allocations = (await this.nomad.allocations(id)).filter(isObject);
+    const runs = !version.Stop && (version.TaskGroups?.[0]?.Count ?? 0) > 0;
+    if (!runs) {
+      const active = allocations.some(a => a.DesiredStatus === 'run' && ['running', 'pending'].includes(a.ClientStatus) &&
+        Number.isSafeInteger(a.JobVersion) && a.JobVersion <= version.Version);
+      if (!active) return { state: 'applied' };
+      return newer ? { state: 'superseded' } : null;
+    }
+    const own = allocations.filter(a => a.JobVersion === version.Version);
+    const running = own.find(a => a.ClientStatus === 'running');
+    if (running) return { state: 'applied', ...(hostPattern.test(running.NodeName ?? '') && { detail: running.NodeName }) };
+    const failed = own.find(a => ['failed', 'lost'].includes(a.ClientStatus));
+    if (failed) {
+      const reason = taskEvents(failed).findLast(e => e.failsTask)?.type ?? failed.ClientStatus;
+      return { state: 'failed', detail: reason };
+    }
+    // It ran, then a newer change replaced it: that change still took effect.
+    const ran = own.find(a => isoTime(a.TaskStates?.driver?.StartedAt));
+    if (ran) return { state: 'applied', ...(hostPattern.test(ran.NodeName ?? '') && { detail: ran.NodeName }) };
+    return newer ? { state: 'superseded' } : null;
+  }
+
+  // The Nomad clients Hub's drivers can run on: their state, how many Hub drivers each runs and
+  // whether Hub's image service runs there. Reports access_denied when the token cannot read nodes.
+  async clients() {
+    let nodes;
+    try { nodes = await this.nomad.nodes(); } catch (error) {
+      if (error.code === 'nomad_access_denied') return { clients: [], reason: 'access_denied' };
+      throw error;
+    }
+    const allocations = (await this.nomad.hubAllocations()).filter(a => isObject(a) && a.DesiredStatus === 'run' && !a.NextAllocation);
+    const text = (value, fallback = null) => typeof value === 'string' && value.length <= 200 ? value : fallback;
+    const clients = nodes.filter(n => isObject(n) && text(n.ID) && text(n.Name)).map(node => {
+      const here = allocations.filter(a => a.NodeID === node.ID || (!a.NodeID && a.NodeName === node.Name));
+      const image = here.find(a => a.JobID === IMAGE_JOB);
+      return {
+        id: node.ID, name: node.Name, datacenter: text(node.Datacenter, ''),
+        status: ['initializing', 'ready', 'down', 'disconnected'].includes(node.Status) ? node.Status : 'unknown',
+        eligible: node.SchedulingEligibility === 'eligible', draining: node.Drain === true,
+        version: text(node.Version, ''), inDatacenters: datacenterMatches(this.datacenters, node.Datacenter),
+        devices: here.filter(a => a.JobID !== IMAGE_JOB && a.ClientStatus === 'running').length,
+        imageService: image ? (['running', 'pending', 'failed', 'lost'].includes(image.ClientStatus) ? image.ClientStatus : 'pending') : null
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    return { clients };
   }
 
   async history(nodeId) {

@@ -72,11 +72,39 @@ function eventsQuery(searchParams) {
   return { nodeId, max: limit === null ? 200 : Number(limit) };
 }
 
+// How many open changes one read checks, and how long a change may take before it counts as failed.
+const SETTLE_BATCH = 20;
+const SETTLE_DEADLINE_MS = 30 * 60_000;
+
+// Checks changes Nomad accepted against what it now runs, and saves the ones that settled. Runs
+// when someone reads the events; a change Nomad cannot answer for yet is checked on a later read.
+export async function settleEvents(events, deployments, now = Date.now()) {
+  if (!events || !deployments?.nomad?.address) return;
+  const open = events.unsettled().slice(-SETTLE_BATCH);
+  const results = {};
+  await Promise.all(open.map(async event => {
+    try {
+      const result = await deployments.verify(event);
+      if (result) results[event.id] = result;
+      else if (now - Date.parse(event.at) > SETTLE_DEADLINE_MS) results[event.id] = { state: 'failed', detail: 'timeout' };
+    } catch { /* Nomad did not answer; the next read tries again. */ }
+  }));
+  if (Object.keys(results).length) await events.settle(results);
+}
+
+// An accepted change without a saved result is still pending.
+function eventView(event) {
+  return event.revision !== undefined && !event.result ? { ...event, result: { state: 'pending' } } : event;
+}
+
 // Records a lifecycle change in the audit trail. Recording never changes the response.
 async function audit(request, events, entry, run) {
   const record = async (outcome, result, code) => {
     const nodeId = entry.nodeId ?? result?.nodeId;
-    try { await events?.record({ ...entry, nodeId, outcome, actor: request.actor ?? { kind: 'local' }, code }); }
+    try {
+      await events?.record({ ...entry, nodeId, outcome, actor: request.actor ?? { kind: 'local' }, code,
+        revision: result?.revision });
+    }
     catch (error) { console.error('Driver Hub could not record a deployment event:', error?.code ?? error?.name ?? 'unknown'); }
   };
   let result;
@@ -205,6 +233,11 @@ async function route(request, catalog, store, services, access, coordinator) {
     return coordinator.read('images', () => services.distribution?.status() ??
       Promise.resolve({ state: 'not_configured', running: 0, upToDate: 0, images: 0, source: null, problems: [] }));
   }
+  if (pathname === '/api/v1/integrations/nomad/clients') {
+    expect(request.method === 'GET', 'Expected GET', 405);
+    if (!deployments?.nomad.address) return { clients: [] };
+    return coordinator.read('clients', () => deployments.clients());
+  }
   if (pathname === '/api/v1/integrations/nomad') {
     expect(request.method === 'GET', 'Expected GET', 405);
     return deployments ? coordinator.read('connection', () => deployments.nomad.connection()) : { state: 'not_configured', namespace: 'default' };
@@ -239,7 +272,9 @@ async function route(request, catalog, store, services, access, coordinator) {
   }
   if (pathname === '/api/v1/events') {
     expect(request.method === 'GET', 'Expected GET', 405);
-    return { events: events ? events.list(eventsQuery(searchParams)) : [] };
+    const query = eventsQuery(searchParams);
+    if (events) await coordinator.read('settle-events', () => settleEvents(events, deployments).then(() => []));
+    return { events: events ? events.list(query).map(eventView) : [] };
   }
   if (pathname === '/api/v1/deployments') {
     expect(deployments, 'Deployments are not configured', 503);

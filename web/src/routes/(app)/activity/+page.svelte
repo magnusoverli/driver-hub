@@ -26,7 +26,7 @@
 	import { deploymentKeys } from '#lib/deployments/queries.js';
 	import { deviceName } from '#lib/deployments/view.js';
 	import EventsTable from '#lib/events/EventsTable.svelte';
-	import { eventActionLabel, eventActor } from '#lib/events/labels.js';
+	import { eventActionLabel, eventActor, eventNeedsAttention } from '#lib/events/labels.js';
 	import type { DeploymentEvent } from '#lib/events/queries.js';
 	import { eventsQuery } from '#lib/events/queries.js';
 	import { unwrap } from '#lib/api/client.js';
@@ -55,14 +55,14 @@
 		new Map((directory.data ?? []).map((device) => [device.nodeId, deviceName(device)]))
 	);
 
-	const CHANGE_FILTERS = ['all', 'problems'] as const;
+	const CHANGE_FILTERS = ['all', 'pending', 'problems'] as const;
 	type ChangeFilter = (typeof CHANGE_FILTERS)[number];
 	let changeSearch = $state('');
 	let changeFilter = $state<ChangeFilter>('all');
 	const allEvents = $derived(events.data ?? []);
-	const isProblem = (event: DeploymentEvent) => event.outcome !== 'succeeded';
 	const matchesChange = (event: DeploymentEvent, value: ChangeFilter) =>
-		value === 'all' || isProblem(event);
+		value === 'all' ||
+		(value === 'pending' ? event.result?.state === 'pending' : eventNeedsAttention(event));
 	const matchesChangeSearch = (event: DeploymentEvent) => {
 		const needle = changeSearch.trim().toLocaleLowerCase();
 		if (!needle) return true;
@@ -80,7 +80,12 @@
 	const changeFilters = $derived(
 		CHANGE_FILTERS.map((value) => ({
 			value,
-			label: value === 'all' ? m.activity_filter_all() : m.activity_filter_problems(),
+			label:
+				value === 'all'
+					? m.activity_filter_all()
+					: value === 'pending'
+						? m.event_result_pending()
+						: m.activity_filter_problems(),
 			count: allEvents.filter((event) => matchesChange(event, value)).length
 		}))
 	);
@@ -156,6 +161,7 @@
 		filterLabel={m.activity_filter_label()}
 		filters={changeFilters}
 		bind:filter={changeFilter}
+		alert="problems"
 	>
 		{#snippet end()}
 			<span>{m.list_count({ shown: visibleEvents.length, total: allEvents.length })}</span>

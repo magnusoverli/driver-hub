@@ -712,6 +712,9 @@
 	{/snippet}
 
 	{#snippet eventsPanel()}
+		<div class="panel-bar">
+			<HelpTip label={m.device_tab_events()} help={m.events_note()} />
+		</div>
 		{#if events.data?.length}
 			<EventsTable events={events.data} />
 		{:else if events.error}
@@ -721,7 +724,6 @@
 		{:else}
 			<Loading label={m.events_loading()} />
 		{/if}
-		<p class="panel-note footnote">{m.events_note()}</p>
 	{/snippet}
 
 	{#snippet historyPanel()}
@@ -738,6 +740,9 @@
 	{/snippet}
 
 	{#snippet evaluationsPanel()}
+		<div class="panel-bar">
+			<HelpTip label={m.deployment_tab_evaluations()} help={m.deployment_evaluations_note()} />
+		</div>
 		{#if rollout.data}<p class="panel-note">
 				{m.deployment_rollout({ version: rollout.data.jobVersion, status: rollout.data.status })}
 			</p>
@@ -756,7 +761,6 @@
 		{:else}
 			<Loading label={m.deployment_evaluations_loading()} />
 		{/if}
-		<p class="panel-note footnote">{m.deployment_evaluations_note()}</p>
 	{/snippet}
 {/if}
 
@@ -917,6 +921,12 @@
 	.muted {
 		color: var(--text-3);
 		font-size: var(--text-sm);
+	}
+
+	.panel-bar {
+		display: flex;
+		justify-content: flex-end;
+		padding: var(--space-2) var(--space-4) 0;
 	}
 
 	.panel-note.footnote {

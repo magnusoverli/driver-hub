@@ -39,3 +39,15 @@ export function imageDistributionQuery(api: ApiClient) {
 		refetchInterval: POLL_INTERVAL_MS
 	});
 }
+
+export type NomadClients = ResponseBody<'/integrations/nomad/clients', 'get'>;
+export type NomadClient = NomadClients['clients'][number];
+
+/** The cluster's clients, with the Hub drivers and image service on each. */
+export function nomadClientsQuery(api: ApiClient) {
+	return queryOptions({
+		queryKey: [...systemKeys.nomad(), 'clients'],
+		queryFn: () => unwrap(api.GET('/integrations/nomad/clients')),
+		refetchInterval: POLL_INTERVAL_MS
+	});
+}

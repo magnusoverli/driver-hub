@@ -412,6 +412,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/integrations/nomad/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The Nomad cluster's clients, with the Hub drivers and image service on each. Needs node read access. */
+        get: operations["listNomadClients"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/integrations/nomad": {
         parameters: {
             query?: never;
@@ -1156,6 +1173,37 @@ export interface components {
             version?: string;
             /** @description The error code of a change that failed or got no definite answer. */
             code?: string;
+            /** @description The Nomad job revision an accepted start, stop, restart, update, rollback, recreation or staging created. */
+            revision?: number;
+            /** @description What became of an accepted change in Nomad: pending until that job revision runs (applied), fails (failed) or a newer change replaces it first (superseded). */
+            result?: {
+                /** @enum {string} */
+                state: "pending" | "applied" | "failed" | "superseded";
+                /** Format: date-time */
+                at?: string;
+                /** @description applied: the client it runs on. failed: the task event that failed it, or "timeout" when it was not running 30 minutes later. superseded: "job_missing" when the job was purged. */
+                detail?: string;
+            };
+        };
+        NomadClient: {
+            id: string;
+            name: string;
+            datacenter: string;
+            /** @enum {string} */
+            status: "initializing" | "ready" | "down" | "disconnected" | "unknown";
+            /** @description Nomad may place new allocations on this client. */
+            eligible: boolean;
+            draining: boolean;
+            version: string;
+            /** @description The client is in a datacenter Hub places drivers in. */
+            inDatacenters: boolean;
+            /** @description Hub drivers running on this client. */
+            devices: number;
+            /**
+             * @description Hub's image service on this client; null when it is not placed there.
+             * @enum {string|null}
+             */
+            imageService: "running" | "pending" | "failed" | "lost" | null;
         };
         Stage: {
             driverId: string;
@@ -2440,6 +2488,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImageDistribution"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listNomadClients: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        clients: components["schemas"]["NomadClient"][];
+                        /**
+                         * @description Hub's Nomad token cannot read nodes, so no clients are listed.
+                         * @enum {string}
+                         */
+                        reason?: "access_denied";
+                    };
                 };
             };
             /** @description Request failed */

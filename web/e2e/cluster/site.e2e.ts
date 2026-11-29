@@ -131,3 +131,20 @@ test('per-device tokens are added to a pool, and assignments show which device h
 	await page.getByRole('dialog').getByRole('button', { name: 'Remove token' }).click();
 	await expect(released).toHaveCount(0);
 });
+
+test('the Nomad page lists the clients with their state, Hub drivers and image service', async ({
+	page
+}) => {
+	await signIn(page, ADMIN, '/environment/nomad');
+	await expect(page.getByRole('list', { name: 'Status' })).toContainText('3 of 3 usable');
+	await page.getByRole('tab', { name: /Clients/ }).click();
+	await expect(page).toHaveURL('/environment/nomad?tab=clients');
+	const table = page.getByRole('table', { name: 'Clients' });
+	await expect(table.getByRole('row')).toHaveCount(4);
+	const first = table.locator('tr[data-client="nomad-client-1"]');
+	await expect(first).toContainText('Ready');
+	await expect(first).toContainText('Eligible');
+	await expect(first).toContainText('dc1');
+	await page.getByLabel('Client or datacenter').fill('client-2');
+	await expect(table.getByRole('row')).toHaveCount(2);
+});
