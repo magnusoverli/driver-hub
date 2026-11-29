@@ -822,7 +822,7 @@
 	"update_rolled_back": "Previous version restored",
 	"update_recovery": "Manual recovery required",
 	"update_failed": "Update did not start",
-	"update_verified": "Update verified",
+	"update_ready_to_reload": "Reload to use the updated interface",
 	"update_reload": "Load updated interface",
 	"about_title": "About Driver Hub",
 	"about_build": "Installed build",

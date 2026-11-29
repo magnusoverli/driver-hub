@@ -87,7 +87,7 @@ test('About can check eligibility before a release exists and explains a blocked
 	await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeHidden();
 });
 
-test('a verified update is not announced once the new version runs, but About still reports it', async ({
+test('a completed update leaves About showing the installed build and update controls', async ({
 	page
 }) => {
 	await page.route('**/api/v1/hub-updates**', (route) =>
@@ -110,7 +110,11 @@ test('a verified update is not announced once the new version runs, but About st
 	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 	await expect(page.getByText('Update verified · v0.0.22')).toBeHidden();
 	await page.goto('/about');
-	await expect(page.getByText('Update verified · v0.0.22')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Installed build' })).toBeVisible();
+	await expect(page.getByText('No newer stable release.')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Check now' })).toBeEnabled();
+	await expect(page.getByText('Update verified · v0.0.22')).toBeHidden();
+	await expect(page.getByRole('button', { name: 'Load updated interface' })).toBeHidden();
 	await page.goto('/');
 	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 	await expect(page.getByText('Update verified · v0.0.22')).toBeHidden();
