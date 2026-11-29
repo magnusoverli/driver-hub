@@ -64,7 +64,7 @@ export function operationStateLabel(state: OperationState): string {
 
 /** Completed reads as a plain fact: a stored release says nothing about any running driver. */
 export const operationStateTones: Record<OperationState, Tone> = {
-	running: 'accent',
+	running: 'progress',
 	succeeded: 'neutral',
 	failed: 'fail',
 	interrupted: 'warn'

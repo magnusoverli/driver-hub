@@ -16,8 +16,8 @@ const labels: Record<State, () => string> = {
 const tones: Record<State, Tone> = {
 	not_configured: 'neutral',
 	unavailable: 'fail',
-	starting: 'neutral',
-	copying: 'warn',
+	starting: 'progress',
+	copying: 'progress',
 	ready: 'ok',
 	failing: 'fail'
 };

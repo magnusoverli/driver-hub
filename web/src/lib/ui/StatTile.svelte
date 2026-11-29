@@ -3,7 +3,7 @@
 		label: string;
 		value: number | string;
 		/** Colours the value when it needs an operator's attention. */
-		tone?: 'neutral' | 'fail' | 'accent';
+		tone?: 'neutral' | 'ok' | 'fail' | 'accent';
 		/** Opens the list the number counts. */
 		href?: string;
 	};
@@ -56,6 +56,10 @@
 		font-weight: var(--weight-medium);
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	[data-tone='ok'] .value {
+		color: var(--ok);
 	}
 
 	[data-tone='fail'] .value {

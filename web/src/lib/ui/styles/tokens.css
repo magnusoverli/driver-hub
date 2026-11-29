@@ -64,15 +64,18 @@
 	--accent-soft: light-dark(#dff1ef, #0f2d2c);
 
 	/*
-	 * Status. Verified is blue and failed is orange so they differ in lightness as well as hue;
-	 * shape and text always accompany colour.
+	 * Status, on one scale from red to green: failed (red), unknown or degraded (orange), in
+	 * progress (yellow), healthy (green); inactive is grey. Every tone keeps 4.5:1 contrast on
+	 * surfaces and its own soft background, and shape and text always accompany colour.
 	 */
-	--ok: light-dark(#2457c5, #7daaff);
-	--ok-soft: light-dark(#e5ecfb, #16243d);
-	--fail: light-dark(#c2410c, #ff8b50);
-	--fail-soft: light-dark(#fdede5, #2e1b12);
-	--warn: light-dark(#8a5a00, #e8b552);
-	--warn-soft: light-dark(#fbf1dc, #2d2412);
+	--ok: light-dark(#16773a, #5fd38a);
+	--ok-soft: light-dark(#e2f3e7, #12271b);
+	--progress: light-dark(#7a6400, #e2c346);
+	--progress-soft: light-dark(#f8f1d0, #29250f);
+	--warn: light-dark(#a44d00, #f4a04f);
+	--warn-soft: light-dark(#fcebd9, #2e1f10);
+	--fail: light-dark(#c0262d, #ff7b7b);
+	--fail-soft: light-dark(#fde6e6, #301818);
 
 	/* Elevation: light mode uses a soft shadow plus hairline, dark mode a hairline only */
 	--shadow-soft: light-dark(rgb(15 23 32 / 0.05), transparent);

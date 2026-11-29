@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -111,7 +111,12 @@ test('syncing fetches listed images, keeps fetching from peers while the manager
   const peerUrl = await listen(t, distributionServer(peerImages));
   assert.deepEqual(await fresh.sync({ images: wanted.images, sources: ['http://127.0.0.1:1', peerUrl] }), { missing: 0 });
 
+  // The next sync can run in the same clock tick as publication. A zero grace period
+  // must not depend on Date.now() having advanced beyond the fractional directory mtime.
+  const { mtimeMs } = await stat(join(root, 'fresh', first.key));
+  const clock = t.mock.method(Date, 'now', () => Math.floor(mtimeMs));
   assert.deepEqual(await fresh.sync({ images: [], sources: [] }), { missing: 0 });
+  clock.mock.restore();
   assert.deepEqual(await readdir(join(root, 'fresh')), []);
   assert.deepEqual(await fresh.sync({ images: wanted.images, sources: ['http://127.0.0.1:1'] }), { missing: 1 });
 });
@@ -145,8 +150,8 @@ test('a pull for an image Hub has not listed yet is fetched by its root digest a
   // The next round with the old list keeps the fresh copy; a long-unlisted one goes.
   await copies.sync(stale);
   assert.deepEqual(await readdir(join(root, 'copies')), [source.key]);
-  copies.grace = 0;
-  await new Promise(resolve => setTimeout(resolve, 5));
+  const expired = new Date(Date.now() - copies.grace - 1000);
+  await utimes(join(root, 'copies', source.key), expired, expired);
   await copies.sync(stale);
   assert.deepEqual(await readdir(join(root, 'copies')), []);
 });

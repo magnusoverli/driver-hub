@@ -148,7 +148,7 @@
 			{#if ready}
 				<Badge tone="ok">{m.catalog_downloaded()}</Badge>
 			{:else if latest.state === 'downloading'}
-				<Badge tone="accent">{m.catalog_downloading()}</Badge>
+				<Badge tone="progress">{m.catalog_downloading()}</Badge>
 			{:else}
 				<Badge>{m.catalog_published_only()}</Badge>
 			{/if}
@@ -279,7 +279,7 @@
 							{#if version.state === 'downloaded'}
 								<Badge tone="ok">{m.catalog_downloaded()}</Badge>
 							{:else if version.state === 'downloading'}
-								<Badge tone="accent">{m.catalog_downloading()}</Badge>
+								<Badge tone="progress">{m.catalog_downloading()}</Badge>
 							{:else}
 								<Badge>{m.catalog_published_only()}</Badge>
 							{/if}
