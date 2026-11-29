@@ -22,7 +22,12 @@ export function bulkSkipReason(
 	row: DeploymentSummary,
 	updates: ReadonlyMap<string, UpdateHint>
 ): string | undefined {
-	if (row.requested === null) return m.bulk_skip_unavailable();
+	if (
+		row.requested === null ||
+		row.pendingDeletion ||
+		(row.runtimeState && row.runtimeState !== 'present')
+	)
+		return m.bulk_skip_unavailable();
 	switch (action) {
 		case 'start':
 			if (row.requested === 'running') return m.bulk_skip_running();
@@ -53,7 +58,12 @@ export function bulkTargets(
 			row,
 			version,
 			skip,
-			input: { nodeId: row.nodeId, revision: row.revision, version }
+			input: {
+				nodeId: row.nodeId,
+				revision: row.revision,
+				deviceRevision: row.deviceRevision,
+				version
+			}
 		};
 	});
 }

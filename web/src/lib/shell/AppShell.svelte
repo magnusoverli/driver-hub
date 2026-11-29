@@ -65,7 +65,7 @@
 	const deployments = createQuery(() => ({
 		queryKey: ['deployments', 'directory'],
 		queryFn: async () => (await unwrap(api.GET('/deployments/directory'))).devices,
-		enabled: paletteOpen && capabilities.data?.nomadConfigured === true
+		enabled: paletteOpen
 	}));
 	const retained = createQuery(() => ({ ...retainedQuery(api), enabled: paletteOpen }));
 	const devices = $derived(

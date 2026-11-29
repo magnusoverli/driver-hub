@@ -23,7 +23,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const encode = value => Buffer.from(JSON.stringify(value));
 const configuration = { schemaVersion: 1, inputs: [] };
 
-async function retain(store, version) {
+async function retain(store, version, declaration = configuration) {
   const pack = tar.pack();
   const blob = (mediaType, bytes) => {
     pack.entry({ name: `blobs/sha256/${hash(bytes)}` }, bytes);
@@ -39,14 +39,14 @@ async function retain(store, version) {
   const chunks = [];
   for await (const chunk of pack) chunks.push(chunk);
   const bytes = gzipSync(Buffer.concat(chunks));
-  const configBytes = encode(configuration);
+  const configBytes = encode(declaration);
   const record = {
     driverId: 'meter', displayName: 'Meter', version, schemaVersion: 1,
     source: { commit: 'a'.repeat(40), directory: 'Drivers/Meter' },
     configuration: { file: 'driver-config.json', sha256: hash(configBytes) },
     image: { archive: 'meter.tar.gz', digest: manifest.digest, platforms: ['linux/amd64'], archiveSha256: hash(bytes) }
   };
-  await store.save({ detail: { record, configuration }, manifestBytes: encode(record), configBytes }, Readable.from([bytes]));
+  await store.save({ detail: { record, configuration: declaration }, manifestBytes: encode(record), configBytes }, Readable.from([bytes]));
   return record;
 }
 
@@ -89,6 +89,99 @@ function fakeNomad() {
   };
   return { jobs, variables, allocations, request };
 }
+
+test('device identity, desired state, pins and token survive purge, outage, restart and target switch', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'hub-owned-device-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new ReleaseStore(join(root, 'releases')), images = new Images(join(root, 'images'));
+  const declaration = { schemaVersion: 1, inputs: [{ name: 'password', type: 'string', required: true,
+    secret: true, env: 'DEVICE_PASSWORD' }] };
+  for (const version of ['1.0.0', '2.0.0']) await retain(store, version, declaration);
+  const fake = fakeNomad(), nodeId = randomUUID(), jobId = `driverhub-${nodeId}`, allocation = randomUUID();
+  let offline = false;
+  const client = n => new Nomad(n.address, n.token, n.namespace, async (url, init) => {
+    if (offline) return new Response('', { status: 503 });
+    if (url.pathname === `/v1/client/fs/logs/${allocation}`) {
+      assert.equal(url.searchParams.get('task'), 'driver');
+      return new Response('runtime output');
+    }
+    return fake.request(url, init);
+  });
+  const open = () => Site.open(join(root, 'site'), { nomad: { address: 'https://one.example' } }, { client });
+  let site = await open();
+  await site.configure('videoipath', { address: 'vip.example', token: 'reserved', revision: 0 });
+  const manager = () => Deployments.forSite(site, { store, images });
+  const server = createApi(null, store, { token: 'admin', apiTokens: viewerTokens('reader'), get site() { return site; },
+    images, get deployments() { return manager(); } }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const call = async (method, path, data, viewer = false) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`, {
+      method, headers: { authorization: `Bearer ${viewer ? 'reader' : 'admin'}`, 'content-type': 'application/json',
+        'idempotency-key': nodeId }, body: data && JSON.stringify(data) });
+    return { status: res.status, body: await res.json() };
+  };
+  const path = `/deployments/${nodeId}`;
+  const input = { driverId: 'meter', version: '1.0.0', label: 'Studio', settings: { password: { secretRef: 'pw' } } };
+  offline = true;
+  assert.equal((await call('POST', '/deployments', { ...input, saveOnly: true })).status, 200);
+  assert.equal((await call('GET', path)).body.runtimeState, 'unknown');
+  assert.equal((await call('GET', '/deployments/directory')).body.devices[0].label, 'Studio');
+  offline = false;
+  let device = (await call('GET', path)).body;
+  assert.equal(device.runtimeState, 'missing');
+  const repair = revision => call('POST', `${path}/recreate`, { deviceRevision: revision });
+  assert.equal((await repair(device.deviceRevision)).status, 200);
+  device = (await call('GET', path)).body;
+  const secret = { key: 'pw', value: 'never-in-the-record', deviceRevision: device.deviceRevision };
+  assert.equal((await call('PUT', `${path}/secret`, secret, true)).status, 403);
+  assert.equal((await call('PUT', `${path}/secret`, { ...secret, key: 'unreferenced' })).status, 400);
+  assert.equal((await call('PUT', `${path}/secret`, secret)).status, 200);
+  assert.equal(fake.variables.get(`nomad/jobs/${jobId}`).Items.pw, secret.value);
+  assert.ok(!JSON.stringify([...site.journal.records.values()]).includes(secret.value));
+  fake.allocations.set(jobId, [{ ID: allocation, ClientStatus: 'complete', DesiredStatus: 'stop' }]);
+  const logs = `${path}/logs?allocationId=${allocation}&stream=stderr`;
+  assert.equal((await call('GET', logs, undefined, true)).status, 403);
+  assert.deepEqual((await call('GET', logs)).body, { text: 'runtime output' });
+  assert.equal((await call('GET', logs.replace(allocation, randomUUID()))).status, 404);
+  const started = await call('POST', `${path}/start`, { revision: device.revision });
+  assert.equal(started.status, 200);
+  assert.equal((await call('POST', `${path}/update`, { revision: started.body.revision, version: '2.0.0' })).status, 200);
+  const original = fake.jobs.get(jobId);
+  fake.jobs.delete(jobId);
+  site = await open();
+  device = (await call('GET', path)).body;
+  assert.equal(device.runtimeState, 'missing');
+  assert.equal(device.requested, 'running');
+  assert.equal(device.previousVersion, '1.0.0');
+  assert.equal(device.image, original.TaskGroups[0].Tasks[0].Config.image);
+  assert.deepEqual(device.settings, input.settings);
+  assert.equal((await call('GET', '/deployments')).body.deployments[0].runtimeState, 'missing');
+  assert.equal((await call('POST', '/deployments', input)).body.replayed, true);
+  assert.equal(fake.jobs.size, 0);
+  assert.equal((await call('DELETE', '/retained/meter/1.0.0')).body.code, 'release_in_use');
+  assert.equal((await call('DELETE', '/retained/meter/2.0.0')).body.code, 'release_in_use');
+  const fingerprint = site.describe().videoipath.pool[0].tokenFingerprint;
+  assert.equal((await call('DELETE', `/site/videoipath/tokens/${fingerprint}?revision=${site.state.revision}`)).body.code, 'token_in_use');
+  const changeTarget = address => call('PUT', '/site/nomad', { address, revision: site.state.revision });
+  assert.equal((await changeTarget('two.example')).status, 200);
+  assert.equal((await call('GET', path)).body.runtimeState, 'other_target');
+  assert.equal((await repair(device.deviceRevision)).body.code, 'target_mismatch');
+  assert.equal((await changeTarget('https://one.example')).status, 200);
+  assert.equal((await call('PUT', `${path}/label`, { label: 'New name' })).status, 200);
+  assert.equal((await repair(device.deviceRevision)).body.code, 'revision_conflict');
+  device = (await call('GET', path)).body;
+  fake.jobs.set(jobId, { ...original, Meta: { ...original.Meta, hub_owner: 'other' } });
+  assert.equal((await call('GET', path)).body.runtimeState, 'conflict');
+  assert.equal((await repair(device.deviceRevision)).status, 409);
+  fake.jobs.delete(jobId);
+  const recovered = await repair(device.deviceRevision);
+  assert.equal(recovered.status, 200);
+  assert.equal(fake.jobs.get(jobId).TaskGroups[0].Count, 0);
+  assert.equal((await call('POST', `${path}/start`, { revision: recovered.body.revision })).body.code, 'original_stop_required');
+  assert.equal((await call('POST', `${path}/start`, { revision: recovered.body.revision, originalStopped: true })).status, 200);
+  assert.equal((await call('GET', path)).body.label, 'New name');
+});
 
 test('deployments, VideoIPath tokens and retained releases are removed only when nothing depends on them', async t => {
   const root = await mkdtemp(join(tmpdir(), 'driverhub-removal-'));

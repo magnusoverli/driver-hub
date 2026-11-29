@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
+import { CLUSTER_BASE_URL, FAKE_NOMAD_URL } from '../environment.mjs';
 
 /** @param {string | Buffer} bytes */
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -200,6 +201,11 @@ const meterSettings = (/** @type {string} */ host) => ({
  * @param {{ managerUrl: string, nomadUrl: string, token: string }} target
  */
 export async function seedCluster({ managerUrl, nomadUrl, token }) {
+	if (
+		![CLUSTER_BASE_URL, CLUSTER_BASE_URL.replace('localhost', '127.0.0.1')].includes(managerUrl) ||
+		nomadUrl !== FAKE_NOMAD_URL
+	)
+		throw new Error('Only the loopback test installation can be reseeded');
 	/**
 	 * @param {string} method
 	 * @param {string} path
@@ -254,9 +260,6 @@ export async function seedCluster({ managerUrl, nomadUrl, token }) {
 		/** @type {Record<string, unknown>} */ body
 	) => (await call('POST', `/deployments/${nodeId}/${action}`, body)).revision;
 
-	const reset = await fetch(new URL('/_fake/reset', nomadUrl), { method: 'POST' });
-	if (!reset.ok) throw new Error(`Resetting the fake Nomad failed: ${reset.status}`);
-
 	// The cluster, as an administrator enters it first, and the jobs settings back at their defaults.
 	const site = await call('GET', '/site');
 	const connected = await call('PUT', '/site/nomad', {
@@ -271,6 +274,25 @@ export async function seedCluster({ managerUrl, nomadUrl, token }) {
 		nomadUiOrigin: null,
 		sharedWriters: false
 	});
+
+	// Reset both halves of this throwaway installation. Resetting the fake scheduler
+	// alone intentionally leaves the manager's inventory intact.
+	const directory = await fetch(new URL('/api/v1/deployments/directory', managerUrl), {
+		headers: { Authorization: `Bearer ${token}` }
+	});
+	if (!directory.ok) throw new Error('Could not read the fixture device directory');
+	const { devices } = /** @type {{devices: {nodeId: string}[]}} */ (
+		parseJson(await directory.text())
+	);
+	for (const { nodeId } of devices) {
+		await scenario(nodeId, { unreadable: false, placement: null });
+		const path = `/deployments/${nodeId}`;
+		const current = await call('GET', path);
+		const stopped = await act(nodeId, 'stop', { revision: current.revision });
+		await call('DELETE', `${path}?revision=${stopped}`);
+	}
+	const reset = await fetch(new URL('/_fake/reset', nomadUrl), { method: 'POST' });
+	if (!reset.ok) throw new Error(`Resetting the fake Nomad failed: ${reset.status}`);
 
 	const { studio, gateway, spare, control, truck, migrated } = DEVICES;
 

@@ -6,7 +6,7 @@ import { withSiteTrust } from './videoipath-trust.js';
 import { approvalResult } from './inventory-reader.js';
 import { imageKey } from './images.js';
 import { parseTag } from './release.js';
-import { placementIssues, requireSecureNomad } from './nomad.js';
+import { observationDeadline, placementIssues, requireSecureNomad } from './nomad.js';
 import { fingerprint, uuidPattern } from './request-key.js';
 import { selectProfile, validateNodeId } from './deployment-inputs.js';
 import { normalizeLabel } from './labels.js';
@@ -133,7 +133,94 @@ export class Deployments {
       imageArchitectures, inventory });
   }
 
-  label(nodeId) { return this.labels?.get(nodeId) ?? null; }
+  label(nodeId) {
+    const record = this.record(nodeId);
+    return record ? record.label ?? null : this.labels?.get(nodeId) ?? null;
+  }
+
+  get journal() { return this.site?.journal; }
+
+  record(nodeId) { return this.journal?.find(nodeId); }
+
+  bound(record) { return record.target === this.identity(record.nodeId).target; }
+
+  checkBinding(record) {
+    expect(this.bound(record), 'Select the Nomad target saved for this device', 409, 'target_mismatch');
+  }
+
+  checkRevision(record, revision) {
+    expect(revision === record.deviceRevision, 'Reload the device before applying this change', 409,
+      'revision_conflict', { deviceRevision: record.deviceRevision });
+  }
+
+  // A matching operation marker resolves a lost submit response. An unrelated Nomad
+  // revision is never taken as the new desired configuration.
+  effective(record, job) {
+    const candidate = record.next;
+    if (!candidate || !job || job.Meta?.hub_owner !== this.journal.owner ||
+      job.Meta?.hub_operation !== candidate.operation) return record;
+    const { spec, previous } = this.validate(job);
+    expect(isDeepStrictEqual(candidate.spec, spec) && isDeepStrictEqual(candidate.previous, previous) &&
+      candidate.image === job.TaskGroups[0].Tasks[0].Config.image && candidate.running === running(job),
+    'The submitted job was changed externally', 409, 'job_drift');
+    return this.confirmed(record, job.JobModifyIndex);
+  }
+
+  confirmed(record, revision) {
+    const { next, pending, ...saved } = record;
+    return { ...saved, device: next, runtimeRevision: revision,
+      deviceRevision: record.deviceRevision + 1, refs: [next.spec, next.previous].filter(Boolean).map(releaseRef) };
+  }
+
+  verifyRuntime(record, job) {
+    const { spec, previous } = this.validate(job);
+    expect(job.Meta.hub_owner === this.journal.owner && job.JobModifyIndex === record.runtimeRevision &&
+      isDeepStrictEqual(spec, record.device.spec) && isDeepStrictEqual(previous, record.device.previous) &&
+      record.device.running === running(job) && record.device.image === job.TaskGroups[0].Tasks[0].Config.image &&
+      (!record.device.operation || job.Meta.hub_operation === record.device.operation),
+    'The Nomad job differs from the device last submitted by Hub', 409, 'job_drift');
+  }
+
+  async savedView(record, detail) {
+    let state = 'unknown', job, allocations = [], observation, backup;
+    try {
+      if (!this.bound(record)) state = 'other_target';
+      else {
+        job = await this.nomad.get(jobId(record.nodeId));
+        record = this.effective(record, job);
+        if (!job) state = 'missing';
+        else {
+          this.verifyRuntime(record, job);
+          allocations = await this.nomad.allocations(job.ID);
+          observation = await this.observe(job, allocations);
+          state = 'present';
+          if (detail && running(job) && Number.isSafeInteger(job.Version)) {
+            const live = allocations.filter(a => !terminal(a));
+            if (live.length === 1 && live[0].ClientStatus === 'running' && live[0].DesiredStatus === 'run' &&
+              live[0].TaskStates?.driver?.State === 'running' && live[0].JobVersion === job.Version)
+              backup = await backupImageClient(this.nomad, job, live[0]).catch(() => null);
+          }
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof RequestError)) throw error;
+      if (error.code === 'job_drift') state = 'conflict';
+    }
+    const { device, nodeId } = record, { spec } = device;
+    const reason = `runtime_${state}`;
+    const approval = observation ?? await this.inventory?.observe(spec.videoIPath, nodeId) ??
+      approvalResult('unknown', reason);
+    const base = { communication: 'unknown', communicationEvidence: { state: 'unknown', reason }, ...approval,
+      nodeId, driverId: spec.driverId, version: spec.version, label: record.label ?? null,
+      requested: device.running ? 'running' : 'stopped', requiresOriginalStopped: device.migrated,
+      revision: record.runtimeRevision ?? 0, deviceRevision: record.deviceRevision, runtimeState: state,
+      runtimeObservedAt: new Date().toISOString(),
+      pendingDeletion: record.deleting !== undefined, status: state === 'present' ? job.Status : state };
+    if (!detail) return { ...base, allocation: currentAllocation(allocations) };
+    return { ...spec, ...base, binding: record.binding, image: device.image, inheritsSite: Boolean(spec.videoIPath),
+      previousVersion: device.previous?.version ?? null, ...(backup && { backupImageClient: backup }),
+      allocations: this.allocationDetails(allocations) };
+  }
 
   identity(nodeId) {
     return { nodeId, target: fingerprint('nomad', [this.nomad.address, this.nomad.namespace]) };
@@ -165,6 +252,8 @@ export class Deployments {
   // One row per managed device with what a list needs for triage. A device whose state Nomad
   // cannot report right now stays listed with unknown evidence instead of failing the whole list.
   async overview() {
+    if (this.journal) return observationDeadline.run(AbortSignal.timeout(3000), () =>
+      mapLimited([...this.journal.records.values()].filter(r => r.device), 8, record => this.savedView(record, false)));
     const jobs = (await this.nomad.list()).filter(managed);
     return mapLimited(jobs, 8, async stub => {
       const nodeId = typeof stub.ID === 'string' && stub.ID.startsWith('driverhub-') && stub.ID.slice('driverhub-'.length);
@@ -199,14 +288,25 @@ export class Deployments {
   }
 
   async relabel(nodeId, label) {
-    expect(this.labels, 'Deployment labels are not configured', 503);
+    expect(this.journal || this.labels, 'Deployment labels are not configured', 503);
     expect(label !== undefined, 'Supply a label, or null to clear it', 400, 'invalid_label');
     normalizeLabel(label);
+    const record = this.record(nodeId);
+    if (record) {
+      expect(record.deleting === undefined, 'Device deletion is pending', 409, 'cleanup_pending');
+      const value = normalizeLabel(label);
+      await this.journal.save({ ...record, label: value, deviceRevision: record.deviceRevision + 1 });
+      return { nodeId, label: value };
+    }
     await this.current(nodeId);
     return { nodeId, label: await this.labels.set(nodeId, label) ?? null };
   }
 
   async list() {
+    if (this.journal) return [...this.journal.records.values()].filter(r => r.device).map(record => {
+      const { nodeId, version, driverId } = record.device.spec;
+      return { nodeId, version, driverId, label: record.label ?? null };
+    });
     const jobs = await this.nomad.list();
     return jobs.filter(managed).flatMap(job => {
       try {
@@ -217,7 +317,18 @@ export class Deployments {
   }
 
   async current(nodeId) {
+    const record = this.record(nodeId);
+    if (this.journal) {
+      expect(record, 'Unknown device', 404);
+      this.checkBinding(record);
+    }
     const job = await this.nomad.get(jobId(nodeId));
+    if (record) {
+      expect(record.deleting === undefined, 'Device deletion is pending', 409, 'cleanup_pending');
+      expect(job, 'The device job is missing', 409, 'job_missing');
+      this.verifyRuntime(this.effective(record, job), job);
+      return job;
+    }
     expect(job, 'Unknown deployment', 404);
     expect(job.ID === jobId(nodeId), 'Unexpected Nomad job identity', 502);
     this.validate(job);
@@ -225,6 +336,12 @@ export class Deployments {
   }
 
   async status(nodeId) {
+    if (this.journal) {
+      validateNodeId(nodeId);
+      const record = this.record(nodeId);
+      expect(record, 'Unknown device', 404);
+      return observationDeadline.run(AbortSignal.timeout(3000), () => this.savedView(record, true));
+    }
     const job = await this.current(nodeId);
     const allocations = await this.nomad.allocations(job.ID);
     const spec = JSON.parse(job.Meta.spec);
@@ -241,30 +358,43 @@ export class Deployments {
       image: job.TaskGroups[0].Tasks[0].Config.image,
       previousVersion: JSON.parse(job.Meta.previous ?? 'null')?.version ?? null,
       ...observation, ...(backup && { backupImageClient: backup }),
-      allocations: allocations.sort((a, b) => (b.CreateIndex ?? 0) - (a.CreateIndex ?? 0)).map(a => ({
-        ...allocationView(a), events: taskEvents(a), ...(this.nomadUi && uuidPattern.test(a.ID) && {
-          logsUrl: `${this.nomadUi}/ui/allocations/${a.ID}/driver/logs?namespace=${encodeURIComponent(this.nomad.namespace)}`
-        })
-      }))
+      allocations: this.allocationDetails(allocations)
     };
   }
 
-  // Before switching targets, also pin legacy jobs first seen before the journal existed.
-  // A successful authoritative scan can retire confirmed pins for jobs removed externally.
+  allocationDetails(allocations) {
+    return allocations.sort((a, b) => (b.CreateIndex ?? 0) - (a.CreateIndex ?? 0)).map(a => ({
+        ...allocationView(a), events: taskEvents(a), ...(this.nomadUi && uuidPattern.test(a.ID) && {
+          logsUrl: `${this.nomadUi}/ui/allocations/${a.ID}/driver/logs?namespace=${encodeURIComponent(this.nomad.namespace)}`
+        })
+      }));
+  }
+
+  // Upgrade pin-only records from this installation. A runtime scan never removes a device.
   async checkpointTarget() {
     const journal = this.site.journal;
-    const live = new Set();
-    for (const job of (await this.nomad.list()).filter(managed)) {
-      const { spec, previous } = metadata(job), identity = this.identity(spec.nodeId);
-      live.add(spec.nodeId);
-      const prior = journal.get(identity);
-      if (!prior?.pending && !prior?.deleting)
-        await journal.save({ ...identity, refs: [spec, previous].filter(Boolean).map(releaseRef) });
-    }
     for (const record of journal.records.values()) {
-      if (record.target === this.identity(record.nodeId).target && !live.has(record.nodeId) && !record.pending && !record.deleting)
-        await journal.forget(record);
+      if (!this.bound(record) || record.deleting !== undefined || (record.device && !record.next)) continue;
+      const job = await this.nomad.get(jobId(record.nodeId));
+      if (!job || job.Meta?.hub_owner !== journal.owner) continue;
+      if (record.device) {
+        const effective = this.effective(record, job);
+        if (effective !== record) await journal.save(effective);
+        continue;
+      }
+      if (this.record(record.nodeId)) continue; // Another target already owns this identity.
+      const { spec, previous } = this.validate(job);
+      await journal.save({ ...record, format: 2, binding: this.binding(), deviceRevision: 1, runtimeRevision: job.JobModifyIndex,
+        pending: false, device: { spec, previous, running: running(job), migrated: job.Meta.migrated === 'true',
+          image: job.TaskGroups[0].Tasks[0].Config.image }, stageRequest: job.Meta.stage_request,
+        label: this.label(record.nodeId), profile: spec.videoIPath?.id, index: job.Meta.registration_index,
+        refs: [spec, previous].filter(Boolean).map(releaseRef) });
     }
+  }
+
+  async restoreRecords() {
+    try { await this.checkpointTarget(); }
+    catch { console.warn('Some device records could not be reconciled with Nomad; their saved state and release pins are preserved.'); }
   }
 
   // Deletes a stopped deployment: the Nomad job with its history, Hub's label and the registration
@@ -274,8 +404,18 @@ export class Deployments {
     expect(!this.sharedWriters, 'Purge requires exclusive management of this Nomad namespace', 409, 'shared_writers');
     const identity = this.identity(nodeId), journal = this.site?.journal;
     let record = journal?.get(identity);
+    if (this.journal) {
+      const saved = this.record(nodeId);
+      if (saved) this.checkBinding(saved);
+      expect(record?.device || record?.deleting !== undefined, 'Unknown device', 404);
+    }
     const id = jobId(nodeId);
     const job = await this.nomad.get(id);
+    if (record?.device) {
+      record = this.effective(record, job);
+      if (job) this.verifyRuntime(record, job);
+      expect(revision === (record.runtimeRevision ?? 0), 'Reload the current device revision', 409, 'revision_conflict');
+    }
     if (job) {
       const { spec, previous } = this.validate(job);
       expect(job.ID === id && Number.isSafeInteger(revision) && revision === job.JobModifyIndex,
@@ -283,10 +423,20 @@ export class Deployments {
       expect(!running(job), 'Stop the deployment before deleting it', 409, 'deployment_running');
       expect((await this.nomad.allocations(id)).every(terminal),
         'Nomad has not confirmed termination of all allocations; check the client before deletion', 409, 'allocation_not_stopped');
-      record = { ...identity, refs: [spec, previous].filter(Boolean).map(releaseRef), deleting: revision,
+      record = { ...record, ...identity, refs: record?.refs ?? [spec, previous].filter(Boolean).map(releaseRef), deleting: revision,
         profile: spec.videoIPath?.id, index: job.Meta.registration_index };
       await journal?.save(record);
       await this.nomad.deregister(id);
+    } else if (record?.device && record.deleting === undefined) {
+      expect(!record.device.running && !record.next?.running, 'Recreate the job stopped before deleting this device', 409, 'deployment_running');
+      if (record.runtimeRevision) {
+        const allocations = await this.nomad.call(`job/${id}/allocations`, { allowMissing: true });
+        expect(Array.isArray(allocations) && allocations.every(terminal),
+          'Cannot confirm allocation termination. Restore the stopped job before deleting the device.',
+          409, 'allocation_not_stopped');
+      }
+      record = { ...record, deleting: revision };
+      await journal.save(record);
     } else {
       expect(record && record.deleting === revision, 'Unknown deployment', 404);
     }
@@ -307,6 +457,16 @@ export class Deployments {
 
   // Deployments that run a release now or keep it to roll back to.
   async usage(driverId, version) {
+    if (this.journal) {
+      const ref = `${driverId}/${version}`;
+      const pins = [...this.journal.records.values()].filter(record => record.refs.includes(ref)).map(record => {
+        let use = 'unconfirmed';
+        if (record.device && this.bound(record) && !record.pending && record.deleting === undefined)
+          use = releaseRef(record.device.spec) === ref ? 'current' : 'previous';
+        return { nodeId: record.nodeId, use };
+      });
+      if (pins.length) return pins;
+    }
     const jobs = (await this.nomad.list()).filter(managed);
     const uses = jobs.flatMap(job => {
       const { spec, previous } = metadata(job);
@@ -315,10 +475,6 @@ export class Deployments {
       if (previous?.driverId === driverId && previous.version === version) uses.push({ nodeId: spec.nodeId, use: 'previous' });
       return uses;
     });
-    for (const record of this.site?.journal.records.values() ?? []) {
-      if ((record.target !== this.identity(record.nodeId).target || record.pending || record.deleting) &&
-        record.refs.includes(`${driverId}/${version}`)) uses.push({ nodeId: record.nodeId, use: 'unconfirmed' });
-    }
     return uses;
   }
 
@@ -364,7 +520,7 @@ export class Deployments {
     };
   }
 
-  async submit(spec, previous, running, migrated, revision, preview, stageFingerprint, registrationIndex, label = this.label(spec.nodeId)) {
+  async submit(spec, previous, running, migrated, revision, preview, stageFingerprint, registrationIndex, label = this.label(spec.nodeId), repair = false, saveOnly = false) {
     expect(typeof spec.driverId === 'string' && typeof spec.version === 'string' &&
       parseTag(`drivers/${spec.driverId}/v${spec.version}`), 'Invalid driver identity or version');
     expect(this.registry, 'Image distribution is not configured', 503, 'image_host_missing');
@@ -374,42 +530,84 @@ export class Deployments {
     const image = `${this.registry}/driverhub/${key}@${release.record.image.digest}`;
     const job = createJob({ spec, previous, running, migrated, image, release, label,
       namespace: this.nomad.namespace, datacenters: this.datacenters, architectures: this.imageArchitectures });
-    if (revision === 0 && spec.videoIPath) this.site.checkAvailable(spec.videoIPath.id, spec.nodeId);
+    if (revision === 0 && spec.videoIPath && !repair) this.site.checkAvailable(spec.videoIPath.id, spec.nodeId);
     if (stageFingerprint) job.Meta.stage_request = stageFingerprint;
     const journal = this.site?.journal, identity = this.identity(spec.nodeId);
     if (journal) job.Meta.hub_owner = journal.owner;
     if (registrationIndex) job.Meta.registration_index = registrationIndex;
-    if (preview) return this.plan(job, revision);
-    await this.images.publish(release.record, this.store.archivePath(spec.driverId, spec.version));
     const prior = journal?.get(identity);
-    const refs = [spec, previous].filter(Boolean).map(releaseRef);
+    const pinnedImage = version => {
+      if (!version || !prior?.device) return undefined;
+      if (version === prior.device.spec.version) return prior.device.image;
+      if (version === prior.device.previous?.version) return prior.device.previousImage;
+    };
+    const expected = pinnedImage(spec.version);
+    expect(!expected || image === expected, 'Saved release digest does not match the retained image', 409, 'release_changed');
+    if (preview) return this.plan(job, revision);
+    const next = { spec, previous, previousImage: pinnedImage(previous?.version), running, migrated, image, operation: randomUUID() };
+    let pending = await this.beginSubmission(job, prior, next, label);
+    if (saveOnly) {
+      if (spec.videoIPath) await this.site.claim(spec.videoIPath.id, spec.nodeId);
+      await journal.save({ ...pending, next: undefined, pending: false, deviceRevision: 1 });
+      return { nodeId: spec.nodeId, image, revision: 0, deviceRevision: 1 };
+    }
+    await this.images.publish(release.record, this.store.archivePath(spec.driverId, spec.version));
     const provision = async () => {
-      const pending = { ...identity, pending: true, ...(revision === 0 && { stageRequest: stageFingerprint }),
-        refs: [...new Set([...refs, ...(prior?.refs ?? [])])] };
-      await journal?.save(pending);
       if (revision === 0 && spec.videoIPath) {
+        if (repair && spec.videoIPath.id !== this.profile?.id) {
+          const variable = await this.nomad.variable(`nomad/jobs/${job.ID}/device/driver`);
+          expect(variable && String(variable.ModifyIndex) === prior.index &&
+            Object.hasOwn(variable.Items, `vip_${spec.videoIPath.id}`),
+          'Cannot verify the original registration credential on this target', 409, 'registration_missing');
+          return;
+        }
         const token = await this.site.claim(spec.videoIPath.id, spec.nodeId);
         const saved = await this.nomad.ensureRegistrationToken(job.ID, `vip_${spec.videoIPath.id}`, token);
         const index = saved ?? ((prior?.profile === spec.videoIPath.id && prior.index) || 'borrowed');
         job.Meta.registration_index = index;
-        await journal?.save({ ...pending, profile: spec.videoIPath.id, index });
+        pending = { ...pending, profile: spec.videoIPath.id, index };
+        await journal?.save(pending);
       }
     };
     const result = await this.nomad.submit(job, revision, provision);
-    await journal?.save({ ...identity, refs });
-    return { nodeId: spec.nodeId, image, ...result };
+    const saved = journal && this.confirmed(pending, result.revision);
+    if (saved) await journal.save(saved);
+    return { nodeId: spec.nodeId, image, ...result, ...(saved && { deviceRevision: saved.deviceRevision }) };
+  }
+
+  binding() { return { address: this.nomad.address, namespace: this.nomad.namespace }; }
+
+  async beginSubmission(job, prior, next, label) {
+    if (!this.journal) return null;
+    job.Meta.hub_operation = next.operation;
+    const refs = [next.spec, next.previous].filter(Boolean).map(releaseRef);
+    const record = { ...prior, ...this.identity(next.spec.nodeId), binding: this.binding(), format: 2, pending: true,
+      label: label ?? null, stageRequest: job.Meta.stage_request, profile: next.spec.videoIPath?.id,
+      deviceRevision: prior?.deviceRevision ?? 0, device: prior?.device ?? next, next,
+      refs: [...new Set([...refs, ...(prior?.refs ?? [])])] };
+    await this.journal.save(record);
+    return record;
   }
 
   async stage(input, preview = false, key) {
     const label = normalizeLabel(input.label);
-    expect(label === undefined || this.labels, 'Deployment labels are not configured', 503);
+    expect(label === undefined || this.journal || this.labels, 'Deployment labels are not configured', 503);
     const result = await this.register(input, preview, key, label);
     // A replay may update the Hub label without submitting the job again.
-    if (!preview && label !== undefined) await this.labels.set(result.nodeId, label);
+    if (!preview && label !== undefined) {
+      const record = this.record(result.nodeId);
+      if (record && record.label !== label) {
+        result.deviceRevision = record.deviceRevision + 1;
+        await this.journal.save({ ...record, label, deviceRevision: result.deviceRevision });
+      } else if (!record) await this.labels.set(result.nodeId, label);
+    }
     return result;
   }
 
   async register(input, preview, key, label) {
+    expect(input.saveOnly === undefined || (typeof input.saveOnly === 'boolean' && this.journal && !preview),
+      'Save-only creation needs Hub storage and cannot be combined with a Nomad preview');
+    expect(!this.journal || this.nomad.address, 'Configure the target for this device first', 409, 'nomad_not_configured');
     const migrated = input.nodeId !== undefined;
     // For a new device a client-selected random UUID can also be its stable node ID.
     // Unlike an explicitly supplied migration nodeId this never implies an original driver.
@@ -418,24 +616,34 @@ export class Deployments {
     const id = jobId(nodeId);
     const spec = { nodeId, driverId: input.driverId, version: input.version, settings: input.settings ?? {} };
     const signature = key && fingerprint('stage', input.inheritSite === undefined ? spec : { ...spec, inheritSite: input.inheritSite });
+    const saved = this.record(nodeId);
+    if (saved) {
+      this.checkBinding(saved);
+      expect(saved.deleting === undefined, 'Finish the previous deployment deletion', 409, 'cleanup_pending');
+      expect(!preview && signature && saved.stageRequest === signature, 'Device already exists', 409, 'deployment_exists');
+      let record = saved;
+      if (!record.runtimeRevision && !input.saveOnly) {
+        const job = await this.nomad.get(id);
+        if (!job) return this.recreate(nodeId, record.deviceRevision, false, false);
+        record = this.effective(saved, job);
+        this.verifyRuntime(record, job);
+        await this.journal.save(record);
+      }
+      return { nodeId, revision: record.runtimeRevision ?? 0, deviceRevision: record.deviceRevision,
+        replayed: true, image: record.device.image };
+    }
     const replay = job => {
       expect(!preview && signature && managed(job) && job.Meta.stage_request === signature,
         'Deployment already exists', 409, 'deployment_exists');
       return { nodeId, revision: job.JobModifyIndex, replayed: true, image: job.TaskGroups[0].Tasks[0].Config.image };
     };
-    const existing = await this.nomad.get(id);
+    const existing = this.journal ? null : await this.nomad.get(id);
     if (existing) {
       this.validate(existing);
-      const result = replay(existing);
-      const journal = this.site?.journal, identity = this.identity(nodeId);
-      if (signature && journal?.get(identity)?.stageRequest === signature) {
-        const { spec: live, previous } = metadata(existing);
-        await journal.save({ ...identity, refs: [live, previous].filter(Boolean).map(releaseRef) });
-      }
-      return result;
+      return replay(existing);
     }
-    expect(!this.site?.journal.get(this.identity(nodeId))?.deleting,
-      'Finish the previous deployment deletion before reusing this device ID', 409, 'cleanup_pending');
+    expect(![...(this.journal?.records.values() ?? [])].some(record => record.nodeId === nodeId),
+      'Resolve the existing device reservation before reusing this ID', 409, 'cleanup_pending');
     const profile = selectProfile(input.inheritSite, this.profile);
     if (profile) {
       expect(preview || key || migrated, 'Supply Idempotency-Key when staging a new site-managed device');
@@ -443,9 +651,9 @@ export class Deployments {
       spec.videoIPath = await withSiteTrust(profile);
     }
     try {
-      return await this.submit(spec, null, false, migrated, 0, preview, signature, undefined, label);
+      return await this.submit(spec, null, false, migrated, 0, preview, signature, undefined, label, false, input.saveOnly);
     } catch (error) {
-      if (!signature || error.code !== 'revision_conflict' || preview) throw error;
+      if (this.journal || !signature || error.code !== 'revision_conflict' || preview) throw error;
       const winner = await this.nomad.get(id);
       if (!winner) throw error;
       this.validate(winner);
@@ -453,12 +661,61 @@ export class Deployments {
     }
   }
 
+  async recreate(nodeId, deviceRevision, preview = false, requireConfirmation = true) {
+    const record = this.record(nodeId);
+    expect(record, 'Unknown device', 404);
+    this.checkBinding(record);
+    this.checkRevision(record, deviceRevision);
+    expect(record.deleting === undefined, 'Device deletion is pending', 409, 'cleanup_pending');
+    expect(!await this.nomad.get(jobId(nodeId)), 'Job already exists; reload its runtime state', 409, 'revision_conflict');
+    const { spec, previous, migrated } = record.device;
+    return this.submit(spec, previous, false, migrated || (requireConfirmation && Boolean(record.runtimeRevision)),
+      0, preview, record.stageRequest, record.index, record.label, true);
+  }
+
+  async supplySecret(nodeId, { deviceRevision, key, value }) {
+    const job = await this.current(nodeId);
+    const record = this.effective(this.record(nodeId), job);
+    this.checkRevision(record, deviceRevision);
+    expect(!running(job), 'Stop the device before replacing a secret', 409, 'deployment_running');
+    expect((await this.nomad.allocations(job.ID)).every(terminal),
+      'Wait for the driver allocation to terminate before replacing a secret', 409, 'allocation_not_stopped');
+    expect(typeof key === 'string' && /^[A-Za-z_][A-Za-z_0-9]{0,127}$/.test(key) &&
+      Object.values(record.device.spec.settings).some(setting => setting?.secretRef === key),
+    'Choose a secret referenced by this device');
+    expect(typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= 8192,
+      'Supply a secret of at most 8192 bytes');
+    requireSecureNomad(this.nomad.address, this.nomad.plainHttp);
+    const path = `nomad/jobs/${job.ID}`;
+    const variable = await this.nomad.variable(path);
+    await this.nomad.call(`var/${path}?cas=${variable?.ModifyIndex ?? 0}`, { method: 'PUT',
+      body: { Path: path, Items: { ...variable?.Items, [key]: value } },
+      valid: result => result?.Path === path && Number.isSafeInteger(result.ModifyIndex) });
+    return { nodeId, saved: true };
+  }
+
+  async logs(nodeId, allocationId, stream) {
+    expect(uuidPattern.test(allocationId) && ['stdout', 'stderr'].includes(stream), 'Invalid allocation or log stream');
+    const job = await this.current(nodeId);
+    expect((await this.nomad.allocations(job.ID)).some(a => a.ID === allocationId &&
+      (!a.JobID || a.JobID === job.ID) && (!a.Namespace || a.Namespace === this.nomad.namespace)),
+    'Allocation does not belong to this device', 404);
+    return { text: await this.nomad.logs(allocationId, stream) };
+  }
+
   async change(nodeId, action, input, preview = false) {
     const job = await this.current(nodeId);
+    let saved = this.record(nodeId);
+    if (saved) {
+      const effective = this.effective(saved, job);
+      if (input.deviceRevision !== undefined) this.checkRevision(effective, input.deviceRevision);
+      if (!preview && effective !== saved) await this.journal.save(effective);
+      saved = effective;
+    }
     expect(Number.isSafeInteger(input.revision) && input.revision === job.JobModifyIndex,
       'Supply the current deployment revision', 409, 'revision_conflict', { currentRevision: job.JobModifyIndex });
-    let spec = JSON.parse(job.Meta.spec);
-    let previous = JSON.parse(job.Meta.previous ?? 'null');
+    let spec = saved ? saved.device.spec : JSON.parse(job.Meta.spec);
+    let previous = saved ? saved.device.previous : JSON.parse(job.Meta.previous ?? 'null');
     let migrated = job.Meta.migrated === 'true';
     let start = running(job);
     if (action === 'start') {
@@ -471,21 +728,18 @@ export class Deployments {
       job.TaskGroups[0].Count = 0;
       job.Stop = false;
       if (preview) return this.plan(job, input.revision);
-      return { nodeId, ...await this.nomad.submit(job, input.revision) };
+      return this.submitRuntime(job, saved, input.revision);
     } else if (action === 'restart') {
       // A changed job meta value replaces the allocation with the same release and settings.
       expect(start, 'Start the deployment instead; it is not requested to run', 409, 'deployment_stopped');
       job.Meta = { ...job.Meta, restart_request: randomUUID() };
       if (preview) return this.plan(job, input.revision);
-      return { nodeId, ...await this.nomad.submit(job, input.revision) };
+      return this.submitRuntime(job, saved, input.revision);
     } else if (action === 'update') {
       const next = { ...spec, version: input.version, settings: input.settings ?? spec.settings };
       if (spec.videoIPath) {
-        // Refresh trust only on an explicit update. Restarts, reschedules and rollback
-        // keep the material staged for that revision, even after the site changes.
-        const { caBundle, ...savedProfile } = spec.videoIPath;
-        const refreshed = await withSiteTrust(savedProfile);
-        if (refreshed.caBundle || savedProfile.url === this.profile?.url) next.videoIPath = refreshed;
+        // Keep the staged CA unless the manager designates a replacement for this endpoint.
+        next.videoIPath = await withSiteTrust(spec.videoIPath);
       }
       if (isDeepStrictEqual(next, spec) && !preview) return { nodeId, revision: job.JobModifyIndex, unchanged: true };
       previous = spec;
@@ -497,5 +751,13 @@ export class Deployments {
       expect(false, 'Unknown deployment action', 404);
     }
     return this.submit(spec, previous, start, migrated, input.revision, preview, job.Meta.stage_request, job.Meta.registration_index);
+  }
+
+  async submitRuntime(job, saved, revision) {
+    const next = saved && { ...saved.device, running: running(job), operation: randomUUID() };
+    const pending = saved && await this.beginSubmission(job, saved, next, saved.label);
+    const result = await this.nomad.submit(job, revision);
+    if (pending) await this.journal.save(this.confirmed(pending, result.revision));
+    return { nodeId: metadata(job).spec.nodeId, ...result, ...(saved && { deviceRevision: saved.deviceRevision + 1 }) };
   }
 }

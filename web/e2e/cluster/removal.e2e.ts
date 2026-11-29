@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { ADMIN } from '../environment.mjs';
+import { ADMIN, FAKE_NOMAD_URL } from '../environment.mjs';
 import { signIn } from '../support';
 import { DEVICES, resetCluster, stubUpdates } from './fixture';
 
@@ -8,6 +8,24 @@ const { studio, spare, control } = DEVICES;
 test.beforeEach(async ({ page }) => {
 	await resetCluster();
 	await stubUpdates(page);
+});
+
+test('purging the runtime leaves the same device accessible and recoverable stopped', async ({
+	page
+}) => {
+	const purge = await fetch(`${FAKE_NOMAD_URL}/v1/job/driverhub-${studio.nodeId}?purge=true`, {
+		method: 'DELETE'
+	});
+	expect(purge.ok).toBe(true);
+	await signIn(page, ADMIN, '/');
+	const row = page
+		.getByRole('row')
+		.filter({ has: page.getByRole('link', { name: 'Studio 3 meter' }) });
+	await expect(row).toContainText('Job missing');
+	await row.getByRole('link', { name: 'Studio 3 meter' }).click();
+	await expect(page).toHaveURL(`/devices/${studio.nodeId}`);
+	await page.getByRole('button', { name: 'Create stopped job' }).click();
+	await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeVisible();
 });
 
 test('a stopped device is deleted after typing its name, and the list reports it', async ({

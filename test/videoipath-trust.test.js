@@ -29,7 +29,8 @@ test('stage, rotate at the same version and roll back allocation trust without c
     t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before; });
   }
   const jobs = new Map();
-  const site = { journal: { get() {}, save() {} }, checkAvailable() {}, claim: () => 'test-credential' };
+  const { DeploymentJournal } = await import('../src/deployment-journal.js');
+  const site = { journal: await DeploymentJournal.open(join(dir, 'devices')), checkAvailable() {}, claim: () => 'test-credential' };
   const nomad = { address: 'https://nomad.test', namespace: 'default', get: id => jobs.get(id),
     ensureRegistrationToken: () => 1, async submit(job, rev, provision) {
       await provision();
@@ -37,7 +38,8 @@ test('stage, rotate at the same version and roll back allocation trust without c
       return { revision: rev + 1 };
     } };
   const deployments = new Deployments({ profile, site, nomad, registry: 'registry.test',
-    store: { load: () => release, archivePath() {} }, images: { publish() {} } });
+    store: { load: (_driverId, version) => ({ ...release, record: { ...release.record, version } }), archivePath() {} },
+    images: { publish() {} } });
   const nodeId = randomUUID();
   const stage = (id = nodeId) => deployments.stage({ driverId: 'rust-example', version: '0.4.0' }, false, id);
   const job = () => jobs.get(`driverhub-${nodeId}`);
@@ -71,6 +73,15 @@ test('stage, rotate at the same version and roll back allocation trust without c
   const serialized = JSON.stringify(jobs.get(`driverhub-${other}`));
   assert.ok(!/BEGIN CERTIFICATE|VIDEOIPATH_CA_BUNDLE/.test(serialized));
   deployments.profile = profile;
+  delete process.env.DRIVER_HUB_VIDEOIPATH_CA_FILE;
+  delete process.env.DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT;
+  await deployments.change(nodeId, 'update', { revision: 4, version: '0.6.0' });
+  assert.equal(JSON.parse(job().Meta.spec).version, '0.6.0');
+  assert.ok(pem(job())?.EmbeddedTmpl === first, 'upgrading without a manager CA must preserve the staged CA');
+  assert.ok(job().TaskGroups[0].Tasks[0].Config.volumes.includes(mount));
+  assert.equal(job().TaskGroups[0].Tasks[0].Templates.find(t => t.Envvars).EmbeddedTmpl, envTemplate);
+
+  Object.assign(process.env, env);
   deployments.store.load = () => ({ ...release, configuration: { inputs: [] } });
   site.checkAvailable = () => assert.fail('must check compatibility before the token pool');
   await assert.rejects(stage(randomUUID()), { code: 'unsupported_site_trust' });

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { createApi } from '../src/http.js';
-import { findUpdate, newer } from '../src/hub-release.js';
+import { findUpdate, formatEpoch, newer } from '../src/hub-release.js';
 import { HubUpdates } from '../src/hub-updates.js';
 import { runUpdate, withPin } from '../tools/manage-updates.mjs';
 
@@ -13,7 +13,7 @@ const digest = `sha256:${'1'.repeat(64)}`, previous = `ghcr.io/magnusoverli/driv
 const installed = 'v0.0.18', version = 'v0.0.19', release = {version, digest, notes:'New features', readiness:'ready'};
 test('only a newer stable published image with compatible platform and format is actionable', async () => {
   const meta = {tag_name:version, assets:[], body:'Target notes'};
-  const manifest = {version, epoch:1, platforms:['linux/amd64'], digest};
+  const manifest = {version, epoch:formatEpoch, platforms:['linux/amd64'], digest};
   const request = async url => Response.json(url.endsWith('latest') ? meta : manifest);
   assert.ok(newer('v0.10.0','v0.9.99'));
   assert.ok(!newer('v0.10.0-rc.1','v0.9.99'));

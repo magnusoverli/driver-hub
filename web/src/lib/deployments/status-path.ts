@@ -23,7 +23,12 @@ export type StatusPath = Record<Hop, HopState>;
 export const OBSERVATION_TTL_MS = 30_000;
 export type Observations = Pick<
 	Deployment,
-	'communication' | 'communicationEvidence' | 'approval' | 'approvalEvidence'
+	| 'communication'
+	| 'communicationEvidence'
+	| 'approval'
+	| 'approvalEvidence'
+	| 'runtimeState'
+	| 'runtimeObservedAt'
 >;
 export function freshStatus<T extends Observations>(input: T, now: number): T {
 	const fresh = (at?: string) => {
@@ -31,6 +36,12 @@ export function freshStatus<T extends Observations>(input: T, now: number): T {
 		return age >= 0 && age < OBSERVATION_TTL_MS;
 	};
 	let result = input;
+	if (
+		input.runtimeState &&
+		input.runtimeState !== 'other_target' &&
+		!fresh(input.runtimeObservedAt)
+	)
+		result = { ...input, runtimeState: 'unknown' };
 	if (input.approval !== 'unknown' && !fresh(input.approvalEvidence?.observedAt)) {
 		result = {
 			...result,
@@ -50,7 +61,7 @@ export function freshStatus<T extends Observations>(input: T, now: number): T {
 /** What the status path is derived from, as both the list and the detail report it. */
 export type StatusInput = Pick<
 	DeploymentSummary,
-	'requested' | 'allocation' | 'communication' | 'approval' | 'approvalEvidence'
+	'requested' | 'allocation' | 'communication' | 'approval' | 'approvalEvidence' | 'runtimeState'
 >;
 
 const failedClientStates = new Set(['failed', 'lost']);
@@ -61,6 +72,7 @@ const failedClientStates = new Set(['failed', 'lost']);
  */
 export function statusPath({
 	requested,
+	runtimeState,
 	allocation,
 	communication,
 	approval: membership
@@ -70,6 +82,13 @@ export function statusPath({
 	if (requested === null) {
 		return { requested: 'unknown', allocation: 'unknown', control: 'unknown', approval };
 	}
+	if (runtimeState && runtimeState !== 'present')
+		return {
+			requested: requested === 'running' ? 'verified' : 'inactive',
+			allocation: 'unknown',
+			control: 'unknown',
+			approval
+		};
 	if (requested === 'stopped') {
 		return { requested: 'inactive', allocation: 'inactive', control: 'inactive', approval };
 	}
@@ -105,6 +124,7 @@ export function currentAllocation(allocations: readonly Allocation[]): Allocatio
 export function detailStatusInput(deployment: Deployment): StatusInput {
 	return {
 		requested: deployment.requested,
+		runtimeState: deployment.runtimeState,
 		communication: deployment.communication,
 		approval: deployment.approval,
 		approvalEvidence: deployment.approvalEvidence,

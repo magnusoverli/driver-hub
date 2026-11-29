@@ -59,7 +59,7 @@
 	const clusterReady = $derived(capabilities.data?.nomadConfigured === true);
 	const deployments = createQuery(() => ({
 		...deploymentsQuery(api),
-		enabled: retained.data !== undefined && capabilities.data?.nomadConfigured === true
+		enabled: retained.data !== undefined
 	}));
 	const running = $derived(
 		(deployments.data ?? []).filter(
@@ -236,7 +236,7 @@
 					<dd><code>{record.image.platforms.join(', ')}</code></dd>
 				</Facts>
 			</Card>
-			{#if retained.data && capabilities.data?.nomadConfigured}
+			{#if retained.data}
 				<Card title={m.release_used_by_title()}>
 					{#if running.length}
 						<ul class="devices">

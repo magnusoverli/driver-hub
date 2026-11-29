@@ -35,6 +35,12 @@ const observation = {
   approvalEvidence: object({ reason: str, observedAt: date }, ['reason']),
   communicationEvidence: object({ state: str, reason: str, allocationId: str, observedAt: date }, ['state', 'reason'])
 };
+const deviceState = {
+  runtimeState: values('present', 'missing', 'unknown', 'conflict', 'other_target'),
+  runtimeObservedAt: date,
+  deviceRevision: { ...integer, description: 'Hub device revision, independent of the Nomad job modify index.' },
+  pendingDeletion: bool
+};
 const fieldErrors = array(object({ field: str, code: str }));
 const fieldProperties = {
   name: str, type: values('string', 'integer', 'boolean'), required: bool,
@@ -128,7 +134,8 @@ const schemas = {
     label: deviceLabel, driverId: str, version: str,
     code: { type: 'string', description: 'The error code of a change that failed or got no definite answer.' }
   }, ['id', 'at', 'nodeId', 'action', 'outcome', 'actor', 'label']),
-  Stage: object({ ...identity, nodeId: uuid, settings, inheritSite: bool, label: deviceLabel }, ['driverId', 'version']),
+  Stage: object({ ...identity, nodeId: uuid, settings, inheritSite: bool, label: deviceLabel,
+    saveOnly: { ...bool, description: 'Save the device bound to the configured target without submitting a job.' } }, ['driverId', 'version']),
   Preview: object({
     preview: { const: true }, requested: values('stopped', 'running'), image: str, currentRevision: integer,
     schedulable: bool, placementFailures: array(object({
@@ -136,21 +143,22 @@ const schemas = {
       constraints: { type: 'object', additionalProperties: integer }, resources: { type: 'object', additionalProperties: integer }
     }))
   }),
-  Submission: object({ nodeId: uuid, revision: integer, evaluationId: str, image: str, replayed: bool, unchanged: bool }, ['nodeId', 'revision']),
+  Submission: object({ nodeId: uuid, revision: integer, deviceRevision: integer, evaluationId: str, image: str, replayed: bool, unchanged: bool }, ['nodeId', 'revision']),
   Deployment: object({
     ...identity, nodeId: uuid, label: deviceLabel, settings, revision: integer, image: str, requiresOriginalStopped: bool,
     inheritsSite: { type: 'boolean',
       description: 'Whether the deployment takes its VideoIPath target and token from the site, as saved at staging.' },
-    previousVersion: { type: ['string', 'null'] }, ...observation, requested: values('stopped', 'running'),
+    previousVersion: { type: ['string', 'null'] }, binding: object({ address: str, namespace: str }),
+    ...observation, ...deviceState, requested: values('stopped', 'running'),
     allocations: array(allocation), backupImageClient: str
   }, [...Object.keys(identity), 'nodeId', 'label', 'settings', 'revision', 'image', 'requiresOriginalStopped',
     'inheritsSite', 'previousVersion', ...Object.keys(observation), 'requested', 'allocations']),
   DeploymentSummary: object({
-    ...identity, nodeId: uuid, label: deviceLabel, status: str, revision: integer, requiresOriginalStopped: bool, ...observation,
+    ...identity, nodeId: uuid, label: deviceLabel, status: str, revision: integer, requiresOriginalStopped: bool, ...observation, ...deviceState,
     requested: { type: ['string', 'null'], enum: ['stopped', 'running', null],
       description: 'Null when Nomad could not report this deployment; see communicationEvidence.reason.' },
     allocation: { oneOf: [allocation, { type: 'null' }], description: 'Newest allocation Nomad wants running, if any.' }
-  })
+  }, [...Object.keys(identity), 'nodeId', 'label', 'status', 'revision', 'requiresOriginalStopped', ...Object.keys(observation), 'requested', 'allocation'])
 };
 const submitted = { oneOf: [ref('Submission'), ref('Preview')] };
 const nullable = s => ({ oneOf: [s, { type: 'null' }] });
@@ -258,6 +266,13 @@ const paths = {
   '/deployments/{nodeId}/label': { put: endpoint('labelDeployment', object({ nodeId: uuid, label: deviceLabel }), {
     parameters: [path('nodeId')], body: object({ label: deviceLabel })
   }) },
+  '/deployments/{nodeId}/recreate': { post: endpoint('recreateStoppedJob', submitted, {
+    parameters: [path('nodeId'), preview], body: object({ deviceRevision: integer }) }) },
+  '/deployments/{nodeId}/secret': { put: endpoint('supplyDeviceSecret', object({ nodeId: uuid, saved: bool }), {
+    parameters: [path('nodeId')], body: object({ deviceRevision: integer, key: str, value: secret }) }) },
+  '/deployments/{nodeId}/logs': { get: endpoint('readDriverLogTail', object({ text: str }), {
+    parameters: [path('nodeId'), { name: 'allocationId', in: 'query', required: true, schema: uuid },
+      { name: 'stream', in: 'query', required: true, schema: values('stdout', 'stderr') }] }) },
   '/deployments/{nodeId}/history': { get: endpoint('getDeploymentHistory', object({ history: array(object({
     ...identity, jobVersion: integer, revision: integer, image: str, requested: values('running', 'stopped')
   })) }), { parameters: [path('nodeId')] }) },
@@ -290,7 +305,7 @@ for (const [status, description] of [[200, 'Already retained with identical cont
 }
 paths['/imports/{driverId}/{version}'] = { put: imported };
 for (const action of ['start', 'stop', 'restart', 'update', 'rollback']) {
-  const properties = { revision: integer };
+  const properties = { revision: integer, deviceRevision: integer };
   if (action === 'start') properties.originalStopped = bool;
   if (action === 'update') Object.assign(properties, { version: str, settings });
   paths[`/deployments/{nodeId}/${action}`] = { post: endpoint(`${action}Deployment`, submitted, {

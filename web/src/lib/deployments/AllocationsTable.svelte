@@ -5,11 +5,12 @@
 	import type { Allocation } from './queries';
 	import { currentAllocation } from './status-path';
 	import { shortId } from './view';
+	import DriverLogs from './DriverLogs.svelte';
 	import { formatTimestamp } from '#lib/time/format.js';
 
 	const failedStates = new Set(['failed', 'lost']);
 
-	let { allocations }: { allocations: Allocation[] } = $props();
+	let { allocations, logsFor }: { allocations: Allocation[]; logsFor?: string } = $props();
 
 	const current = $derived(currentAllocation(allocations));
 	// Newest job version first, as operators read history.
@@ -35,6 +36,9 @@
 				<td>
 					<span class="id">
 						<code title={allocation.id}>{shortId(allocation.id)}</code>
+						{#if logsFor}
+							<DriverLogs nodeId={logsFor} allocationId={allocation.id} />
+						{/if}
 						{#if allocation.logsUrl}
 							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external operator-configured Nomad UI -->
 							<a href={allocation.logsUrl} rel="noreferrer" target="_blank">

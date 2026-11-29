@@ -19,6 +19,7 @@ export type Condition =
 	| 'running';
 
 export function condition(input: StatusInput): Condition {
+	if (input.runtimeState && input.runtimeState !== 'present') return 'unavailable';
 	if (input.requested === null) return 'unavailable';
 	const path = statusPath(input);
 	if (path.requested === 'inactive') return 'stopped';
@@ -32,6 +33,7 @@ export function condition(input: StatusInput): Condition {
 export type RunState = 'running' | 'starting' | 'failed' | 'stopped' | 'unknown';
 
 export function runState(input: StatusInput): RunState {
+	if (input.runtimeState && input.runtimeState !== 'present') return 'unknown';
 	if (input.requested === null) return 'unknown';
 	const path = statusPath(input);
 	if (path.requested === 'inactive') return 'stopped';
@@ -85,6 +87,21 @@ const inventoryLabels: Record<InventoryState, () => string> = {
 };
 
 export const runStateLabel = (value: RunState) => runLabels[value]();
+export function runtimeIssue(input: Pick<DeploymentSummary, 'runtimeState' | 'pendingDeletion'>) {
+	if (input.pendingDeletion) return m.runtime_pending_delete();
+	switch (input.runtimeState) {
+		case 'missing':
+			return m.runtime_missing();
+		case 'other_target':
+			return m.runtime_other_target();
+		case 'conflict':
+			return m.runtime_conflict();
+		case 'unknown':
+			return m.runtime_unknown();
+		default:
+			return null;
+	}
+}
 export const checkStateLabel = (value: CheckState) => checkLabels[value]();
 export const inventoryStateLabel = (value: InventoryState) => inventoryLabels[value]();
 
@@ -158,9 +175,9 @@ export function matchesFilter(
 		case 'attention':
 			return needsAttention(condition(row));
 		case 'running':
-			return row.requested === 'running';
+			return !runtimeIssue(row) && row.requested === 'running';
 		case 'stopped':
-			return row.requested === 'stopped';
+			return !runtimeIssue(row) && row.requested === 'stopped';
 		default:
 			return true;
 	}

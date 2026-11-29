@@ -25,6 +25,7 @@
 		inventoryStateLabel,
 		runState,
 		runStateLabel,
+		runtimeIssue,
 		shortId,
 		type UpdateHint
 	} from './view';
@@ -138,7 +139,11 @@
 					</div>
 				</td>
 				<td data-column="state">
-					<StateIndicator variant="pill" tone={runTone[run]} label={runStateLabel(run)} />
+					<StateIndicator
+						variant="pill"
+						tone={runtimeIssue(row) ? 'warn' : runTone[run]}
+						label={runtimeIssue(row) ?? runStateLabel(run)}
+					/>
 				</td>
 				<td data-column="control">
 					<StateIndicator
@@ -162,82 +167,87 @@
 				</td>
 				{#if selectable}
 					<td class="row-actions above">
-						<DropdownMenu.Root>
-							<DropdownMenu.Trigger>
-								{#snippet child({ props })}
-									<IconButton
-										{...props}
-										size="sm"
-										icon={Ellipsis}
-										label={m.deployments_row_actions({ name: deviceName(row) })}
-									/>
-								{/snippet}
-							</DropdownMenu.Trigger>
-							<DropdownMenu.Portal>
-								<DropdownMenu.Content class="menu-content" align="end" sideOffset={4}>
-									{#if row.requested === 'stopped' && !row.requiresOriginalStopped}
-										<DropdownMenu.Item
-											class="menu-item"
-											onSelect={() => onAction?.('start', [row])}
-										>
-											<Play size={15} aria-hidden="true" />
-											{canApply ? m.action_start() : m.action_preview_start()}
-										</DropdownMenu.Item>
-									{/if}
-									{#if row.requested === 'running'}
-										<DropdownMenu.Item
-											class="menu-item"
-											onSelect={() => onAction?.('restart', [row])}
-										>
-											<RotateCw size={15} aria-hidden="true" />
-											{canApply ? m.action_restart() : m.action_preview_restart()}
-										</DropdownMenu.Item>
-										<DropdownMenu.Item class="menu-item" onSelect={() => onAction?.('stop', [row])}>
-											<Square size={15} aria-hidden="true" />
-											{canApply ? m.action_stop() : m.action_preview_stop()}
-										</DropdownMenu.Item>
-									{/if}
-									{#if update?.retained}
-										<DropdownMenu.Item
-											class="menu-item"
-											onSelect={() => onAction?.('update', [row])}
-										>
-											<CircleArrowUp size={15} aria-hidden="true" />
-											{canApply
-												? m.device_update_to({ version: update.version })
-												: m.device_preview_update_to({ version: update.version })}
-										</DropdownMenu.Item>
-									{:else if update}
-										<!-- Not downloaded yet: the device's update dialog downloads it first. -->
+						{#if !runtimeIssue(row)}
+							<DropdownMenu.Root>
+								<DropdownMenu.Trigger>
+									{#snippet child({ props })}
+										<IconButton
+											{...props}
+											size="sm"
+											icon={Ellipsis}
+											label={m.deployments_row_actions({ name: deviceName(row) })}
+										/>
+									{/snippet}
+								</DropdownMenu.Trigger>
+								<DropdownMenu.Portal>
+									<DropdownMenu.Content class="menu-content" align="end" sideOffset={4}>
+										{#if row.requested === 'stopped' && !row.requiresOriginalStopped}
+											<DropdownMenu.Item
+												class="menu-item"
+												onSelect={() => onAction?.('start', [row])}
+											>
+												<Play size={15} aria-hidden="true" />
+												{canApply ? m.action_start() : m.action_preview_start()}
+											</DropdownMenu.Item>
+										{/if}
+										{#if row.requested === 'running'}
+											<DropdownMenu.Item
+												class="menu-item"
+												onSelect={() => onAction?.('restart', [row])}
+											>
+												<RotateCw size={15} aria-hidden="true" />
+												{canApply ? m.action_restart() : m.action_preview_restart()}
+											</DropdownMenu.Item>
+											<DropdownMenu.Item
+												class="menu-item"
+												onSelect={() => onAction?.('stop', [row])}
+											>
+												<Square size={15} aria-hidden="true" />
+												{canApply ? m.action_stop() : m.action_preview_stop()}
+											</DropdownMenu.Item>
+										{/if}
+										{#if update?.retained}
+											<DropdownMenu.Item
+												class="menu-item"
+												onSelect={() => onAction?.('update', [row])}
+											>
+												<CircleArrowUp size={15} aria-hidden="true" />
+												{canApply
+													? m.device_update_to({ version: update.version })
+													: m.device_preview_update_to({ version: update.version })}
+											</DropdownMenu.Item>
+										{:else if update}
+											<!-- Not downloaded yet: the device's update dialog downloads it first. -->
+											<DropdownMenu.Item class="menu-item">
+												{#snippet child({ props })}
+													<!-- eslint-disable svelte/no-navigation-without-resolve -- resolve()d path plus query -->
+													<a
+														{...props}
+														href={`${resolve('/(app)/devices/[nodeId]', { nodeId: row.nodeId })}?action=update`}
+													>
+														<CircleArrowUp size={15} aria-hidden="true" />
+														{canApply
+															? m.device_update_to_download({ version: update.version })
+															: m.device_preview_update_to({ version: update.version })}
+													</a>
+													<!-- eslint-enable svelte/no-navigation-without-resolve -->
+												{/snippet}
+											</DropdownMenu.Item>
+										{/if}
 										<DropdownMenu.Item class="menu-item">
 											{#snippet child({ props })}
-												<!-- eslint-disable svelte/no-navigation-without-resolve -- resolve()d path plus query -->
 												<a
 													{...props}
-													href={`${resolve('/(app)/devices/[nodeId]', { nodeId: row.nodeId })}?action=update`}
+													href={resolve('/(app)/devices/[nodeId]', { nodeId: row.nodeId })}
 												>
-													<CircleArrowUp size={15} aria-hidden="true" />
-													{canApply
-														? m.device_update_to_download({ version: update.version })
-														: m.device_preview_update_to({ version: update.version })}
+													{m.deployments_open_device()}
 												</a>
-												<!-- eslint-enable svelte/no-navigation-without-resolve -->
 											{/snippet}
 										</DropdownMenu.Item>
-									{/if}
-									<DropdownMenu.Item class="menu-item">
-										{#snippet child({ props })}
-											<a
-												{...props}
-												href={resolve('/(app)/devices/[nodeId]', { nodeId: row.nodeId })}
-											>
-												{m.deployments_open_device()}
-											</a>
-										{/snippet}
-									</DropdownMenu.Item>
-								</DropdownMenu.Content>
-							</DropdownMenu.Portal>
-						</DropdownMenu.Root>
+									</DropdownMenu.Content>
+								</DropdownMenu.Portal>
+							</DropdownMenu.Root>
+						{/if}
 					</td>
 				{/if}
 			</tr>

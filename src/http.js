@@ -143,11 +143,10 @@ async function route(request, catalog, store, services, access, coordinator) {
     expect(site, 'Site configuration is unavailable', 503);
     expect(request.method === 'DELETE', 'Expected DELETE', 405);
     return write(current => site.removeToken(tokenPath[1], revisionParam(searchParams), async nodeId => {
+      if ([...site.journal.records.values()].some(r => r.nodeId === nodeId)) return false;
       expect(current?.nomad.address, 'Hub cannot check whether the device still exists without Nomad', 409,
         'deployment_unknown');
-      return ![...site.journal.records.values()].some(r => r.nodeId === nodeId &&
-        (r.pending || r.deleting || r.target !== current.identity(nodeId).target)) &&
-        !await current.nomad.get(`driverhub-${nodeId}`);
+      return !await current.nomad.get(`driverhub-${nodeId}`);
     }));
   }
   if (pathname === '/api/v1/site/environment') {
@@ -171,7 +170,11 @@ async function route(request, catalog, store, services, access, coordinator) {
     if (!sitePath[1]) return site.describe();
     const input = await readSettings(request);
     const setupHost = sitePath[1] === 'nomad' ? setupDownloadHost(request.headers.host, true) : null;
-    return write(current => site.configure(sitePath[1], input, () => current.checkpointTarget(), setupHost));
+    return write(async () => {
+      const configured = await site.configure(sitePath[1], input, undefined, setupHost);
+      if (sitePath[1] === 'nomad') await services.deployments?.restoreRecords();
+      return configured;
+    });
   }
   const apiTokenPath = /^\/api\/v1\/api-tokens(?:\/([0-9a-f]{32}))?$/.exec(pathname);
   if (apiTokenPath || pathname.startsWith('/api/v1/api-tokens/')) {
@@ -231,7 +234,8 @@ async function route(request, catalog, store, services, access, coordinator) {
     expect(request.method === 'GET', 'Expected GET', 405);
     expect(deployments, 'Deployments are not configured', 503);
     return { devices: await coordinator.read('directory', async () =>
-      (await deployments.list()).map(({ nodeId, driverId, version }) => ({ nodeId, driverId, version, label: deployments.label(nodeId) }))) };
+      (await deployments.list()).map(row => ({ nodeId: row.nodeId, driverId: row.driverId, version: row.version,
+        label: Object.hasOwn(row, 'label') ? row.label : deployments.label(row.nodeId) }))) };
   }
   if (pathname === '/api/v1/events') {
     expect(request.method === 'GET', 'Expected GET', 405);
@@ -249,10 +253,26 @@ async function route(request, catalog, store, services, access, coordinator) {
       label: typeof input.label === 'string' ? input.label.trim() : null, driverId: input.driverId, version: input.version },
     () => write(stage));
   }
-  const deployment = /^\/api\/v1\/deployments\/([^/]+)(?:\/(start|stop|restart|update|rollback|evaluations|history|label|rollout))?$/.exec(pathname);
+  const deployment = /^\/api\/v1\/deployments\/([^/]+)(?:\/(start|stop|restart|update|rollback|evaluations|history|label|rollout|recreate|secret|logs))?$/.exec(pathname);
   if (deployment) {
     expect(deployments, 'Deployments are not configured', 503);
     const [, nodeId, action] = deployment;
+    if (action === 'logs') {
+      expect(access === 'admin', 'Driver logs require administrator access', 403, 'admin_required');
+      expect(request.method === 'GET', 'Expected GET', 405);
+      return deployments.logs(nodeId, searchParams.get('allocationId'), searchParams.get('stream'));
+    }
+    if (action === 'secret') {
+      expect(request.method === 'PUT', 'Expected PUT', 405);
+      const input = await readSettings(request);
+      return audit(request, events, { action, nodeId }, () => write(current => current.supplySecret(nodeId, input)));
+    }
+    if (action === 'recreate') {
+      expect(request.method === 'POST', 'Expected POST', 405);
+      const { deviceRevision } = await readSettings(request);
+      if (preview(searchParams)) return deployments.recreate(nodeId, deviceRevision, true);
+      return audit(request, events, { action, nodeId }, () => write(current => current.recreate(nodeId, deviceRevision)));
+    }
     if (action === 'rollout') {
       expect(request.method === 'GET', 'Expected GET', 405);
       return { rollout: await deployments.rollout(nodeId) };
@@ -356,7 +376,7 @@ async function authorize(request, { token, apiTokens, sessions, localUsers }) {
   if (access === 'viewer') {
     const { pathname, searchParams } = new URL(request.url, 'http://localhost');
     const validation = /^\/api\/v1\/(retained|releases)\/[^/]+\/[^/]+\/(?:validate|deploy-form)$/.test(pathname);
-    const plan = /^\/api\/v1\/deployments(?:\/[^/]+\/(?:start|stop|restart|update|rollback))?$/.test(pathname) &&
+    const plan = /^\/api\/v1\/deployments(?:\/[^/]+\/(?:start|stop|restart|update|rollback|recreate))?$/.test(pathname) &&
       searchParams.get('dryRun') === 'true';
     expect(request.method === 'GET' || (request.method === 'POST' && (validation || plan)),
       'This operation requires administrator access', 403, 'admin_required');

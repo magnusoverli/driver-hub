@@ -3,6 +3,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 // Optional request-level counters; never record paths, tokens or request/response bodies.
 export const nomadTiming = new AsyncLocalStorage();
+// An inventory response has one observation budget for the whole fleet, even when
+// the configured cluster is unreachable. Mutations use their own request timeout.
+export const observationDeadline = new AsyncLocalStorage();
 
 // Credentials go to a remote Nomad over HTTPS only, unless an administrator allowed plain HTTP
 // for a trusted network in the Nomad settings.
@@ -36,7 +39,7 @@ export class Nomad {
     try {
       const response = await this.request(url, {
         headers, method, body: body && JSON.stringify(body),
-        signal: AbortSignal.timeout(20000), redirect: 'error'
+        signal: observationDeadline.getStore() ?? AbortSignal.timeout(20000), redirect: 'error'
       });
       if (allowMissing && response.status === 404) return null;
       if (!response.ok) {
@@ -78,6 +81,31 @@ export class Nomad {
   evaluations(id) { return this.collection(`job/${id}/evaluations`); }
   versions(id) { return this.call(`job/${id}/versions?diffs=false`); }
   checks(id) { return this.call(`client/allocation/${encodeURIComponent(id)}/checks`, { allowMissing: true }); }
+  async logs(id, stream) {
+    const limit = 32768;
+    const url = new URL(`/v1/client/fs/logs/${id}`, this.address);
+    url.search = new URLSearchParams({ namespace: this.namespace, task: 'driver', type: stream,
+      origin: 'end', offset: String(limit), plain: 'true', follow: 'false' });
+    try {
+      const response = await this.request(url, { headers: this.token ? { 'X-Nomad-Token': this.token } : {},
+        redirect: 'error', signal: AbortSignal.timeout(5000) });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new RequestError(502, `Driver logs unavailable (HTTP ${response.status})`, 'logs_unavailable');
+      }
+      const chunks = [];
+      let remaining = limit;
+      for await (const bytes of response.body ?? []) {
+        chunks.push(bytes.subarray(0, remaining));
+        remaining -= bytes.length;
+        if (remaining <= 0) break;
+      }
+      return Buffer.concat(chunks).toString('utf8');
+    } catch (error) {
+      if (error instanceof RequestError) throw error;
+      throw new RequestError(502, 'Driver logs unavailable', 'logs_unavailable');
+    }
+  }
   // Purging removes the job and its version history, so a deleted deployment is not listed again.
   // Nomad's deregistration has no modify-index check; callers compare revisions just before.
   deregister(id) { return this.call(`job/${id}?purge=true`, { method: 'DELETE',

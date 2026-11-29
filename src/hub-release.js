@@ -3,7 +3,7 @@
 export const repository = 'magnusoverli/driver-hub';
 export const image = `ghcr.io/${repository}`;
 export const stable = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
-export const formatEpoch = 1; // Bump before introducing an incompatible persisted-data format.
+export const formatEpoch = 2; // Older managers discard authoritative device records after a Nomad purge.
 export function newer(candidate, installed) {
   if (!stable.test(candidate) || !stable.test(installed)) return false;
   const a = candidate.slice(1).split('.').map(Number), b = installed.slice(1).split('.').map(Number);

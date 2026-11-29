@@ -622,6 +622,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deployments/{nodeId}/recreate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["recreateStoppedJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deployments/{nodeId}/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["supplyDeviceSecret"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deployments/{nodeId}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readDriverLogTail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deployments/{nodeId}/history": {
         parameters: {
             query?: never;
@@ -1093,7 +1141,7 @@ export interface components {
             /** Format: uuid */
             nodeId: string;
             /** @enum {string} */
-            action: "stage" | "start" | "stop" | "restart" | "update" | "rollback" | "rename" | "delete";
+            action: "stage" | "start" | "stop" | "restart" | "update" | "rollback" | "rename" | "delete" | "recreate" | "secret";
             /** @enum {string} */
             outcome: "succeeded" | "failed" | "uncertain";
             actor: {
@@ -1122,6 +1170,8 @@ export interface components {
             inheritSite?: boolean;
             /** @description Operator-facing device name kept by Hub, not by Nomad. Null when unnamed. */
             label?: string | null;
+            /** @description Save the device bound to the configured target without submitting a job. */
+            saveOnly?: boolean;
         };
         Preview: {
             /** @constant */
@@ -1148,6 +1198,7 @@ export interface components {
             /** Format: uuid */
             nodeId: string;
             revision: number;
+            deviceRevision?: number;
             evaluationId?: string;
             image?: string;
             replayed?: boolean;
@@ -1171,6 +1222,10 @@ export interface components {
             /** @description Whether the deployment takes its VideoIPath target and token from the site, as saved at staging. */
             inheritsSite: boolean;
             previousVersion: string | null;
+            binding?: {
+                address: string;
+                namespace: string;
+            };
             /** @enum {string} */
             communication: "unknown" | "driver-reports-connected" | "check-failed";
             /** @enum {string} */
@@ -1187,6 +1242,13 @@ export interface components {
                 /** Format: date-time */
                 observedAt?: string;
             };
+            /** @enum {string} */
+            runtimeState?: "present" | "missing" | "unknown" | "conflict" | "other_target";
+            /** Format: date-time */
+            runtimeObservedAt?: string;
+            /** @description Hub device revision, independent of the Nomad job modify index. */
+            deviceRevision?: number;
+            pendingDeletion?: boolean;
             /** @enum {string} */
             requested: "stopped" | "running";
             allocations: {
@@ -1249,6 +1311,13 @@ export interface components {
                 /** Format: date-time */
                 observedAt?: string;
             };
+            /** @enum {string} */
+            runtimeState?: "present" | "missing" | "unknown" | "conflict" | "other_target";
+            /** Format: date-time */
+            runtimeObservedAt?: string;
+            /** @description Hub device revision, independent of the Nomad job modify index. */
+            deviceRevision?: number;
+            pendingDeletion?: boolean;
             /**
              * @description Null when Nomad could not report this deployment; see communicationEvidence.reason.
              * @enum {string|null}
@@ -2935,6 +3004,131 @@ export interface operations {
             };
         };
     };
+    recreateStoppedJob: {
+        parameters: {
+            query?: {
+                /** @description Plan without publishing or registering a job. */
+                dryRun?: boolean;
+            };
+            header?: {
+                /** @description Required when using an operator session cookie. */
+                "X-Driver-Hub-Request"?: "1";
+            };
+            path: {
+                nodeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    deviceRevision: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Submission"] | components["schemas"]["Preview"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    supplyDeviceSecret: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when using an operator session cookie. */
+                "X-Driver-Hub-Request"?: "1";
+            };
+            path: {
+                nodeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    deviceRevision: number;
+                    key: string;
+                    value: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        nodeId: string;
+                        saved: boolean;
+                    };
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    readDriverLogTail: {
+        parameters: {
+            query: {
+                allocationId: string;
+                stream: "stdout" | "stderr";
+            };
+            header?: never;
+            path: {
+                nodeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        text: string;
+                    };
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getDeploymentHistory: {
         parameters: {
             query?: never;
@@ -3445,6 +3639,7 @@ export interface operations {
             content: {
                 "application/json": {
                     revision: number;
+                    deviceRevision?: number;
                     originalStopped?: boolean;
                 };
             };
@@ -3489,6 +3684,7 @@ export interface operations {
             content: {
                 "application/json": {
                     revision: number;
+                    deviceRevision?: number;
                 };
             };
         };
@@ -3532,6 +3728,7 @@ export interface operations {
             content: {
                 "application/json": {
                     revision: number;
+                    deviceRevision?: number;
                 };
             };
         };
@@ -3575,6 +3772,7 @@ export interface operations {
             content: {
                 "application/json": {
                     revision: number;
+                    deviceRevision?: number;
                     version: string;
                     settings?: {
                         [key: string]: string | number | boolean | {
@@ -3624,6 +3822,7 @@ export interface operations {
             content: {
                 "application/json": {
                     revision: number;
+                    deviceRevision?: number;
                 };
             };
         };

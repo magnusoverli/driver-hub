@@ -9,7 +9,9 @@ const actions: Record<DeploymentEvent['action'], () => string> = {
 	update: m.event_action_update,
 	rollback: m.event_action_rollback,
 	rename: m.event_action_rename,
-	delete: m.event_action_delete
+	delete: m.event_action_delete,
+	recreate: m.runtime_recreate,
+	secret: m.device_save_secret
 };
 
 export function eventActionLabel(event: Pick<DeploymentEvent, 'action' | 'version'>): string {

@@ -141,6 +141,7 @@
 	let step = $state<'choose' | 'review'>('review');
 	let version = $state<string | undefined>();
 	let revision = $state(0);
+	let deviceRevision = $state<number>();
 	let preview = $state<Preview | null>(null);
 	let problem = $state<ActionProblem | null>(null);
 	let previewing = $state(false);
@@ -193,6 +194,7 @@
 		preview = problem = null;
 		originalStopped = applying = changeSettings = settingsAttempted = false;
 		revision = deployment.revision;
+		deviceRevision = deployment.deviceRevision;
 		if (action === 'update' && configure) {
 			step = 'choose';
 			version = deployment.version;
@@ -250,6 +252,7 @@
 		return {
 			nodeId: deployment.nodeId,
 			revision,
+			deviceRevision,
 			version: action === 'update' ? version : undefined,
 			settings:
 				action === 'update' && changeSettings && settingsForm.data
@@ -299,6 +302,7 @@
 		previewing = true;
 		await onReload();
 		revision = deployment.revision;
+		deviceRevision = deployment.deviceRevision;
 		await runPreview();
 	}
 

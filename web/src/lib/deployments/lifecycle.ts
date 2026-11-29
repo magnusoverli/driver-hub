@@ -21,6 +21,7 @@ export interface ActionInput {
 	nodeId: string;
 	/** The revision the operator reviewed. A change since then is refused, not overwritten. */
 	revision: number;
+	deviceRevision?: number;
 	/** Update only: the retained version to switch to. */
 	version?: string;
 	/** Update only: replacement settings; the current ones are kept when omitted. */
@@ -34,31 +35,31 @@ function send(api: ApiClient, action: LifecycleAction, input: ActionInput, dryRu
 		path: { nodeId: input.nodeId },
 		query: dryRun ? { dryRun: true } : undefined
 	};
-	const { revision } = input;
+	const reviewed = { revision: input.revision, deviceRevision: input.deviceRevision };
 	switch (action) {
 		case 'start':
 			return unwrap(
 				api.POST('/deployments/{nodeId}/start', {
 					params,
-					body: input.originalStopped ? { revision, originalStopped: true } : { revision }
+					body: input.originalStopped ? { ...reviewed, originalStopped: true } : reviewed
 				})
 			);
 		case 'stop':
-			return unwrap(api.POST('/deployments/{nodeId}/stop', { params, body: { revision } }));
+			return unwrap(api.POST('/deployments/{nodeId}/stop', { params, body: reviewed }));
 		case 'restart':
-			return unwrap(api.POST('/deployments/{nodeId}/restart', { params, body: { revision } }));
+			return unwrap(api.POST('/deployments/{nodeId}/restart', { params, body: reviewed }));
 		case 'update':
 			if (!input.version) throw new Error('An update needs a target version');
 			return unwrap(
 				api.POST('/deployments/{nodeId}/update', {
 					params,
 					body: input.settings
-						? { revision, version: input.version, settings: input.settings }
-						: { revision, version: input.version }
+						? { ...reviewed, version: input.version, settings: input.settings }
+						: { ...reviewed, version: input.version }
 				})
 			);
 		case 'rollback':
-			return unwrap(api.POST('/deployments/{nodeId}/rollback', { params, body: { revision } }));
+			return unwrap(api.POST('/deployments/{nodeId}/rollback', { params, body: reviewed }));
 	}
 }
 

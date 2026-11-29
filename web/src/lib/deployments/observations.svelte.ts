@@ -10,6 +10,12 @@ export function freshObservations<T extends Observations>(read: () => T[]) {
 	$effect(() => {
 		let next = Infinity;
 		for (const row of rows) {
+			if (
+				row.runtimeObservedAt &&
+				row.runtimeState !== 'unknown' &&
+				row.runtimeState !== 'other_target'
+			)
+				next = Math.min(next, Date.parse(row.runtimeObservedAt) + OBSERVATION_TTL_MS);
 			if (row.approval !== 'unknown' && row.approvalEvidence?.observedAt) {
 				next = Math.min(next, Date.parse(row.approvalEvidence.observedAt) + OBSERVATION_TTL_MS);
 			}

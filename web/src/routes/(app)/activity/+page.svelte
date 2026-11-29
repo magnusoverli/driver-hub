@@ -53,13 +53,12 @@
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query
 		void replaceState(`${resolve('/(app)/activity')}${next}`, page.state);
 	});
-	const cluster = $derived(capabilities.data?.nomadConfigured === true);
 	const events = createQuery(() => ({ ...eventsQuery(api), enabled: tab === 'changes' }));
 	// Current names, so events link to devices under the name operators know them by now.
 	const directory = createQuery(() => ({
 		queryKey: [...deploymentKeys.all, 'directory'],
 		queryFn: async () => (await unwrap(api.GET('/deployments/directory'))).devices,
-		enabled: cluster && tab === 'changes'
+		enabled: tab === 'changes'
 	}));
 	const names = $derived(
 		new Map((directory.data ?? []).map((device) => [device.nodeId, deviceName(device)]))

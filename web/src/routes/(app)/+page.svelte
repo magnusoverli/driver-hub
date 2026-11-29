@@ -49,9 +49,8 @@
 	// Outcomes of actions that led here, such as deleting a device.
 	const notices = getNotices().take('/(app)');
 	const capabilities = createQuery(() => capabilitiesQuery(api));
-	// Without a cluster the manager has no devices to list and answers 503.
 	const cluster = $derived(capabilities.data?.nomadConfigured === true);
-	const deployments = createQuery(() => ({ ...deploymentsQuery(api), enabled: cluster }));
+	const deployments = createQuery(() => deploymentsQuery(api));
 	const updates = createQuery(() => ({ ...updatesQuery(api), enabled: cluster }));
 	const retained = createQuery(() => ({ ...retainedQuery(api), enabled: cluster }));
 
@@ -59,7 +58,13 @@
 	// without a cluster starts there, once; later visits to Devices stay here.
 	const landed = takeLanding('/(app)');
 	$effect(() => {
-		if (landed && session.isAdmin && capabilities.data && !cluster) {
+		if (
+			landed &&
+			session.isAdmin &&
+			capabilities.data &&
+			!cluster &&
+			deployments.data?.length === 0
+		) {
 			void goto(resolve('/(app)/settings'), { replaceState: true });
 		}
 	});
@@ -159,7 +164,7 @@
 	</Callout>
 {:else if !capabilities.data}
 	<Card><Loading label={m.devices_loading()} /></Card>
-{:else if !cluster}
+{:else if !cluster && deployments.data?.length === 0}
 	<!-- Nothing to list until the site has a cluster; setting it up is done in Settings. -->
 	<Card>
 		<EmptyState icon={Layers} title={m.devices_empty_title()}>

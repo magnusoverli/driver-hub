@@ -40,6 +40,7 @@ const site = await Site.open(environment.siteDir, {},
   { keyFile: environment.siteKeyFile, buildsAvailable: await buildxAvailable() });
 const deploymentServices = { store, inventory: new InventoryReader(site), images: new Images(environment.imagesDir),
   labels: await DeploymentLabels.open(join(dataDir, 'labels')) };
+if (site.state.nomad.address) await Deployments.forSite(site, deploymentServices).restoreRecords();
 const localUsers = await LocalUsers.open(join(dataDir, 'auth'));
 const events = await DeploymentEvents.open(join(dataDir, 'events'));
 const apiTokens = await ApiTokens.open(join(dataDir, 'auth'));

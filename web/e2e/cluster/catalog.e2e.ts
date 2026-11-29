@@ -41,9 +41,7 @@ test('a retained release works without GitHub and stages a new stopped device af
 	await expect(page).toHaveURL(/\/devices\/[0-9a-f-]{36}$/);
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Catalog test meter');
 	await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeVisible();
-	await expect(
-		page.getByText(/Create these keys in the Nomad Variable nomad\/jobs\/driverhub-[0-9a-f-]{36}:/)
-	).toBeVisible();
+	await expect(page.getByLabel('New value for meter_token')).toBeVisible();
 });
 
 test('an external driver is replaced under its existing node ID, after its inputs are checked', async ({

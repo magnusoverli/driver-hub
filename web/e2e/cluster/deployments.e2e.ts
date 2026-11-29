@@ -50,7 +50,7 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	await expect(row(/Control room meter/)).toContainText('1.5.0 published');
 	await expect(cell(/Rack B gateway/, 'state')).toHaveText('Starting');
 	await expect(cell(/Rack B gateway/, 'control')).toHaveText('No check');
-	await expect(cell(/Truck 2 meter/, 'state')).toHaveText('Unknown');
+	await expect(cell(/Truck 2 meter/, 'state')).toHaveText('Runtime unavailable');
 	await expect(row(/Edit suite meter/)).toContainText('Replaces external driver');
 	await expect(cell(/Unnamed device/, 'state')).toHaveText('Stopped');
 

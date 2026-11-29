@@ -22,7 +22,7 @@
 		type Site,
 		type VideoIPathInput
 	} from '#lib/site/settings.js';
-	import { capabilitiesQuery, systemKeys } from '#lib/system/queries.js';
+	import { systemKeys } from '#lib/system/queries.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
@@ -42,12 +42,7 @@
 	const api = getApi();
 	const queryClient = useQueryClient();
 	const site = createQuery(() => siteQuery(api));
-	const capabilities = createQuery(() => capabilitiesQuery(api));
-	// Device names for the token assignments, when the cluster can report them.
-	const deployments = createQuery(() => ({
-		...deploymentsQuery(api),
-		enabled: capabilities.data?.nomadConfigured === true
-	}));
+	const deployments = createQuery(() => deploymentsQuery(api));
 	const devices = $derived(new Map((deployments.data ?? []).map((d) => [d.nodeId, d])));
 
 	let address = $state('');

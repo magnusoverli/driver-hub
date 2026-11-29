@@ -273,6 +273,32 @@
 		}
 	}
 
+	async function saveOnly() {
+		attempted = true;
+		if (
+			busy ||
+			!session.isAdmin ||
+			!form.data ||
+			nameError ||
+			idError ||
+			fieldProblems(form.data, values).size
+		)
+			return;
+		busy = true;
+		problem = null;
+		try {
+			const result = await stageDeployment(api, { ...body(), saveOnly: true }, key, false);
+			if ('nodeId' in result) {
+				void client.invalidateQueries({ queryKey: deploymentKeys.all });
+				await goto(resolve('/(app)/devices/[nodeId]', { nodeId: result.nodeId }));
+			}
+		} catch (error) {
+			problem = stageProblem(error, true);
+		} finally {
+			busy = false;
+		}
+	}
+
 	/** Closing the review drops its plan; after a refused request the next one gets a new key. */
 	$effect(() => {
 		if (reviewOpen || !review) return;
@@ -500,6 +526,9 @@
 						>
 							{m.stage_preview()}
 						</Button>
+						{#if session.isAdmin}<Button onclick={saveOnly} disabled={busy || !release}>
+								{m.device_save_only()}
+							</Button>{/if}
 						<Button variant="ghost" href={cancel} fullWidth>{m.common_cancel()}</Button>
 					</div>
 				</div>

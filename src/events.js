@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { uuidPattern } from './request-key.js';
 
-export const eventActions = ['stage', 'start', 'stop', 'restart', 'update', 'rollback', 'rename', 'delete'];
+export const eventActions = ['stage', 'start', 'stop', 'restart', 'update', 'rollback', 'rename', 'delete', 'recreate', 'secret'];
 export const eventOutcomes = ['succeeded', 'failed', 'uncertain'];
 const actorKinds = ['operator', 'token', 'admin-token', 'local'];
 const limit = 1000;

@@ -22,6 +22,8 @@
 	import { retainedQuery } from '#lib/catalog/queries.js';
 	import AllocationsTable from '#lib/deployments/AllocationsTable.svelte';
 	import DeleteDeploymentDialog from '#lib/deployments/DeleteDeploymentDialog.svelte';
+	import DeviceSecret from '#lib/deployments/DeviceSecret.svelte';
+	import { errorMessage } from '#lib/api/messages.js';
 	import DeviceFacts from '#lib/deployments/DeviceFacts.svelte';
 	import EvaluationsTable from '#lib/deployments/EvaluationsTable.svelte';
 	import HistoryTable from '#lib/deployments/HistoryTable.svelte';
@@ -54,6 +56,7 @@
 		evidenceText,
 		runState,
 		runStateLabel,
+		runtimeIssue,
 		shortId,
 		updateTargets,
 		type Condition
@@ -88,6 +91,30 @@
 	const validId = $derived(UUID.test(nodeId));
 	const detail = createQuery(() => ({ ...deploymentQuery(api, nodeId), enabled: validId }));
 	const loaded = $derived(validId && detail.data !== undefined);
+	const readRows = freshObservations(() => (detail.data ? [detail.data] : []));
+	const deployment = $derived(readRows()[0]);
+	const issue = $derived(deployment && runtimeIssue(deployment));
+	let repairing = $state(false);
+	let repairError = $state('');
+	async function recreate() {
+		const deviceRevision = detail.data?.deviceRevision;
+		if (deviceRevision === undefined || repairing) return;
+		repairing = true;
+		repairError = '';
+		try {
+			await unwrap(
+				api.POST('/deployments/{nodeId}/recreate', {
+					params: { path: { nodeId } },
+					body: { deviceRevision }
+				})
+			);
+			await refresh();
+		} catch (error) {
+			repairError = errorMessage(error);
+		} finally {
+			repairing = false;
+		}
+	}
 	const TABS = ['overview', 'allocations', 'events', 'evaluations', 'versions'] as const;
 	type Tab = (typeof TABS)[number];
 	// The tab lives in the address, so a link can point at a device's allocations or events.
@@ -106,26 +133,24 @@
 	}));
 	const history = createQuery(() => ({
 		...historyQuery(api, nodeId),
-		enabled: loaded && (tab === 'versions' || detail.data?.requested === 'stopped'),
+		enabled: loaded && !issue && (tab === 'versions' || detail.data?.requested === 'stopped'),
 		refetchInterval: tab === 'versions' ? 30_000 : false
 	}));
 	const evaluations = createQuery(() => ({
 		...evaluationsQuery(api, nodeId),
-		enabled: loaded && tab === 'evaluations'
+		enabled: loaded && !issue && tab === 'evaluations'
 	}));
 	const rollout = createQuery(() => ({
 		queryKey: [...deploymentKeys.device(nodeId), 'rollout', detail.data?.revision],
 		queryFn: async () =>
 			(await unwrap(api.GET('/deployments/{nodeId}/rollout', { params: { path: { nodeId } } })))
 				.rollout,
-		enabled: loaded && tab === 'evaluations',
+		enabled: loaded && !issue && tab === 'evaluations',
 		refetchInterval: 30_000
 	}));
 	const retained = createQuery(() => ({ ...retainedQuery(api), enabled: loaded }));
 	const updates = createQuery(() => ({ ...updatesQuery(api), enabled: loaded }));
 
-	const readRows = freshObservations(() => (detail.data ? [detail.data] : []));
-	const deployment = $derived(readRows()[0]);
 	const notFound = $derived(!validId || (isApiError(detail.error) && detail.error.status === 404));
 	const targets = $derived(deployment ? updateTargets(deployment, retained.data ?? []) : []);
 	// A newer upstream version worth mentioning only while it still has to be downloaded.
@@ -140,7 +165,7 @@
 			history.data !== undefined &&
 			history.data.every((entry) => entry.requested === 'stopped')
 	);
-	const secrets = $derived(deployment ? secretReferences(deployment.settings) : []);
+	const secrets = $derived(deployment ? [...new Set(secretReferences(deployment.settings))] : []);
 	// Tasks Hub cannot do or check for the operator, shown until the driver first runs.
 	const beforeStart = $derived(
 		deployment?.requested === 'stopped' &&
@@ -167,6 +192,7 @@
 		next: LifecycleAction,
 		options: { configure?: boolean; version?: string } = {}
 	) {
+		if (issue) return;
 		action = next;
 		configure = options.configure ?? false;
 		fixedVersion = options.version;
@@ -316,7 +342,7 @@
 				<StateIndicator
 					variant="pill"
 					tone={neverStarted ? 'muted' : runTone[run]}
-					label={neverStarted ? m.state_never_started() : runStateLabel(run)}
+					label={issue ?? (neverStarted ? m.state_never_started() : runStateLabel(run))}
 				/>
 			</span>
 			<span>
@@ -329,14 +355,18 @@
 			{/if}
 		{/snippet}
 		{#snippet actions()}
-			{#if offered}
+			{#if !issue && offered}
 				<Button icon={CircleArrowUp} onclick={() => openAction('update', { version: offered })}>
 					{admin
 						? m.device_update_to({ version: offered })
 						: m.device_preview_update_to({ version: offered })}
 				</Button>
 			{/if}
-			{#if deployment.requested === 'stopped'}
+			{#if issue}
+				{#if admin && deployment.runtimeState === 'missing' && !deployment.pendingDeletion}
+					<Button onclick={recreate} busy={repairing}>{m.runtime_recreate()}</Button>
+				{/if}
+			{:else if deployment.requested === 'stopped'}
 				<Button variant="primary" icon={Play} onclick={() => openAction('start')}>
 					{admin ? m.action_start() : m.action_preview_start()}
 				</Button>
@@ -356,7 +386,7 @@
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Portal>
 					<DropdownMenu.Content class="menu-content" align="end" sideOffset={6}>
-						{#if admin}
+						{#if !issue && admin}
 							<DropdownMenu.Item
 								class="menu-item"
 								onSelect={() => openAction('update', { configure: true })}
@@ -365,17 +395,18 @@
 								{m.configure_action()}
 							</DropdownMenu.Item>
 						{/if}
-						<DropdownMenu.Item class="menu-item" onSelect={() => openAction('update')}>
-							<CircleArrowUp size={15} aria-hidden="true" />
-							{admin ? m.device_change_version() : m.device_preview_change_version()}
-						</DropdownMenu.Item>
-						{#if deployment.previousVersion}
-							<DropdownMenu.Item class="menu-item" onSelect={() => openAction('rollback')}>
-								<Undo2 size={15} aria-hidden="true" />
-								{admin
-									? m.action_rollback({ version: deployment.previousVersion })
-									: m.action_preview_rollback({ version: deployment.previousVersion })}
+						{#if !issue}<DropdownMenu.Item class="menu-item" onSelect={() => openAction('update')}>
+								<CircleArrowUp size={15} aria-hidden="true" />
+								{admin ? m.device_change_version() : m.device_preview_change_version()}
 							</DropdownMenu.Item>
+							{#if deployment.previousVersion}
+								<DropdownMenu.Item class="menu-item" onSelect={() => openAction('rollback')}>
+									<Undo2 size={15} aria-hidden="true" />
+									{admin
+										? m.action_rollback({ version: deployment.previousVersion })
+										: m.action_preview_rollback({ version: deployment.previousVersion })}
+								</DropdownMenu.Item>
+							{/if}
 						{/if}
 						{#if admin}
 							<DropdownMenu.Item class="menu-item" onSelect={() => (renameOpen = true)}>
@@ -406,6 +437,14 @@
 	{#if setupNotice}
 		<Callout tone={setupNotice.tone} title={setupNotice.title} live>{setupNotice.body}</Callout>
 	{/if}
+	{#if issue}
+		<Callout tone="warn" title={issue}>
+			{deployment.runtimeState === 'missing'
+				? m.runtime_recreate_help()
+				: m.runtime_diagnostics_unavailable()}
+		</Callout>
+	{/if}
+	{#if repairError}<Callout tone="fail" live>{repairError}</Callout>{/if}
 	{#if visibleNotice}
 		<!-- Neutral, not "verified": Nomad accepting a change says nothing about the driver yet. -->
 		<Callout title={visibleNotice.title} live>{visibleNotice.body}</Callout>
@@ -586,7 +625,7 @@
 						<h2 id="configuration-heading" class="section-title">
 							{m.deployment_configuration_title()}
 						</h2>
-						{#if admin}
+						{#if admin && !issue}
 							<Button size="sm" onclick={() => openAction('update', { configure: true })}>
 								{m.configure_edit()}
 							</Button>
@@ -594,6 +633,15 @@
 					</div>
 					<div class="section-body">
 						<ConfigurationList settings={deployment.settings} />
+						{#if admin && !issue && deployment.requested === 'stopped' && deployment.deviceRevision !== undefined}
+							{#each secrets as key (`${deployment.nodeId}:${key}`)}
+								<DeviceSecret
+									nodeId={deployment.nodeId}
+									deviceRevision={deployment.deviceRevision}
+									secretKey={key}
+								/>
+							{/each}
+						{/if}
 						{#if secrets.length}
 							<p class="footnote settings-note">
 								{m.deployment_configuration_note({ nodeId: deployment.nodeId })}
@@ -617,6 +665,10 @@
 							</span>
 						</div>
 						<Facts>
+							{#if deployment.binding}
+								<dt>Nomad target</dt>
+								<dd>{deployment.binding.address} · {deployment.binding.namespace}</dd>
+							{/if}
 							<dt>{m.facts_driver()}</dt>
 							<dd>
 								<a href={resolve('/(app)/catalog/[driverId]', { driverId: deployment.driverId })}>
@@ -626,7 +678,12 @@
 							<dt>{m.facts_version()}</dt>
 							<dd>
 								<span class="mono">{deployment.version}</span>
-								<button type="button" class="inline-action" onclick={() => openAction('update')}>
+								<button
+									type="button"
+									disabled={Boolean(issue)}
+									class="inline-action"
+									onclick={() => openAction('update')}
+								>
 									{admin ? m.device_change_version_short() : m.device_preview_change_version()}
 								</button>
 								{#if deployment.previousVersion}
@@ -646,8 +703,12 @@
 	{/snippet}
 
 	{#snippet allocationsPanel()}
-		{#if deployment.allocations.length}
-			<AllocationsTable allocations={deployment.allocations} />
+		{#if issue}<p class="panel-note">{m.runtime_diagnostics_unavailable()}</p>
+		{:else if deployment.allocations.length}
+			<AllocationsTable
+				allocations={deployment.allocations}
+				logsFor={admin ? deployment.nodeId : undefined}
+			/>
 		{:else}
 			<p class="panel-note">{m.deployment_no_allocations()}</p>
 		{/if}
@@ -667,7 +728,8 @@
 	{/snippet}
 
 	{#snippet historyPanel()}
-		{#if history.data?.length}
+		{#if issue}<p class="panel-note">{m.runtime_diagnostics_unavailable()}</p>
+		{:else if history.data?.length}
 			<HistoryTable history={history.data} currentRevision={deployment.revision} />
 		{:else if history.error}
 			<p class="panel-note">{m.deployment_panel_error({ detail: history.error.message })}</p>
@@ -685,7 +747,8 @@
 		{:else if rollout.error}<p class="panel-note">
 				{m.deployment_panel_error({ detail: rollout.error.message })}
 			</p>{/if}
-		{#if evaluations.data?.length}
+		{#if issue}<p class="panel-note">{m.runtime_diagnostics_unavailable()}</p>
+		{:else if evaluations.data?.length}
 			<EvaluationsTable evaluations={evaluations.data} />
 		{:else if evaluations.error}
 			<p class="panel-note">

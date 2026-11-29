@@ -83,6 +83,10 @@ Driver Hub is a management and monitoring console for VideoIPath external driver
 
 **Review before applying.** Hub asks Nomad to plan a start, stop, restart, update, configuration change or rollback, for one device or for each selected device. The preview shows the version, requested state, pinned image and placement. Hub applies the revision you reviewed; if another operator has changed it, you get a conflict instead of overwriting their work. Viewers can inspect these plans; administrators apply them.
 
+**Hub owns the device; Nomad runs the job.** Choose **Save device without staging** to save a configured device before contacting its assigned cluster. Its name, configuration, requested state, selected image and rollback release remain in Hub if the job is purged or the cluster becomes unreachable. **Job missing** means Hub confirmed absence on the assigned target. **Create stopped job** restores that device's saved configuration; starting it is a separate decision. Switching clusters never moves a device. Nomad can still reschedule an existing job while Hub is offline.
+
+Administrators can supply referenced secrets on the stopped device's **Overview** and read bounded stdout/stderr on **Allocations**, with the [corresponding Nomad permissions](OPERATIONS.md#deploy-and-migrate). VideoIPath approval and communication are reported independently of process state.
+
 ![Update preview for Studio 3 meter showing the change from version 1.3.0 to 1.4.0, the pinned image and Nomad's placement result](docs/screenshots/update-preview.png)
 
 ![Restarting two selected devices together: each device's plan is ready before anything is applied](docs/screenshots/bulk-restart.png)
