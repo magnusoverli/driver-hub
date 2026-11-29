@@ -85,7 +85,7 @@
 	);
 </script>
 
-<PageHeader title={m.nav_site_setup()} description={m.site_setup_description()} />
+<PageHeader title={m.nav_site_setup()} />
 
 {#if capabilities.error}
 	<Callout tone="fail" title={m.overview_error_title()} live>{capabilities.error.message}</Callout>
@@ -99,10 +99,8 @@
 	<Card title={m.setup_title()} description={m.setup_description()} flush>
 		<SetupChecklist {steps} />
 	</Card>
-{:else if loaded && settled && attention === 0}
-	<Callout tone="ok" title={m.site_setup_ready()} />
 {/if}
 
-<Card title={m.readiness_title()} description={m.readiness_description()} flush>
+<Card title={m.readiness_title()} flush>
 	<ReadinessList {items} showSettings />
 </Card>

@@ -35,6 +35,8 @@ export interface Driver {
 	custom: boolean;
 	/** Devices that run any version of this driver. */
 	devices: number;
+	/** Devices that run an older version than `latest`; site builds are not counted. */
+	behind: number;
 }
 
 export interface CatalogInput {
@@ -100,14 +102,22 @@ export function catalogDrivers({
 		const versions = [...map.values()].sort((a, b) => compareVersions(b.version, a.version));
 		const stable = versions.find((version) => !version.prerelease && !isBuild(version.version));
 		const newestDownloaded = versions.find((version) => version.state === 'downloaded');
+		const latest = stable ?? versions[0];
 		drivers.push({
 			driverId,
 			name: newestDownloaded?.retained?.displayName ?? publishedNames.get(driverId) ?? driverId,
 			versions,
-			latest: stable ?? versions[0],
+			latest,
 			newestDownloaded,
 			custom: versions.every((version) => version.custom),
-			devices: devices.filter((device) => device.driverId === driverId).length
+			devices: devices.filter((device) => device.driverId === driverId).length,
+			behind: devices.filter(
+				(device) =>
+					device.driverId === driverId &&
+					!isBuild(device.version) &&
+					!isBuild(latest.version) &&
+					compareVersions(device.version, latest.version) < 0
+			).length
 		});
 	}
 	const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });

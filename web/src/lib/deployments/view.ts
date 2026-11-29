@@ -28,6 +28,66 @@ export function condition(input: StatusInput): Condition {
 	return path.control === 'verified' ? 'connected' : 'running';
 }
 
+/** Whether Nomad runs the driver: the run state shown in lists and headers. */
+export type RunState = 'running' | 'starting' | 'failed' | 'stopped' | 'unknown';
+
+export function runState(input: StatusInput): RunState {
+	if (input.requested === null) return 'unknown';
+	const path = statusPath(input);
+	if (path.requested === 'inactive') return 'stopped';
+	if (path.allocation === 'failed') return 'failed';
+	if (path.allocation === 'pending') return 'starting';
+	return 'running';
+}
+
+/** The driver's own control check, separate from whether Nomad runs it. */
+export type CheckState = 'passing' | 'failing' | 'none' | 'unknown' | 'inactive';
+
+export function checkState(
+	input: StatusInput & { communicationEvidence: CommunicationEvidence }
+): CheckState {
+	const path = statusPath(input);
+	if (path.control === 'verified') return 'passing';
+	if (path.control === 'failed') return 'failing';
+	if (path.control === 'inactive') return 'inactive';
+	return input.communicationEvidence.reason === 'no_control_check' ? 'none' : 'unknown';
+}
+
+/** Whether VideoIPath Inventory has a configured external-driver record for the node ID. */
+export type InventoryState = 'listed' | 'missing' | 'unknown';
+
+export function inventoryState(input: Pick<StatusInput, 'approval'>): InventoryState {
+	return input.approval === 'verified'
+		? 'listed'
+		: input.approval === 'not-added'
+			? 'missing'
+			: 'unknown';
+}
+
+const runLabels: Record<RunState, () => string> = {
+	running: m.state_running,
+	starting: m.state_starting,
+	failed: m.state_failed,
+	stopped: m.state_stopped,
+	unknown: m.state_unknown
+};
+const checkLabels: Record<CheckState, () => string> = {
+	passing: m.check_passing,
+	failing: m.check_failing,
+	none: m.check_none,
+	unknown: m.check_unknown,
+	inactive: m.check_inactive
+};
+const inventoryLabels: Record<InventoryState, () => string> = {
+	listed: m.inventory_listed,
+	missing: m.inventory_missing,
+	unknown: m.inventory_unknown
+};
+
+export const runStateLabel = (value: RunState) => runLabels[value]();
+export const checkStateLabel = (value: CheckState) => checkLabels[value]();
+export const inventoryStateLabel = (value: InventoryState) => inventoryLabels[value]();
+
 const attention = new Set<Condition>(['unavailable', 'allocation-failed', 'check-failed']);
 
 /** Conditions an operator should look at: Hub has evidence of a failure, or no status at all. */

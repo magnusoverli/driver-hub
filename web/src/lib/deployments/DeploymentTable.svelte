@@ -1,29 +1,115 @@
 <script lang="ts">
+	import { DropdownMenu } from 'bits-ui';
+	import CircleArrowUp from '@lucide/svelte/icons/circle-arrow-up';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import Play from '@lucide/svelte/icons/play';
+	import RotateCw from '@lucide/svelte/icons/rotate-cw';
+	import Square from '@lucide/svelte/icons/square';
 	import { resolve } from '$app/paths';
 	import { m } from '#lib/paraglide/messages.js';
+	import { clock } from '#lib/time/clock.svelte.js';
+	import { formatAge, formatTimestamp } from '#lib/time/format.js';
 	import Badge from '#lib/ui/Badge.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
+	import StateIndicator from '#lib/ui/StateIndicator.svelte';
 	import Table from '#lib/ui/Table.svelte';
-	import ConditionLabel from './ConditionLabel.svelte';
+	import type { BulkAction } from './bulk';
 	import type { DeploymentSummary } from './queries';
-	import { deviceName, shortId, type UpdateHint } from './view';
+	import { checkTone, inventoryTone, runTone } from './states';
+	import {
+		checkState,
+		checkStateLabel,
+		deviceName,
+		evidenceText,
+		inventoryState,
+		inventoryStateLabel,
+		runState,
+		runStateLabel,
+		shortId,
+		type UpdateHint
+	} from './view';
 
-	type Props = { rows: DeploymentSummary[]; updates: ReadonlyMap<string, UpdateHint> };
+	type Props = {
+		rows: DeploymentSummary[];
+		updates: ReadonlyMap<string, UpdateHint>;
+		/** Node IDs of the selected rows; selection is offered only with `onAction`. */
+		selected?: string[];
+		/** Runs a lifecycle action on the given devices, after the operator reviews its plan. */
+		onAction?: (action: BulkAction, rows: DeploymentSummary[]) => void;
+		/** Administrators apply changes; viewers can only preview them. */
+		canApply?: boolean;
+	};
 
-	let { rows, updates }: Props = $props();
+	let { rows, updates, selected = $bindable([]), onAction, canApply = false }: Props = $props();
+
+	const selectable = $derived(onAction !== undefined);
+	const allSelected = $derived(
+		rows.length > 0 && rows.every((row) => selected.includes(row.nodeId))
+	);
+	const someSelected = $derived(!allSelected && rows.some((row) => selected.includes(row.nodeId)));
+
+	function toggleAll() {
+		const shown = new Set(rows.map((row) => row.nodeId));
+		selected = allSelected
+			? selected.filter((id) => !shown.has(id))
+			: [...new Set([...selected, ...shown])];
+	}
+
+	function toggle(nodeId: string) {
+		selected = selected.includes(nodeId)
+			? selected.filter((id) => id !== nodeId)
+			: [...selected, nodeId];
+	}
 </script>
 
 <Table label={m.deployments_table_label()}>
 	<thead>
 		<tr>
+			{#if selectable}
+				<th scope="col" class="select">
+					<input
+						type="checkbox"
+						aria-label={m.bulk_select_all()}
+						checked={allSelected}
+						indeterminate={someSelected}
+						onchange={toggleAll}
+					/>
+				</th>
+			{/if}
 			<th scope="col">{m.deployments_column_device()}</th>
 			<th scope="col">{m.deployments_column_driver()}</th>
-			<th scope="col">{m.deployments_column_status()}</th>
+			<th scope="col">{m.deployments_column_state()}</th>
+			<th scope="col">{m.deployments_column_control()}</th>
+			<th scope="col">{m.deployments_column_inventory()}</th>
+			<th scope="col">{m.deployments_column_client()}</th>
+			<th scope="col" class="numeric">{m.deployments_column_uptime()}</th>
+			{#if selectable}<th scope="col">
+					<span class="visually-hidden">{m.common_actions()}</span>
+				</th>{/if}
 		</tr>
 	</thead>
 	<tbody>
 		{#each rows as row (row.nodeId)}
 			{@const update = updates.get(row.nodeId)}
-			<tr data-row-link>
+			{@const run = runState(row)}
+			{@const check = checkState(row)}
+			{@const inventory = inventoryState(row)}
+			{@const started = run === 'running' ? row.allocation?.startedAt : undefined}
+			<tr
+				data-row-link
+				data-node-id={row.nodeId}
+				data-selected={selected.includes(row.nodeId) || undefined}
+			>
+				{#if selectable}
+					<td class="select above">
+						<input
+							type="checkbox"
+							aria-label={m.bulk_select_row({ name: deviceName(row) })}
+							checked={selected.includes(row.nodeId)}
+							onchange={() => toggle(row.nodeId)}
+						/>
+					</td>
+				{/if}
 				<td>
 					<div class="device">
 						<a
@@ -52,7 +138,92 @@
 						{/if}
 					</div>
 				</td>
-				<td><ConditionLabel input={row} /></td>
+				<td data-column="state">
+					<StateIndicator variant="pill" tone={runTone[run]} label={runStateLabel(run)} />
+				</td>
+				<td data-column="control">
+					<StateIndicator
+						tone={checkTone[check]}
+						label={checkStateLabel(check)}
+						title={evidenceText(row.communicationEvidence)}
+					/>
+				</td>
+				<td data-column="inventory">
+					<StateIndicator tone={inventoryTone[inventory]} label={inventoryStateLabel(inventory)} />
+				</td>
+				<td><span class="mono host">{row.allocation?.host ?? '—'}</span></td>
+				<td class="numeric">
+					{#if started}
+						<time datetime={started} title={formatTimestamp(started)}>
+							{formatAge(started, clock.now)}
+						</time>
+					{:else}
+						<span class="none">—</span>
+					{/if}
+				</td>
+				{#if selectable}
+					<td class="row-actions above">
+						<DropdownMenu.Root>
+							<DropdownMenu.Trigger>
+								{#snippet child({ props })}
+									<IconButton
+										{...props}
+										size="sm"
+										icon={Ellipsis}
+										label={m.deployments_row_actions({ name: deviceName(row) })}
+									/>
+								{/snippet}
+							</DropdownMenu.Trigger>
+							<DropdownMenu.Portal>
+								<DropdownMenu.Content class="menu-content" align="end" sideOffset={4}>
+									{#if row.requested === 'stopped' && !row.requiresOriginalStopped}
+										<DropdownMenu.Item
+											class="menu-item"
+											onSelect={() => onAction?.('start', [row])}
+										>
+											<Play size={15} aria-hidden="true" />
+											{canApply ? m.action_start() : m.action_preview_start()}
+										</DropdownMenu.Item>
+									{/if}
+									{#if row.requested === 'running'}
+										<DropdownMenu.Item
+											class="menu-item"
+											onSelect={() => onAction?.('restart', [row])}
+										>
+											<RotateCw size={15} aria-hidden="true" />
+											{canApply ? m.action_restart() : m.action_preview_restart()}
+										</DropdownMenu.Item>
+										<DropdownMenu.Item class="menu-item" onSelect={() => onAction?.('stop', [row])}>
+											<Square size={15} aria-hidden="true" />
+											{canApply ? m.action_stop() : m.action_preview_stop()}
+										</DropdownMenu.Item>
+									{/if}
+									{#if update?.retained}
+										<DropdownMenu.Item
+											class="menu-item"
+											onSelect={() => onAction?.('update', [row])}
+										>
+											<CircleArrowUp size={15} aria-hidden="true" />
+											{canApply
+												? m.device_update_to({ version: update.version })
+												: m.device_preview_update_to({ version: update.version })}
+										</DropdownMenu.Item>
+									{/if}
+									<DropdownMenu.Item class="menu-item">
+										{#snippet child({ props })}
+											<a
+												{...props}
+												href={resolve('/(app)/devices/[nodeId]', { nodeId: row.nodeId })}
+											>
+												{m.deployments_open_device()}
+											</a>
+										{/snippet}
+									</DropdownMenu.Item>
+								</DropdownMenu.Content>
+							</DropdownMenu.Portal>
+						</DropdownMenu.Root>
+					</td>
+				{/if}
 			</tr>
 		{/each}
 	</tbody>
@@ -64,7 +235,7 @@
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
-		gap: var(--space-1);
+		gap: 2px;
 	}
 
 	/* Identifiers read as a unit; the table scrolls rather than breaking them at hyphens. */
@@ -76,6 +247,7 @@
 		color: var(--text);
 		font-weight: var(--weight-semibold);
 		text-decoration: none;
+		white-space: nowrap;
 	}
 
 	.name:hover {
@@ -93,5 +265,57 @@
 		gap: var(--space-2);
 		color: var(--text-3);
 		font-size: var(--text-sm);
+	}
+
+	.host {
+		color: var(--text-2);
+		font-size: var(--text-sm);
+		white-space: nowrap;
+	}
+
+	.numeric {
+		color: var(--text-2);
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+		white-space: nowrap;
+	}
+
+	.none {
+		color: var(--text-3);
+	}
+
+	/* Dense rows: this is a list to scan, not to read. */
+	tbody td {
+		padding-top: var(--space-2);
+		padding-bottom: var(--space-2);
+	}
+
+	.select {
+		width: 1px;
+		padding-right: 0;
+	}
+
+	.select input {
+		width: 1rem;
+		height: 1rem;
+		accent-color: var(--accent);
+		cursor: pointer;
+	}
+
+	.row-actions {
+		width: 1px;
+		padding-left: 0;
+		text-align: right;
+	}
+
+	/* Controls in a row stay clickable above the link that covers the row. */
+	.above {
+		position: relative;
+		z-index: 1;
+	}
+
+	tr[data-selected] {
+		background: var(--accent-soft);
 	}
 </style>

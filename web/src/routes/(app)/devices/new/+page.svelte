@@ -24,7 +24,7 @@
 		previewAction,
 		type Preview
 	} from '#lib/deployments/lifecycle.js';
-	import { deploymentKeys } from '#lib/deployments/queries.js';
+	import { deploymentKeys, deploymentQuery } from '#lib/deployments/queries.js';
 	import {
 		deployForm,
 		nodeIdProblem,
@@ -33,7 +33,7 @@
 		type StageBody,
 		type StageProblem
 	} from '#lib/deployments/stage.js';
-	import { imageDigest, labelProblem } from '#lib/deployments/view.js';
+	import { deviceName, imageDigest, labelProblem } from '#lib/deployments/view.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
 	import { getNotices } from '#lib/shell/notices.js';
@@ -42,15 +42,13 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
+	import Dialog from '#lib/ui/Dialog.svelte';
 	import Facts from '#lib/ui/Facts.svelte';
 	import Loading from '#lib/ui/Loading.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import RadioGroup from '#lib/ui/RadioGroup.svelte';
 	import SelectField from '#lib/ui/SelectField.svelte';
 	import TextField from '#lib/ui/TextField.svelte';
-
-	const STEPS = ['driver', 'device', 'settings', 'review'] as const;
-	type Step = (typeof STEPS)[number];
 
 	const api = getApi();
 	const session = getSession();
@@ -67,11 +65,17 @@
 		)
 	);
 
-	// The catalog links here with the release already chosen.
+	// The catalog links here with the release already chosen; Duplicate also names a device to copy.
 	const requested = new URL(location.href).searchParams;
 	let driverId = $state(requested.get('driver') ?? '');
 	let version = $state(requested.get('version') ?? '');
-	let step = $state<Step>(requested.get('driver') ? 'device' : 'driver');
+	const from = requested.get('from');
+	const source = createQuery(() => ({
+		...deploymentQuery(api, from ?? ''),
+		enabled: from !== null && /^[0-9a-f-]{36}$/.test(from),
+		refetchInterval: false
+	}));
+	let copied = false;
 
 	const driver = $derived(drivers.find((entry) => entry.driverId === driverId));
 	const downloadedVersions = $derived(
@@ -86,10 +90,7 @@
 	});
 	$effect(() => {
 		if (retained.data && !drivers.some((entry) => entry.driverId === driverId)) {
-			untrack(() => {
-				driverId = drivers[0]?.driverId ?? '';
-				step = 'driver';
-			});
+			untrack(() => (driverId = drivers[0]?.driverId ?? ''));
 		}
 	});
 
@@ -100,8 +101,8 @@
 	let connection = $state<'site' | 'manual'>('site');
 	let label = $state('');
 	let values = $state<SettingValues>({});
-	let attemptedDevice = $state(false);
 	let attempted = $state(false);
+	let reviewOpen = $state(false);
 	let busy = $state(false);
 	let problem = $state<StageProblem | null>(null);
 	let review = $state<{ body: StageBody; nodeId: string; plan: Preview } | null>(null);
@@ -120,10 +121,29 @@
 		enabled: capabilities.data !== undefined && release !== undefined
 	}));
 
+	// A duplicate starts from the source device's connection choice and name.
+	$effect(() => {
+		const original = source.data;
+		if (!original) return;
+		untrack(() => {
+			if (!label) label = m.add_device_copy_name({ name: deviceName(original) });
+			connection = original.inheritsSite ? 'site' : 'manual';
+		});
+	});
+
 	// Keep what the operator typed when the form changes shape, for example to manual settings.
+	// A duplicate's first form starts from the source device's configuration.
 	$effect(() => {
 		const data = form.data;
-		if (data) untrack(() => (values = { ...initialValues(data), ...pick(values, data) }));
+		if (!data) return;
+		untrack(() => {
+			if (source.data && !copied && data.inheritsSite === source.data.inheritsSite) {
+				copied = true;
+				values = initialValues(data, source.data.settings);
+				return;
+			}
+			values = { ...initialValues(data), ...pick(values, data) };
+		});
 	});
 
 	function pick(current: SettingValues, data: NonNullable<typeof form.data>): SettingValues {
@@ -143,10 +163,8 @@
 	/** The API allows unnamed devices, but every device set up here gets a name. */
 	const nameProblem = (value: string) =>
 		value.trim() ? labelProblem(value) : m.stage_error_name_required();
-	const nameError = $derived(attemptedDevice ? nameProblem(label) : null);
-	const idError = $derived(
-		attemptedDevice && identity === 'replace' ? nodeIdProblem(existingId) : null
-	);
+	const nameError = $derived(attempted ? nameProblem(label) : null);
+	const idError = $derived(attempted && identity === 'replace' ? nodeIdProblem(existingId) : null);
 	const variable = $derived(`nomad/jobs/driverhub-${nodeId || '…'}`);
 	const releaseName = $derived(release?.displayName ?? driverId);
 
@@ -161,23 +179,12 @@
 		};
 	}
 
-	function chooseDriver(event: SubmitEvent) {
-		event.preventDefault();
-		if (release) step = 'device';
-	}
-
-	function describeDevice(event: SubmitEvent) {
-		event.preventDefault();
-		attemptedDevice = true;
-		if (nameProblem(label) || (identity === 'replace' && nodeIdProblem(existingId))) return;
-		step = 'settings';
-	}
-
 	async function preview(event: SubmitEvent) {
 		event.preventDefault();
 		attempted = true;
 		problem = null;
-		if (!form.data || busy) return;
+		if (!form.data || busy || !release) return;
+		if (nameProblem(label) || (identity === 'replace' && nodeIdProblem(existingId))) return;
 		const issues = fieldProblems(form.data, values);
 		if (issues.size) {
 			if (
@@ -206,7 +213,7 @@
 			const plan = await stageDeployment(api, request, key, true);
 			if ('preview' in plan) {
 				review = { body: request, nodeId, plan };
-				step = 'review';
+				reviewOpen = true;
 			}
 		} catch (error) {
 			problem = stageProblem(error, false);
@@ -222,7 +229,7 @@
 			// A different request may not reuse the key of one whose outcome is unknown.
 			key = operationKey();
 			review = null;
-			step = 'settings';
+			reviewOpen = false;
 			problem = { kind: 'other', message: m.stage_problem_preview_again() };
 			return;
 		}
@@ -259,37 +266,30 @@
 			if (problem.kind === 'uncertain') possiblyStaged = review.nodeId;
 			if (problem.kind === 'settings') {
 				review = null;
-				step = 'settings';
+				reviewOpen = false;
 			}
 		} finally {
 			busy = false;
 		}
 	}
 
-	/** Back one step; leaving the review drops its plan, and a refused request gets a new key. */
-	function back() {
-		problem = null;
-		if (step === 'review') {
+	/** Closing the review drops its plan; after a refused request the next one gets a new key. */
+	$effect(() => {
+		if (reviewOpen || !review) return;
+		untrack(() => {
+			if (busy) return;
 			review = null;
-			if (attemptedBody) {
+			if (problem?.kind !== 'uncertain' && attemptedBody) {
 				key = operationKey();
 				attemptedBody = '';
 			}
-		}
-		step = STEPS[Math.max(0, STEPS.indexOf(step) - 1)];
-	}
+		});
+	});
 
-	const stepLabels: Record<Step, () => string> = {
-		driver: m.setup_step_driver,
-		device: m.setup_step_device,
-		settings: m.setup_step_settings,
-		review: m.setup_step_review
-	};
 	const driverOptions = $derived(
 		drivers.map((entry) => ({
 			value: entry.driverId,
-			label: entry.name,
-			description: entry.driverId
+			label: `${entry.name} (${entry.driverId})`
 		}))
 	);
 	const versionOptions = $derived(
@@ -329,25 +329,7 @@
 	{m.nav_devices()}
 </a>
 
-<PageHeader
-	title={m.add_device_title()}
-	description={release
-		? m.setup_page_description({ driver: releaseName, version })
-		: m.add_device_description()}
-/>
-
-<ol class="stepper" aria-label={m.setup_steps_label()}>
-	{#each STEPS as item, index (item)}
-		{@const position = STEPS.indexOf(step)}
-		<li
-			data-state={index < position ? 'done' : index === position ? 'current' : 'next'}
-			aria-current={index === position ? 'step' : undefined}
-		>
-			<span class="number" aria-hidden="true">{index + 1}</span>
-			<span>{stepLabels[item]()}</span>
-		</li>
-	{/each}
-</ol>
+<PageHeader title={source.data ? m.add_device_duplicate_title() : m.add_device_title()} />
 
 {#if capabilities.error || retained.error}
 	<Callout tone="fail" title={errorMessage(capabilities.error ?? retained.error)} live />
@@ -370,130 +352,187 @@
 		</div>
 	</Card>
 {:else}
-	<Card>
-		{#if step === 'driver'}
-			<form id={formId} class="stack" onsubmit={chooseDriver} novalidate>
-				<RadioGroup legend={m.add_device_legend()} options={driverOptions} bind:value={driverId} />
-				{#if versionOptions.length > 1}
-					<SelectField label={m.setup_version()} options={versionOptions} bind:value={version} />
-				{/if}
+	<form id={formId} class="layout" onsubmit={preview} novalidate>
+		<div class="sections">
+			{#if possiblyStaged}
+				<Callout tone="warn" title={m.stage_possibly_staged_title()}>
+					{m.stage_possibly_staged_body({ nodeId: possiblyStaged })}
+					<a href={resolve('/(app)/devices/[nodeId]', { nodeId: possiblyStaged })}>
+						{m.stage_possibly_staged_link()}
+					</a>
+				</Callout>
+			{/if}
+			{#if problem && !reviewOpen}
+				<Callout tone="fail" title={problem.message} live>
+					{#if problem.kind === 'pool'}
+						<a href={resolve('/(app)/settings/videoipath')}>{m.stage_problem_pool_link()}</a>
+					{/if}
+				</Callout>
+			{/if}
+
+			<Card title={m.add_device_section_release()}>
+				<div class="grid">
+					<SelectField
+						label={m.add_device_driver()}
+						options={driverOptions}
+						bind:value={driverId}
+					/>
+					<SelectField
+						label={m.setup_version()}
+						options={versionOptions}
+						bind:value={version}
+						disabled={versionOptions.length < 2}
+					/>
+				</div>
 				<p class="note">
 					{m.add_device_other()}
 					<a href={resolve('/(app)/catalog')}>{m.add_device_catalog_link()}</a>
 				</p>
-			</form>
-		{:else if step === 'device'}
-			<form id={formId} class="stack" onsubmit={describeDevice} novalidate>
-				<TextField
-					label={m.stage_name()}
-					bind:value={label}
-					autocomplete="off"
-					hint={m.stage_name_hint()}
-					error={nameError}
-				/>
-				<RadioGroup legend={m.stage_identity()} options={identityOptions} bind:value={identity} />
-				{#if identity === 'replace'}
+			</Card>
+
+			<Card title={m.add_device_section_identity()}>
+				<div class="stack">
 					<TextField
-						label={m.stage_node_id()}
-						bind:value={existingId}
+						label={m.stage_name()}
+						bind:value={label}
 						autocomplete="off"
-						spellcheck={false}
-						placeholder="00000000-0000-4000-8000-000000000000"
-						hint={m.stage_node_id_hint()}
-						error={idError}
+						hint={m.stage_name_hint()}
+						error={nameError}
 					/>
-				{/if}
-			</form>
-		{:else if step === 'settings'}
-			{#if form.error}
-				<Callout tone="fail" title={m.stage_form_error()} live>{form.error.message}</Callout>
-			{:else if !form.data}
-				<Loading label={m.stage_form_loading()} />
-			{:else}
-				<form id={formId} class="stack" onsubmit={preview} novalidate>
-					{#if siteIssues.length}
-						<Callout tone="fail" title={m.compat_site()} live>
-							{#each siteIssues as issue (issue.field)}
-								<p>{issue.field}: {fieldErrorText(issue.code)}</p>
-							{/each}
-							<a href={resolve('/(app)/settings/videoipath')}>{m.readiness_open_settings()}</a>
-						</Callout>
-					{/if}
-					{#if possiblyStaged}
-						<Callout tone="warn" title={m.stage_possibly_staged_title()}>
-							{m.stage_possibly_staged_body({ nodeId: possiblyStaged })}
-							<a href={resolve('/(app)/devices/[nodeId]', { nodeId: possiblyStaged })}>
-								{m.stage_possibly_staged_link()}
-							</a>
-						</Callout>
-					{/if}
-					{#if problem}
-						<Callout tone="fail" title={problem.message} live>
-							{#if problem.kind === 'pool'}
-								<a href={resolve('/(app)/settings/videoipath')}>{m.stage_problem_pool_link()}</a>
-							{/if}
-						</Callout>
-					{/if}
-					<!-- Before the driver's own inputs: entering the connection manually adds some. -->
-					{#if siteAvailable}
-						<RadioGroup
-							legend={m.stage_connection()}
-							options={connectionOptions}
-							bind:value={connection}
+					<RadioGroup legend={m.stage_identity()} options={identityOptions} bind:value={identity} />
+					{#if identity === 'replace'}
+						<TextField
+							label={m.stage_node_id()}
+							bind:value={existingId}
+							autocomplete="off"
+							spellcheck={false}
+							placeholder="00000000-0000-4000-8000-000000000000"
+							hint={m.stage_node_id_hint()}
+							error={idError}
 						/>
 					{/if}
-					<fieldset class="settings">
-						<legend>{m.setup_driver_settings()}</legend>
-						<ConfigurationFields
-							form={form.data}
-							bind:values
-							{problems}
-							showProblems={attempted}
-							{variable}
-							group="required"
-						/>
-					</fieldset>
-					<details bind:open={optionsOpen}>
-						<summary>{m.stage_options()}</summary>
-						<div class="stack">
+				</div>
+			</Card>
+
+			<Card title={m.add_device_section_configuration()}>
+				{#if form.error}
+					<Callout tone="fail" title={m.stage_form_error()} live>{form.error.message}</Callout>
+				{:else if !form.data}
+					<Loading label={m.stage_form_loading()} />
+				{:else}
+					<div class="stack">
+						{#if siteIssues.length}
+							<Callout tone="fail" title={m.compat_site()} live>
+								{#each siteIssues as issue (issue.field)}
+									<p>{issue.field}: {fieldErrorText(issue.code)}</p>
+								{/each}
+								<a href={resolve('/(app)/settings/videoipath')}>{m.readiness_open_settings()}</a>
+							</Callout>
+						{/if}
+						<!-- Before the driver's own inputs: entering the connection manually adds some. -->
+						{#if siteAvailable}
+							<RadioGroup
+								legend={m.stage_connection()}
+								options={connectionOptions}
+								bind:value={connection}
+							/>
+						{/if}
+						<fieldset class="settings">
+							<legend>{m.setup_driver_settings()}</legend>
 							<ConfigurationFields
 								form={form.data}
 								bind:values
 								{problems}
 								showProblems={attempted}
 								{variable}
-								group="optional"
+								group="required"
 							/>
-						</div>
-					</details>
+						</fieldset>
+						<details bind:open={optionsOpen}>
+							<summary>{m.stage_options()}</summary>
+							<div class="stack">
+								<ConfigurationFields
+									form={form.data}
+									bind:values
+									{problems}
+									showProblems={attempted}
+									{variable}
+									group="optional"
+								/>
+							</div>
+						</details>
+					</div>
+				{/if}
+			</Card>
+		</div>
+
+		<aside class="summary">
+			<Card title={m.add_device_section_summary()}>
+				<div class="stack">
+					<Facts>
+						<dt>{m.stage_review_release()}</dt>
+						<dd>
+							{#if release}<span class="mono">{driverId} {version}</span>{:else}—{/if}
+						</dd>
+						<dt>{m.stage_review_name()}</dt>
+						<dd>{label.trim() || '—'}</dd>
+						<dt>{m.stage_identity()}</dt>
+						<dd>
+							{identity === 'replace' ? m.add_device_identity_kept() : m.add_device_identity_new()}
+						</dd>
+						{#if siteAvailable}
+							<dt>{m.stage_review_connection()}</dt>
+							<dd>{inheritSite ? m.stage_review_site() : m.stage_connection_manual_review()}</dd>
+						{/if}
+					</Facts>
 					{#if identity === 'new'}
 						<Checkbox bind:checked={startNow} hint={m.stage_start_now_hint()}>
 							{m.stage_start_now()}
 						</Checkbox>
 					{/if}
-				</form>
-			{/if}
-		{:else if review}
+					<div class="actions">
+						<Button
+							variant="primary"
+							type="submit"
+							{busy}
+							disabled={!form.data || !release || siteIssues.length > 0}
+							fullWidth
+						>
+							{m.stage_preview()}
+						</Button>
+						<Button variant="ghost" href={cancel} fullWidth>{m.common_cancel()}</Button>
+					</div>
+				</div>
+			</Card>
+		</aside>
+	</form>
+
+	<Dialog
+		bind:open={reviewOpen}
+		title={m.add_device_review_title({ name: review?.body.label ?? label })}
+		description={m.preview_description()}
+		width="md"
+		dismissible={!busy}
+	>
+		{#if review}
 			<div class="stack">
 				<Facts>
-					<dt>{m.stage_review_name()}</dt>
-					<dd>{review.body.label}</dd>
 					<dt>{m.stage_review_release()}</dt>
-					<dd>{releaseName} · {version}</dd>
-					{#if review.body.nodeId}
-						<dt>{m.stage_node_id()}</dt>
-						<dd><code>{review.nodeId}</code></dd>
-					{/if}
+					<dd>{releaseName} · <span class="mono">{version}</span></dd>
+					<dt>{m.facts_node_id()}</dt>
+					<dd><code>{review.nodeId}</code></dd>
 					<dt>{m.stage_review_connection()}</dt>
 					<dd>
 						{review.body.inheritSite ? m.stage_review_site() : m.stage_connection_manual_review()}
 					</dd>
+					<dt>{m.preview_image()}</dt>
+					<dd><code>{imageDigest(review.plan.image)}</code></dd>
+					<dt>{m.add_device_after()}</dt>
+					<dd>{deployNow ? m.add_device_after_start() : m.add_device_after_stopped()}</dd>
 				</Facts>
-				{#if deployNow}
-					<Callout title={m.stage_result_title()}>{m.stage_result_body()}</Callout>
-				{:else}
-					<Callout title={m.stage_next_title()}>
-						<ol class="steps">
+				{#if secrets.length || review.body.nodeId}
+					<Callout tone="warn" title={m.device_before_start_title()}>
+						<ul class="steps">
 							{#if secrets.length}
 								<li>
 									{m.stage_next_secrets({ variable: `nomad/jobs/driverhub-${review.nodeId}` })}
@@ -501,22 +540,9 @@
 								</li>
 							{/if}
 							{#if review.body.nodeId}<li>{m.stage_next_original()}</li>{/if}
-							<li>{m.stage_next_start()}</li>
-							{#if !review.body.nodeId}<li>{m.stage_next_approve()}</li>{/if}
-						</ol>
+						</ul>
 					</Callout>
 				{/if}
-				<details>
-					<summary>{m.stage_technical_details()}</summary>
-					<Facts>
-						{#if !review.body.nodeId}
-							<dt>{m.facts_node_id()}</dt>
-							<dd><code>{review.nodeId}</code></dd>
-						{/if}
-						<dt>{m.preview_image()}</dt>
-						<dd><code>{imageDigest(review.plan.image)}</code></dd>
-					</Facts>
-				</details>
 				{#if problem}
 					<Callout
 						tone={problem.kind === 'uncertain' ? 'warn' : 'fail'}
@@ -531,46 +557,21 @@
 				{#if !session.isAdmin}<p class="note">{m.preview_viewer_note()}</p>{/if}
 			</div>
 		{/if}
-
-		<div class="footer">
-			{#if step !== 'driver'}
-				<Button variant="ghost" class="back" disabled={busy} onclick={back}>
-					{m.common_back()}
+		{#snippet footer()}
+			<Button variant="ghost" disabled={busy} onclick={() => (reviewOpen = false)}>
+				{session.isAdmin ? m.common_cancel() : m.common_close()}
+			</Button>
+			{#if session.isAdmin}
+				<Button variant="primary" {busy} onclick={stage}>
+					{problem?.kind === 'uncertain'
+						? m.stage_retry()
+						: deployNow
+							? m.stage_deploy()
+							: m.stage_apply()}
 				</Button>
 			{/if}
-			<Button variant="ghost" href={cancel}>{m.common_cancel()}</Button>
-			{#if step === 'review'}
-				{#if session.isAdmin}
-					<Button variant="primary" {busy} onclick={stage}>
-						{problem?.kind === 'uncertain'
-							? m.stage_retry()
-							: deployNow
-								? m.stage_deploy()
-								: m.stage_apply()}
-					</Button>
-				{/if}
-			{:else if step === 'settings'}
-				<Button
-					variant="primary"
-					type="submit"
-					form={formId}
-					{busy}
-					disabled={!form.data || siteIssues.length > 0}
-				>
-					{m.stage_preview()}
-				</Button>
-			{:else}
-				<Button
-					variant="primary"
-					type="submit"
-					form={formId}
-					disabled={step === 'driver' && !release}
-				>
-					{m.common_continue()}
-				</Button>
-			{/if}
-		</div>
-	</Card>
+		{/snippet}
+	</Dialog>
 {/if}
 
 <style>
@@ -590,47 +591,35 @@
 		color: var(--text);
 	}
 
-	.stepper {
+	.layout {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(17rem, 20rem);
+		align-items: start;
+		gap: var(--space-5);
+	}
+
+	@media (max-width: 60rem) {
+		.layout {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+
+	.sections {
 		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2) var(--space-5);
-		margin: 0;
-		padding: 0;
-		list-style: none;
-		color: var(--text-3);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-medium);
+		flex-direction: column;
+		gap: var(--space-5);
+		min-width: 0;
 	}
 
-	.stepper li {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
+	.summary {
+		position: sticky;
+		top: var(--space-5);
 	}
 
-	.number {
-		display: inline-grid;
-		place-items: center;
-		width: 1.5rem;
-		height: 1.5rem;
-		border-radius: var(--radius-pill);
-		background: var(--sunken);
-		font-variant-numeric: tabular-nums;
-	}
-
-	[data-state='current'] {
-		color: var(--text);
-		font-weight: var(--weight-semibold);
-	}
-
-	[data-state='current'] .number {
-		background: var(--accent);
-		color: var(--accent-ink);
-	}
-
-	[data-state='done'] .number {
-		background: var(--accent-soft);
-		color: var(--accent-text);
+	.grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		gap: var(--space-4);
 	}
 
 	.stack,
@@ -638,7 +627,16 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
+	}
+
+	.panel {
 		max-width: 44rem;
+	}
+
+	.actions {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
 	}
 
 	.settings {
@@ -676,20 +674,8 @@
 	}
 
 	.note {
+		margin-top: var(--space-3);
 		color: var(--text-2);
 		font-size: var(--text-sm);
-	}
-
-	.footer {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-2);
-		margin-top: var(--space-5);
-		padding-top: var(--space-4);
-		border-top: 1px solid var(--border);
-	}
-
-	.footer :global(.back) {
-		margin-right: auto;
 	}
 </style>

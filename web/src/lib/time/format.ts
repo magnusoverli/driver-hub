@@ -24,3 +24,31 @@ export function formatDuration(milliseconds: number, locale = getLocale()): stri
 	}
 	return unit(seconds, 'second');
 }
+
+/** How long ago a moment was, such as "5 min ago" or "2 days ago", in the active locale. */
+export function formatRelative(iso: string, now = Date.now(), locale = getLocale()): string {
+	const time = Date.parse(iso);
+	if (Number.isNaN(time)) return iso;
+	const seconds = Math.round((time - now) / 1000);
+	const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' });
+	const abs = Math.abs(seconds);
+	if (abs < 45) return format.format(0, 'second');
+	if (abs < 3600) return format.format(Math.round(seconds / 60), 'minute');
+	if (abs < 86_400) return format.format(Math.round(seconds / 3600), 'hour');
+	return format.format(Math.round(seconds / 86_400), 'day');
+}
+
+/** A compact duration for uptime columns: "45 s", "12 min", "3 h", "4 d". */
+export function formatAge(iso: string, now = Date.now(), locale = getLocale()): string {
+	const time = Date.parse(iso);
+	if (Number.isNaN(time)) return iso;
+	const seconds = Math.max(0, Math.floor((now - time) / 1000));
+	const unit = (value: number, name: 'day' | 'hour' | 'minute' | 'second') =>
+		new Intl.NumberFormat(locale, { style: 'unit', unit: name, unitDisplay: 'narrow' }).format(
+			value
+		);
+	if (seconds < 60) return unit(seconds, 'second');
+	if (seconds < 3600) return unit(Math.floor(seconds / 60), 'minute');
+	if (seconds < 86_400) return unit(Math.floor(seconds / 3600), 'hour');
+	return unit(Math.floor(seconds / 86_400), 'day');
+}

@@ -159,6 +159,7 @@
 	const titles: Record<LifecycleAction, (input: { name: string }) => string> = {
 		start: m.action_title_start,
 		stop: m.action_title_stop,
+		restart: m.action_title_restart,
 		update: m.action_title_update,
 		rollback: m.action_title_rollback
 	};
@@ -384,6 +385,8 @@
 						<p>{m.consequence_stop_body()}</p>
 						<p>{m.consequence_stop_migration()}</p>
 					</Callout>
+				{:else if action === 'restart'}
+					<Callout>{m.consequence_restart()}</Callout>
 				{:else if configuring}
 					<Callout>
 						{deployment.requested === 'running'
@@ -456,11 +459,13 @@
 						? m.action_apply_start()
 						: action === 'stop'
 							? m.action_apply_stop()
-							: configuring
-								? m.configure_apply()
-								: action === 'update'
-									? m.action_apply_update({ version: targetVersion })
-									: m.action_apply_rollback({ version: targetVersion })}
+							: action === 'restart'
+								? m.action_apply_restart()
+								: configuring
+									? m.configure_apply()
+									: action === 'update'
+										? m.action_apply_update({ version: targetVersion })
+										: m.action_apply_rollback({ version: targetVersion })}
 				</Button>
 			{/if}
 		{/if}

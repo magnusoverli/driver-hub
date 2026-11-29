@@ -5,6 +5,12 @@ import { ociArchive } from './cluster/seed.mjs';
 
 const release = { driverId: 'exampleco-meter', version: '1.4.0' };
 
+/** Opens a catalog row's action menu and returns the menu. */
+async function rowMenu(page: Page, name: string) {
+	await page.getByRole('button', { name: `Actions for ${name}` }).click();
+	return page.getByRole('menu');
+}
+
 async function openCustomDriver(page: Page, action: 'Import local image' | 'Build from source…') {
 	await page.getByRole('button', { name: 'Add custom driver' }).click();
 	await page.getByRole('menuitem', { name: action }).click();
@@ -66,18 +72,20 @@ test('published prereleases can be downloaded and only become local after comple
 	await signIn(page, ADMIN, '/catalog');
 	await expect(page.getByText(/No matching releases have been published/)).toBeVisible();
 	await page.getByLabel('Include prereleases').check();
-	const download = page.getByRole('button', { name: 'Download', exact: true });
-	await download.click();
+	const download = 'Download 1.4.0';
+	await (await rowMenu(page, release.driverId)).getByRole('menuitem', { name: download }).click();
 	await expect(page.getByRole('alert')).toBeVisible();
 	expect(keys).toHaveLength(1);
-	await download.click();
+	await (await rowMenu(page, release.driverId)).getByRole('menuitem', { name: download }).click();
 	const row = page
 		.getByRole('table', { name: 'Drivers' })
 		.getByRole('row')
 		.filter({ hasText: release.driverId });
 	await expect(row).toContainText('Downloading…');
 	await expect(page.getByText('Downloading exampleco-meter 1.4.0…')).toBeVisible();
-	await expect(download).toHaveCount(0);
+	const menu = await rowMenu(page, release.driverId);
+	await expect(menu.getByRole('menuitem', { name: download })).toHaveCount(0);
+	await page.keyboard.press('Escape');
 	expect(keys).toEqual([keys[0], keys[0]]);
 	state = 'succeeded';
 	await expect(page.getByText('exampleco-meter 1.4.0 is downloaded.')).toBeVisible();
@@ -95,7 +103,9 @@ test('a viewer can browse releases but cannot download or build them', async ({
 	);
 	await signIn(page, await createAccount(request, 'viewer'), '/catalog');
 	await expect(page.getByRole('link', { name: release.driverId })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Download', exact: true })).toHaveCount(0);
+	const menu = await rowMenu(page, release.driverId);
+	await expect(menu.getByRole('menuitem', { name: /^Download/ })).toHaveCount(0);
+	await page.keyboard.press('Escape');
 	await expect(page.getByRole('button', { name: 'Add custom driver' })).toHaveCount(0);
 });
 
@@ -237,7 +247,7 @@ test('a build-enabled site accepts a pinned source revision and shows build fail
 	const result = page.getByRole('alert').filter({ hasText: 'Building exampleco-meter failed' });
 	await expect(result).toContainText('Buildx failed');
 	await result.getByRole('link', { name: 'View all activity' }).click();
-	await expect(page).toHaveURL('/activity');
+	await expect(page).toHaveURL('/activity?tab=downloads');
 	await expect(page.getByRole('table', { name: 'Downloads and builds' })).toContainText(
 		'Buildx failed'
 	);

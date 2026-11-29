@@ -63,9 +63,21 @@
 				</span>
 			{/if}
 		{:else if namespace}
-			<span class="scope mono" title={m.topbar_namespace_title()}>
-				{m.topbar_namespace({ namespace })}
-			</span>
+			{#if canOpenSettings}
+				<a
+					class="scope mono healthy"
+					href={resolve('/(app)/settings')}
+					title={m.topbar_namespace_title()}
+				>
+					<span class="health-dot" aria-hidden="true"></span>
+					{m.topbar_namespace({ namespace })}
+				</a>
+			{:else}
+				<span class="scope mono healthy" title={m.topbar_namespace_title()}>
+					<span class="health-dot" aria-hidden="true"></span>
+					{m.topbar_namespace({ namespace })}
+				</span>
+			{/if}
 		{/if}
 	</div>
 
@@ -82,6 +94,20 @@
 </header>
 
 <style>
+	.healthy {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		text-decoration: none;
+	}
+
+	.health-dot {
+		width: 0.45rem;
+		height: 0.45rem;
+		border-radius: 50%;
+		background: var(--ok);
+	}
+
 	.top-bar {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 28rem) minmax(0, 1fr);

@@ -13,7 +13,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 function statusOf(page: Page) {
-	return page.getByRole('region', { name: 'Status in detail' });
+	return page.getByRole('region', { name: 'Conditions' });
 }
 
 async function openAction(page: Page, button: string) {
@@ -39,17 +39,20 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	await expect(rows).toHaveCount(7);
 
 	const row = (name: string | RegExp) => page.getByRole('row', { name });
-	await expect(row(/Studio 3 meter/)).toContainText('Driver reports connected');
+	const cell = (name: RegExp, column: string) => row(name).locator(`[data-column="${column}"]`);
+	await expect(cell(/Studio 3 meter/, 'state')).toHaveText('Running');
+	await expect(cell(/Studio 3 meter/, 'control')).toHaveText('Passing');
+	await expect(cell(/Studio 3 meter/, 'inventory')).toHaveText('Unknown');
 	await expect(row(/Studio 3 meter/)).toContainText('Update 1.4.0 ready');
-	await expect(row(/Control room meter/)).toContainText('Control check failed');
+	await expect(row(/Studio 3 meter/)).toContainText(/nomad-client-\d/);
+	await expect(cell(/Control room meter/, 'state')).toHaveText('Running');
+	await expect(cell(/Control room meter/, 'control')).toHaveText('Failing');
 	await expect(row(/Control room meter/)).toContainText('1.5.0 published');
-	await expect(row(/Rack B gateway/)).toContainText('Waiting for allocation');
-	await expect(row(/Truck 2 meter/)).toContainText('Status unavailable');
+	await expect(cell(/Rack B gateway/, 'state')).toHaveText('Starting');
+	await expect(cell(/Rack B gateway/, 'control')).toHaveText('No check');
+	await expect(cell(/Truck 2 meter/, 'state')).toHaveText('Unknown');
 	await expect(row(/Edit suite meter/)).toContainText('Replaces external driver');
-	await expect(row(/Unnamed device/)).toContainText('Stopped');
-	await expect(row(/Studio 3 meter/).getByRole('img')).toHaveAccessibleName(
-		'Requested: verified, Allocation: verified, Control: verified, Added to VideoIPath: not observable'
-	);
+	await expect(cell(/Unnamed device/, 'state')).toHaveText('Stopped');
 
 	await page.getByRole('radio', { name: /Needs attention/ }).click();
 	await expect(rows).toHaveCount(3);
@@ -73,15 +76,19 @@ test('a device explains each step to control and shows its Nomad history', async
 	await expect(page).toHaveURL(detail(gateway.nodeId));
 	await expect(page.getByRole('heading', { level: 1, name: 'Rack B gateway' })).toBeVisible();
 
-	await page
-		.getByText('Diagnostics: status in detail, allocations, versions and scheduling')
-		.click();
-	const status = page.getByRole('region', { name: 'Status in detail' });
+	await expect(page.getByTestId('device-state')).toHaveText('Starting');
+	const status = statusOf(page);
 	await expect(status).toContainText(/Placed on nomad-client-\d, but not running yet \(pending\)/);
-	await expect(status).toContainText('No control check provided');
-	const deviceStatus = status.getByRole('listitem').filter({ hasText: 'Added to VideoIPath' });
+	await expect(status.getByRole('row', { name: /Control check/ })).toContainText('No check');
+	const deviceStatus = status.getByRole('row', { name: /VideoIPath Inventory/ });
 	await expect(deviceStatus).toContainText('Could not verify');
 	await expect(page.getByText(gateway.nodeId, { exact: true }).first()).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Configuration' })).toContainText(
+		'gw-rack-b.site.example'
+	);
+
+	await page.getByRole('tab', { name: /Allocations/ }).click();
+	await expect(page).toHaveURL(`${detail(gateway.nodeId)}?tab=allocations`);
 	const allocation = page.getByRole('table', { name: 'Allocations' }).getByRole('row').nth(1);
 	const allocationId = await allocation.locator('code').getAttribute('title');
 	await expect(allocation.getByRole('link', { name: 'Nomad logs' })).toHaveAttribute(
@@ -96,14 +103,10 @@ test('a device explains each step to control and shows its Nomad history', async
 	);
 	await expect(evaluations).toContainText('memory');
 
-	await page.getByRole('tab', { name: /Version history/ }).click();
+	await page.getByRole('tab', { name: /Versions/ }).click();
 	const history = page.getByRole('table', { name: 'Version history' });
 	await expect(history.getByRole('row')).toHaveCount(3);
 	await expect(history.getByRole('row').nth(1)).toContainText('Current');
-
-	await expect(page.getByRole('region', { name: 'Configuration' })).toContainText(
-		'gw-rack-b.site.example'
-	);
 });
 
 test('an administrator stops and starts a driver, reviewing Nomad’s plan first', async ({
@@ -117,7 +120,7 @@ test('an administrator stops and starts a driver, reviewing Nomad’s plan first
 	await dialog.getByRole('button', { name: 'Stop driver' }).click();
 	await expect(dialog).toBeHidden();
 	await expect(page.getByText(/^Stop submitted \(revision \d+\)$/)).toBeVisible();
-	await page.getByText(/^Diagnostics: status in detail/).click();
+	await expect(page.getByTestId('device-state')).toHaveText('Stopped');
 	await expect(statusOf(page)).toContainText(
 		'No allocation is wanted while the device is stopped.'
 	);
@@ -128,6 +131,44 @@ test('an administrator stops and starts a driver, reviewing Nomad’s plan first
 	await expect(page.getByText(/^Start submitted \(revision \d+\)$/)).toBeVisible();
 	await expect(statusOf(page)).toContainText(/Running on nomad-client-\d\./);
 	await expect(statusOf(page)).toContainText('reported VideoIPath and the device connected');
+
+	dialog = await openAction(page, 'Restart');
+	await expect(dialog).toContainText('same version, same configuration');
+	await dialog.getByRole('button', { name: 'Restart driver' }).click();
+	await expect(page.getByText(/^Restart submitted \(revision \d+\)$/)).toBeVisible();
+
+	// Every change is in the device's event log, newest first, with who made it.
+	await page.getByRole('tab', { name: /Events/ }).click();
+	const events = page.getByRole('table', { name: 'Device changes' }).getByRole('row');
+	await expect(events.nth(1)).toContainText('Restart');
+	await expect(events.nth(1)).toContainText(ADMIN.username);
+	await expect(events.nth(1)).toContainText('Submitted');
+	await expect(events.nth(2)).toContainText('Start');
+	await expect(events.nth(3)).toContainText('Stop');
+});
+
+test('selected devices are restarted together, each after its own plan', async ({ page }) => {
+	await signIn(page, ADMIN, '/');
+	const table = page.getByRole('table', { name: 'Devices' });
+	await table.getByLabel('Select Studio 3 meter').check();
+	await table.getByLabel('Select Unnamed device').check();
+	const bar = page.getByRole('toolbar', { name: 'Actions for the selected devices' });
+	await expect(bar).toContainText('2 selected');
+	await bar.getByRole('button', { name: 'Restart (1)' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Restart selected devices (2)' });
+	await expect(dialog.getByRole('row', { name: /Unnamed device/ })).toContainText('Skipped');
+	await expect(dialog.getByRole('row', { name: /Studio 3 meter/ })).toContainText('Ready');
+	await dialog.getByRole('button', { name: 'Restart (1)' }).click();
+	await expect(dialog.getByRole('row', { name: /Studio 3 meter/ })).toContainText(
+		/Submitted \(revision \d+\)/
+	);
+	await dialog.getByRole('contentinfo').getByRole('button', { name: 'Close' }).click();
+	await expect(bar).toBeHidden();
+
+	await page.goto('/activity');
+	const changes = page.getByRole('table', { name: 'Device changes' });
+	await expect(changes.getByRole('row').nth(1)).toContainText('Studio 3 meter');
+	await expect(changes.getByRole('row').nth(1)).toContainText('Restart');
 });
 
 test('an update keeps the previous version and configuration for rollback', async ({ page }) => {
@@ -179,14 +220,14 @@ test('a migrated device starts only once the original driver is confirmed stoppe
 	page
 }) => {
 	await signIn(page, ADMIN, detail(migrated.nodeId));
-	await expect(page.getByText('Replaces an external driver')).toBeVisible();
+	await expect(page.getByText('Replaces external driver', { exact: true })).toBeVisible();
 	const dialog = await openAction(page, 'Start');
 	const start = dialog.getByRole('button', { name: 'Start driver' });
 	await expect(start).toBeDisabled();
 	await dialog.getByLabel('The original external driver for this device is stopped').check();
 	await start.click();
 	await expect(page.getByText(/^Start submitted/)).toBeVisible();
-	await expect(page.getByText('Replaces an external driver')).toBeHidden();
+	await expect(page.getByText('Replaces external driver', { exact: true })).toBeHidden();
 });
 
 test('a change made elsewhere meanwhile is reported instead of overwritten', async ({ page }) => {
@@ -203,10 +244,9 @@ test('a change made elsewhere meanwhile is reported instead of overwritten', asy
 test('naming a device changes neither the driver nor its revision', async ({ page }) => {
 	await signIn(page, ADMIN, detail(studio.nodeId));
 	const revision = page
-		.getByRole('region', { name: 'Technical details' })
+		.getByRole('region', { name: 'Details', exact: true })
 		.getByRole('definition')
 		.last();
-	await page.getByText(/^Diagnostics: status in detail/).click();
 	const before = await revision.textContent();
 
 	await page.getByRole('button', { name: 'Rename device' }).click();
@@ -231,7 +271,6 @@ test('viewers can preview changes, but not apply them or rename devices', async 
 }) => {
 	const viewer = await createAccount(request, 'viewer');
 	await signIn(page, viewer, detail(control.nodeId));
-	await page.getByText(/^Diagnostics: status in detail/).click();
 	await expect(statusOf(page)).toContainText('reported a failure');
 	const dialog = await openAction(page, 'Preview stop');
 	await expect(dialog).toContainText('You can preview changes; an administrator applies them.');
@@ -264,7 +303,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			expect(await accessibilityViolations(page)).toEqual([]);
 
 			await page.goto(detail(gateway.nodeId));
-			await page.getByText(/^Diagnostics: status in detail/).click();
+			expect(await accessibilityViolations(page)).toEqual([]);
 			await page.getByRole('tab', { name: /Scheduler evaluations/ }).click();
 			await expect(page.getByRole('table', { name: 'Scheduler evaluations' })).toBeVisible();
 			expect(await accessibilityViolations(page)).toEqual([]);

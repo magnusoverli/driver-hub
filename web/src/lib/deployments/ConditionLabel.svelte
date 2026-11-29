@@ -1,15 +1,24 @@
 <script lang="ts">
-	import StatusPath from '#lib/ui/StatusPath.svelte';
-	import { statusPath, type StatusInput } from './status-path';
-	import { condition, conditionLabel } from './view';
+	import StateIndicator from '#lib/ui/StateIndicator.svelte';
+	import type { CommunicationEvidence } from './queries';
+	import { checkTone, runTone } from './states';
+	import type { StatusInput } from './status-path';
+	import { checkState, checkStateLabel, condition, runState, runStateLabel } from './view';
 
-	let { input }: { input: StatusInput } = $props();
-	const value = $derived(condition(input));
+	type Props = { input: StatusInput & { communicationEvidence: CommunicationEvidence } };
+
+	let { input }: Props = $props();
+	const run = $derived(runState(input));
+	// A failing control check is worth a second word: the driver runs, but does not control the device.
+	const failing = $derived(condition(input) === 'check-failed');
+	const check = $derived(checkState(input));
 </script>
 
-<span class="condition" data-condition={value}>
-	<StatusPath path={statusPath(input)} />
-	<span class="text">{conditionLabel(value)}</span>
+<span class="condition" data-condition={condition(input)}>
+	<StateIndicator tone={runTone[run]} label={runStateLabel(run)} />
+	{#if failing}
+		<StateIndicator tone={checkTone[check]} label={checkStateLabel(check)} />
+	{/if}
 </span>
 
 <style>
@@ -18,27 +27,5 @@
 		align-items: center;
 		gap: var(--space-3);
 		white-space: nowrap;
-	}
-
-	.text {
-		color: var(--text-2);
-		font-weight: var(--weight-medium);
-	}
-
-	[data-condition='connected'] .text {
-		color: var(--ok);
-	}
-
-	[data-condition='check-failed'] .text,
-	[data-condition='allocation-failed'] .text {
-		color: var(--fail);
-	}
-
-	[data-condition='unavailable'] .text {
-		color: var(--warn);
-	}
-
-	[data-condition='stopped'] .text {
-		color: var(--text-3);
 	}
 </style>

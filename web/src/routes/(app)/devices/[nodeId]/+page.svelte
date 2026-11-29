@@ -2,9 +2,11 @@
 	import { DropdownMenu } from 'bits-ui';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import CircleArrowUp from '@lucide/svelte/icons/circle-arrow-up';
+	import Copy from '@lucide/svelte/icons/copy';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Play from '@lucide/svelte/icons/play';
+	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import SearchX from '@lucide/svelte/icons/search-x';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import Square from '@lucide/svelte/icons/square';
@@ -34,24 +36,31 @@
 	} from '#lib/deployments/queries.js';
 	import RenameDialog from '#lib/deployments/RenameDialog.svelte';
 	import ConfigurationList from '#lib/deployments/ConfigurationList.svelte';
-	import StatusHops from '#lib/deployments/StatusHops.svelte';
-	import StatusSteps from '#lib/deployments/StatusSteps.svelte';
+	import ConditionsTable from '#lib/deployments/ConditionsTable.svelte';
+	import { runTone } from '#lib/deployments/states.js';
+	import EventsTable from '#lib/events/EventsTable.svelte';
+	import { eventKeys, eventsQuery } from '#lib/events/queries.js';
+	import StateIndicator from '#lib/ui/StateIndicator.svelte';
 	import { secretReferences } from '#lib/deployments/configuration-form.js';
 	import { detailStatusInput } from '#lib/deployments/status-path.js';
 	import { freshObservations } from '#lib/deployments/observations.svelte.js';
 	import {
 		condition,
-		conditionLabel,
 		deviceName,
+		runState,
+		runStateLabel,
+		shortId,
 		updateTargets,
 		type Condition
 	} from '#lib/deployments/view.js';
+	import { replaceState } from '$app/navigation';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
 	import { getNotices } from '#lib/shell/notices.js';
 	import { siteKeys } from '#lib/site/settings.js';
 	import { imageDistributionSummary } from '#lib/system/image-distribution.js';
 	import { imageDistributionQuery } from '#lib/system/queries.js';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -74,11 +83,26 @@
 	const validId = $derived(UUID.test(nodeId));
 	const detail = createQuery(() => ({ ...deploymentQuery(api, nodeId), enabled: validId }));
 	const loaded = $derived(validId && detail.data !== undefined);
-	let tab = $state('allocations');
+	const TABS = ['overview', 'allocations', 'events', 'evaluations', 'versions'] as const;
+	type Tab = (typeof TABS)[number];
+	// The tab lives in the address, so a link can point at a device's allocations or events.
+	let tab = $state<Tab>(
+		TABS.find((value) => value === new URL(location.href).searchParams.get('tab')) ?? 'overview'
+	);
+	$effect(() => {
+		const next = tab === 'overview' ? '' : `?tab=${tab}`;
+		if (next === location.search) return;
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query
+		void replaceState(`${resolve('/(app)/devices/[nodeId]', { nodeId })}${next}`, page.state);
+	});
+	const events = createQuery(() => ({
+		...eventsQuery(api, nodeId),
+		enabled: loaded && tab === 'events'
+	}));
 	const history = createQuery(() => ({
 		...historyQuery(api, nodeId),
-		enabled: loaded && (tab === 'history' || detail.data?.requested === 'stopped'),
-		refetchInterval: tab === 'history' ? 30_000 : false
+		enabled: loaded && (tab === 'versions' || detail.data?.requested === 'stopped'),
+		refetchInterval: tab === 'versions' ? 30_000 : false
 	}));
 	const evaluations = createQuery(() => ({
 		...evaluationsQuery(api, nodeId),
@@ -148,19 +172,18 @@
 			images.data !== undefined &&
 			images.data.state !== 'ready'
 	);
-	/** What the operator can do next, by condition. */
-	const nextStep: Record<Condition, () => string> = {
+	const run = $derived(deployment ? runState(detailStatusInput(deployment)) : 'unknown');
+	/** A one-line hint only where something needs looking at. */
+	const problemHint: Partial<Record<Condition, () => string>> = {
 		unavailable: m.device_next_unavailable,
-		stopped: m.device_next_stopped,
 		'allocation-failed': m.device_next_allocation_failed,
-		starting: m.device_next_starting,
-		'check-failed': m.device_next_check_failed,
-		connected: m.device_next_connected,
-		running: m.device_next_running
+		'check-failed': m.device_next_check_failed
 	};
+	const hint = $derived(problemHint[current]);
 
 	function refresh() {
 		void queryClient.invalidateQueries({ queryKey: deploymentKeys.list() });
+		void queryClient.invalidateQueries({ queryKey: eventKeys.all });
 		return queryClient.invalidateQueries({ queryKey: deploymentKeys.device(nodeId) });
 	}
 
@@ -169,6 +192,7 @@
 		const titles: Record<LifecycleAction, () => string> = {
 			start: () => m.notice_started({ revision }),
 			stop: () => m.notice_stopped({ revision }),
+			restart: () => m.notice_restarted({ revision }),
 			update: () => m.notice_updated({ version, revision }),
 			rollback: () => m.notice_rolled_back({ version, revision })
 		};
@@ -205,6 +229,12 @@
 	}
 
 	const admin = $derived(session.isAdmin);
+	/** Add device, prefilled with this device's driver, version and configuration. */
+	const duplicateHref = $derived(
+		deployment
+			? `${resolve('/(app)/devices/new')}?driver=${encodeURIComponent(deployment.driverId)}&version=${encodeURIComponent(deployment.version)}&from=${deployment.nodeId}`
+			: resolve('/(app)/devices/new')
+	);
 </script>
 
 <a class="back" href={resolve('/(app)')}>
@@ -233,13 +263,7 @@
 		<Card><Loading label={m.deployment_loading()} /></Card>
 	{/if}
 {:else}
-	<PageHeader
-		title={deviceName(deployment)}
-		description={m.deployment_driver_line({
-			driver: deployment.driverId,
-			version: deployment.version
-		})}
-	>
+	<PageHeader title={deviceName(deployment)}>
 		{#snippet titleAction()}
 			{#if admin}
 				<IconButton
@@ -248,6 +272,23 @@
 					label={deployment.label ? m.action_rename() : m.action_name()}
 					onclick={() => (renameOpen = true)}
 				/>
+			{/if}
+		{/snippet}
+		{#snippet meta()}
+			<span data-testid="device-state">
+				<StateIndicator
+					variant="pill"
+					tone={neverStarted ? 'muted' : runTone[run]}
+					label={neverStarted ? m.state_never_started() : runStateLabel(run)}
+				/>
+			</span>
+			<span>
+				<span class="mono">{deployment.driverId}</span>
+				<span class="mono">{deployment.version}</span>
+			</span>
+			<span class="mono" title={deployment.nodeId}>{shortId(deployment.nodeId)}</span>
+			{#if deployment.requiresOriginalStopped}
+				<Badge tone="warn">{m.deployments_badge_migration()}</Badge>
 			{/if}
 		{/snippet}
 		{#snippet actions()}
@@ -263,6 +304,9 @@
 					{admin ? m.action_start() : m.action_preview_start()}
 				</Button>
 			{:else}
+				<Button icon={RotateCw} onclick={() => openAction('restart')}>
+					{admin ? m.action_restart() : m.action_preview_restart()}
+				</Button>
 				<Button icon={Square} onclick={() => openAction('stop')}>
 					{admin ? m.action_stop() : m.action_preview_stop()}
 				</Button>
@@ -297,6 +341,20 @@
 							</DropdownMenu.Item>
 						{/if}
 						{#if admin}
+							<DropdownMenu.Item class="menu-item" onSelect={() => (renameOpen = true)}>
+								<Pencil size={15} aria-hidden="true" />
+								{deployment.label ? m.action_rename() : m.action_name()}
+							</DropdownMenu.Item>
+							<DropdownMenu.Item class="menu-item">
+								{#snippet child({ props })}
+									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
+									<a {...props} href={duplicateHref}>
+										<Copy size={15} aria-hidden="true" />
+										{m.device_duplicate()}
+									</a>
+								{/snippet}
+							</DropdownMenu.Item>
+							<DropdownMenu.Separator class="menu-separator" />
 							<DropdownMenu.Item class="menu-item" onSelect={() => (deleteOpen = true)}>
 								<Trash2 size={15} aria-hidden="true" />
 								{m.delete_action()}
@@ -321,160 +379,42 @@
 		</Callout>
 	{/if}
 
-	<div class="layout">
-		<div class="column">
-			<Card title={m.device_status_title()}>
-				<div class="status" data-condition={neverStarted ? 'staged' : current}>
-					<p class="headline">
-						{neverStarted ? m.deployment_staged_title() : conditionLabel(current)}
-					</p>
-					<StatusSteps
-						input={{
-							...detailStatusInput(deployment),
-							communicationEvidence: deployment.communicationEvidence
-						}}
-					/>
-					<p>
-						{beforeStart
-							? m.device_next_before_start()
-							: neverStarted
-								? m.deployment_staged_body()
-								: current === 'running' &&
-									  deployment.communicationEvidence.reason === 'no_control_check'
-									? m.device_next_no_control_check()
-									: nextStep[current]()}
-					</p>
-					{#if imageProblem && images.data}
-						<Callout tone="warn" title={m.device_image_problem_title()}>
-							<p>{imageDistributionSummary(images.data)}</p>
-							{#if admin}
-								<a href={resolve('/(app)/settings/nomad')}>{m.device_image_problem_link()}</a>
-							{/if}
-						</Callout>
-					{/if}
-				</div>
-			</Card>
-
-			{#if beforeStart}
-				<Card title={m.device_before_start_title()}>
-					<ol class="tasks">
-						{#if secrets.length}
-							<li>
-								{m.stage_next_secrets({ variable: `nomad/jobs/driverhub-${deployment.nodeId}` })}
-								<code>{secrets.join(', ')}</code>
-							</li>
-						{/if}
-						{#if deployment.requiresOriginalStopped}
-							<li>
-								<strong>{m.deployment_migration_title()}.</strong>
-								{m.deployment_migration_body()}
-							</li>
-						{/if}
-						<li>{m.device_before_start_run()}</li>
-					</ol>
-				</Card>
-			{/if}
-
-			<Card title={m.deployment_configuration_title()}>
-				{#snippet actions()}
-					{#if admin}
-						<Button size="sm" onclick={() => openAction('update', { configure: true })}>
-							{m.configure_edit()}
-						</Button>
-					{/if}
-				{/snippet}
-				<ConfigurationList settings={deployment.settings} />
-				{#if secrets.length}
-					<p class="footnote settings-note">
-						{m.deployment_configuration_note({ nodeId: deployment.nodeId })}
-					</p>
-				{/if}
-			</Card>
-		</div>
-
-		<div class="column">
-			<Card title={m.deployment_device_title()}>
-				<!-- The node ID gets the full width: it is what an operator looks for in VideoIPath. -->
-				<div class="node-id">
-					<span class="with-help">
-						{m.device_videoipath_node_id()}
-						<HelpTip label={m.device_videoipath_node_id()} help={m.device_videoipath_help()} />
-					</span>
-					<span class="with-copy">
-						<code>{deployment.nodeId}</code>
-						<CopyButton value={deployment.nodeId} label={m.facts_copy_node_id()} />
-					</span>
-				</div>
-				<Facts>
-					<dt>{m.facts_driver()}</dt>
-					<dd>
-						<a href={resolve('/(app)/catalog/[driverId]', { driverId: deployment.driverId })}>
-							{deployment.driverId}
-						</a>
-					</dd>
-					<dt>{m.facts_version()}</dt>
-					<dd>
-						<span class="mono">{deployment.version}</span>
-						{#if deployment.previousVersion}
-							<span class="secondary">
-								{m.facts_previous_version({ version: deployment.previousVersion })}
-							</span>
-						{/if}
-					</dd>
-				</Facts>
-			</Card>
-		</div>
+	<div class="tabs-card">
+		<Card flush>
+			<Tabs
+				bind:value={() => tab, (next) => (tab = next as Tab)}
+				label={m.device_tabs_label()}
+				tabs={[
+					{ value: 'overview', label: m.device_tab_overview(), panel: overviewPanel },
+					{
+						value: 'allocations',
+						label: m.deployment_tab_allocations(),
+						count: deployment.allocations.length,
+						panel: allocationsPanel
+					},
+					{
+						value: 'events',
+						label: m.device_tab_events(),
+						count: events.data?.length,
+						panel: eventsPanel
+					},
+					{
+						value: 'evaluations',
+						label: m.deployment_tab_evaluations(),
+						count: evaluations.data?.length,
+						panel: evaluationsPanel
+					},
+					{
+						value: 'versions',
+						label: m.deployment_tab_history(),
+						count: history.data?.length,
+						panel: historyPanel
+					}
+				]}
+			/>
+		</Card>
 	</div>
 
-	<details class="diagnostics">
-		<summary>{m.deployment_diagnostics_summary()}</summary>
-		<div class="diagnostics-body">
-			<div class="layout">
-				<Card
-					title={m.deployment_status_title()}
-					description={m.deployment_status_description()}
-					flush
-				>
-					<StatusHops
-						input={{
-							...detailStatusInput(deployment),
-							communicationEvidence: deployment.communicationEvidence
-						}}
-					/>
-				</Card>
-				<Card title={m.device_technical_title()}>
-					<DeviceFacts {deployment} />
-				</Card>
-			</div>
-
-			<Card flush>
-				<Tabs
-					bind:value={tab}
-					label={m.deployment_diagnostics_label()}
-					tabs={[
-						{
-							value: 'allocations',
-							label: m.deployment_tab_allocations(),
-							count: deployment.allocations.length,
-							panel: allocationsPanel
-						},
-						{
-							value: 'history',
-							label: m.deployment_tab_history(),
-							count: history.data?.length,
-							panel: historyPanel
-						},
-						{
-							value: 'evaluations',
-							label: m.deployment_tab_evaluations(),
-							count: evaluations.data?.length,
-							panel: evaluationsPanel
-						}
-					]}
-				/>
-			</Card>
-		</div>
-	</details>
 	<LifecycleDialog
 		bind:open={actionOpen}
 		{action}
@@ -496,12 +436,132 @@
 		/>
 	{/if}
 
+	{#snippet overviewPanel()}
+		<div class="overview">
+			{#if hint || imageProblem || beforeStart}
+				<div class="hints">
+					{#if hint}
+						<Callout tone={current === 'unavailable' ? 'warn' : 'fail'}>{hint()}</Callout>
+					{/if}
+					{#if imageProblem && images.data}
+						<Callout tone="warn" title={m.device_image_problem_title()}>
+							<p>{imageDistributionSummary(images.data)}</p>
+							{#if admin}
+								<a href={resolve('/(app)/settings/nomad')}>{m.device_image_problem_link()}</a>
+							{/if}
+						</Callout>
+					{/if}
+					{#if beforeStart}
+						<Callout tone="warn" title={m.device_before_start_title()}>
+							<ul class="tasks">
+								{#if secrets.length}
+									<li>
+										{m.stage_next_secrets({
+											variable: `nomad/jobs/driverhub-${deployment.nodeId}`
+										})}
+										<code>{secrets.join(', ')}</code>
+									</li>
+								{/if}
+								{#if deployment.requiresOriginalStopped}
+									<li>{m.deployment_migration_body()}</li>
+								{/if}
+							</ul>
+						</Callout>
+					{/if}
+				</div>
+			{/if}
+
+			<section class="section" aria-labelledby="conditions-heading">
+				<h2 id="conditions-heading" class="section-title">{m.conditions_table_label()}</h2>
+				<ConditionsTable
+					input={{
+						...detailStatusInput(deployment),
+						communicationEvidence: deployment.communicationEvidence
+					}}
+				/>
+			</section>
+
+			<div class="layout">
+				<section class="section" aria-labelledby="configuration-heading">
+					<div class="section-head">
+						<h2 id="configuration-heading" class="section-title">
+							{m.deployment_configuration_title()}
+						</h2>
+						{#if admin}
+							<Button size="sm" onclick={() => openAction('update', { configure: true })}>
+								{m.configure_edit()}
+							</Button>
+						{/if}
+					</div>
+					<div class="section-body">
+						<ConfigurationList settings={deployment.settings} />
+						{#if secrets.length}
+							<p class="footnote settings-note">
+								{m.deployment_configuration_note({ nodeId: deployment.nodeId })}
+							</p>
+						{/if}
+					</div>
+				</section>
+
+				<section class="section" aria-labelledby="details-heading">
+					<h2 id="details-heading" class="section-title">{m.deployment_device_title()}</h2>
+					<div class="section-body">
+						<!-- The node ID gets the full width: it is what an operator looks for in VideoIPath. -->
+						<div class="node-id">
+							<span class="with-help">
+								{m.device_videoipath_node_id()}
+								<HelpTip label={m.device_videoipath_node_id()} help={m.device_videoipath_help()} />
+							</span>
+							<span class="with-copy">
+								<code>{deployment.nodeId}</code>
+								<CopyButton value={deployment.nodeId} label={m.facts_copy_node_id()} />
+							</span>
+						</div>
+						<Facts>
+							<dt>{m.facts_driver()}</dt>
+							<dd>
+								<a href={resolve('/(app)/catalog/[driverId]', { driverId: deployment.driverId })}>
+									{deployment.driverId}
+								</a>
+							</dd>
+							<dt>{m.facts_version()}</dt>
+							<dd>
+								<span class="mono">{deployment.version}</span>
+								{#if deployment.previousVersion}
+									<span class="secondary">
+										{m.facts_previous_version({ version: deployment.previousVersion })}
+									</span>
+								{/if}
+							</dd>
+						</Facts>
+						<div class="technical">
+							<DeviceFacts {deployment} />
+						</div>
+					</div>
+				</section>
+			</div>
+		</div>
+	{/snippet}
+
 	{#snippet allocationsPanel()}
 		{#if deployment.allocations.length}
 			<AllocationsTable allocations={deployment.allocations} />
 		{:else}
 			<p class="panel-note">{m.deployment_no_allocations()}</p>
 		{/if}
+	{/snippet}
+
+	{#snippet eventsPanel()}
+		{#if events.data?.length}
+			<EventsTable events={events.data} />
+		{:else if events.error}
+			<p class="panel-note">{m.deployment_panel_error({ detail: events.error.message })}</p>
+		{:else if events.data}
+			<p class="panel-note">{m.events_empty()}</p>
+		{:else}
+			<Loading label={m.events_loading()} />
+		{/if}
+		<p class="panel-note footnote">{m.events_note()}</p>
 	{/snippet}
 
 	{#snippet historyPanel()}
@@ -539,42 +599,54 @@
 {/if}
 
 <style>
-	.status {
+	.overview {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-5);
+		padding: var(--space-4) 0 var(--space-5);
 	}
 
-	.status p {
-		color: var(--text-2);
+	.hints {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		padding: 0 var(--space-4);
 	}
 
-	.status .headline {
-		color: var(--text);
-		font-size: var(--text-xl);
-		font-weight: var(--weight-bold);
+	.section {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		min-width: 0;
 	}
 
-	[data-condition='connected'] .headline {
-		color: var(--ok);
+	.section-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		padding-right: var(--space-4);
 	}
 
-	[data-condition='check-failed'] .headline,
-	[data-condition='allocation-failed'] .headline {
-		color: var(--fail);
+	.section-title {
+		padding: 0 var(--space-4);
+		color: var(--text-3);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-semibold);
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
 	}
 
-	[data-condition='unavailable'] .headline {
-		color: var(--warn);
+	.section-body {
+		padding: 0 var(--space-4);
 	}
 
 	.tasks {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-2);
 		margin: 0;
 		padding-left: var(--space-5);
-		color: var(--text-2);
 	}
 
 	.tasks code {
@@ -585,9 +657,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-1);
-		margin-bottom: var(--space-4);
-		padding-bottom: var(--space-4);
-		border-bottom: 1px solid var(--border);
+		margin-bottom: var(--space-3);
 	}
 
 	.node-id .with-help {
@@ -618,22 +688,16 @@
 		margin-top: -0.3rem;
 	}
 
+	.technical {
+		margin-top: var(--space-3);
+		padding-top: var(--space-3);
+		border-top: 1px solid var(--border);
+	}
+
 	.secondary {
 		display: block;
 		color: var(--text-3);
 		font-size: var(--text-sm);
-	}
-
-	.diagnostics > summary {
-		cursor: pointer;
-		padding: var(--space-3) 0;
-		font-weight: var(--weight-semibold);
-	}
-
-	.diagnostics-body {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-5);
 	}
 
 	.back {
@@ -654,7 +718,7 @@
 
 	.layout {
 		display: grid;
-		grid-template-columns: minmax(0, 2fr) minmax(19rem, 1fr);
+		grid-template-columns: minmax(0, 3fr) minmax(19rem, 2fr);
 		align-items: start;
 		gap: var(--space-5);
 	}
@@ -663,13 +727,6 @@
 		.layout {
 			grid-template-columns: minmax(0, 1fr);
 		}
-	}
-
-	.column {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-5);
-		min-width: 0;
 	}
 
 	.panel-note {

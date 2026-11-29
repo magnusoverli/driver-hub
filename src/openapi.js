@@ -1,4 +1,6 @@
 // One export for the authenticated HTTP endpoint and offline client generation.
+import { eventActions, eventOutcomes } from './events.js';
+
 const str = { type: 'string' };
 const bool = { type: 'boolean' };
 const integer = { type: 'integer' };
@@ -21,7 +23,8 @@ const settings = { type: 'object', additionalProperties: {
 } };
 const deviceLabel = { type: ['string', 'null'], maxLength: 80,
   description: 'Operator-facing device name kept by Hub, not by Nomad. Null when unnamed.' };
-const allocation = object({ id: str, host: str, desired: str, status: str, jobVersion: integer, taskState: str, restarts: integer, lastEvent: str, logsUrl: str },
+const allocation = object({ id: str, host: str, desired: str, status: str, jobVersion: integer, taskState: str, restarts: integer, lastEvent: str, logsUrl: str,
+  startedAt: { ...date, description: 'When the driver task last started in this allocation.' } },
   ['id', 'desired', 'status']);
 const observation = {
   communication: values('unknown', 'driver-reports-connected', 'check-failed'), approval: values('verified', 'not-added', 'unknown'),
@@ -114,6 +117,13 @@ const schemas = {
     state: values('running', 'succeeded', 'failed', 'interrupted'),
     release: object({ ...identity, digest: str }), failure: { allOf: [ref('Error'), object({ status: integer })] }
   }, ['id', 'kind', 'startedAt', 'state']),
+  DeploymentEvent: object({
+    id: uuid, at: date, nodeId: uuid, action: values(...eventActions), outcome: values(...eventOutcomes),
+    actor: object({ kind: values('operator', 'token', 'admin-token', 'local'),
+      name: { type: ['string', 'null'], description: 'The operator or API token name; null for the emergency token or a local manager.' } }),
+    label: deviceLabel, driverId: str, version: str,
+    code: { type: 'string', description: 'The error code of a change that failed or got no definite answer.' }
+  }, ['id', 'at', 'nodeId', 'action', 'outcome', 'actor', 'label']),
   Stage: object({ ...identity, nodeId: uuid, settings, inheritSite: bool, label: deviceLabel }, ['driverId', 'version']),
   Preview: object({
     preview: { const: true }, requested: values('stopped', 'running'), image: str, currentRevision: integer,
@@ -209,6 +219,9 @@ const paths = {
   '/integrations/nomad': { get: endpoint('getNomadConnection', object({
     state: values('not_configured', 'no_leader', 'connected'), namespace: str
   })) },
+  '/events': { get: { ...endpoint('listDeploymentEvents', object({ events: array(ref('DeploymentEvent')) }), {
+    parameters: [{ name: 'nodeId', in: 'query', schema: uuid }, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 999 } }] }),
+  description: 'Lifecycle changes to devices, newest first: who made them and with what result. Never contains settings.' } },
   '/operations': { get: endpoint('listOperations', object({ operations: array(ref('Operation')) })) },
   '/operations/{id}': { get: endpoint('getOperation', ref('Operation'), { parameters: [path('id')] }) },
   '/releases': { get: endpoint('listReleases', object({ releases: array(object({ ...identity, prerelease: bool, displayName: str },
@@ -272,7 +285,7 @@ for (const [status, description] of [[200, 'Already retained with identical cont
   imported.responses[status] = { description, headers: { Location: { schema: str } }, content: content(ref('Release')) };
 }
 paths['/imports/{driverId}/{version}'] = { put: imported };
-for (const action of ['start', 'stop', 'update', 'rollback']) {
+for (const action of ['start', 'stop', 'restart', 'update', 'rollback']) {
   const properties = { revision: integer };
   if (action === 'start') properties.originalStopped = bool;
   if (action === 'update') Object.assign(properties, { version: str, settings });

@@ -361,3 +361,62 @@ test('migration, guarded start, update, rollback and stop use one stable Nomad j
   assert.equal((await post(`/${nodeId}/stop`, { revision: 4 })).status, 200);
   assert.equal(job.TaskGroups[0].Count, 0);
 });
+
+test('restart replaces the allocation of a running device, and every change is recorded with its actor', async t => {
+  const { root, store, images } = await setup(t);
+  await retain(store, '1.0.0');
+  let job;
+  const submitted = [];
+  const nomad = new Nomad('http://nomad.invalid', null, 'default', async (url, request) => {
+    if (url.pathname.endsWith('/plan')) return Response.json({ FailedTGAllocs: {}, JobModifyIndex: job?.JobModifyIndex ?? 0 });
+    if (url.pathname === '/v1/jobs' && request.method === 'POST') {
+      const { Job, JobModifyIndex } = JSON.parse(request.body);
+      job = { ...Job, JobModifyIndex: JobModifyIndex + 1, Version: JobModifyIndex };
+      submitted.push(job);
+      return Response.json({ JobModifyIndex: job.JobModifyIndex, EvalID: 'eval' });
+    }
+    if (url.pathname.endsWith('/allocations')) return Response.json([{ ID: 'alloc', DesiredStatus: 'run', ClientStatus: 'running',
+      JobVersion: job.Version, TaskStates: { driver: { State: 'running', StartedAt: '2026-11-29T08:00:00.123456789Z' } } }]);
+    if (url.pathname.endsWith('/checks')) return Response.json({});
+    return job ? Response.json(job) : new Response(null, { status: 404 });
+  });
+  const { DeploymentEvents } = await import('../src/events.js');
+  const events = await DeploymentEvents.open(join(root, 'events'));
+  const labels = await DeploymentLabels.open(join(root, 'labels'));
+  const deployments = new Deployments({ store, images, nomad, labels, registry: 'driverhub-images.internal', datacenters: ['dc1'] });
+  const apiTokens = { find: header => header === 'Bearer automation' ? { name: 'CI pipeline', role: 'admin' } : null };
+  const origin = await listen(t, createApi(null, store, { deployments, events, apiTokens }));
+  const post = (suffix, body) => fetch(`${origin}/api/v1/deployments${suffix}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer automation' }, body: JSON.stringify(body)
+  });
+  const input = { nodeId, driverId: 'meter', version: '1.0.0', label: 'Studio meter', settings: { credential: { secretRef: 'key' } } };
+  assert.equal((await post('', input)).status, 200);
+  assert.equal((await post(`/${nodeId}/restart`, { revision: 1 })).status, 409, 'a stopped device cannot be restarted');
+  assert.equal((await post(`/${nodeId}/start`, { revision: 1, originalStopped: true })).status, 200);
+  const planned = await (await post(`/${nodeId}/restart?dryRun=true`, { revision: 2 })).json();
+  assert.equal(planned.requested, 'running');
+  assert.equal(submitted.length, 2);
+  assert.equal((await post(`/${nodeId}/restart`, { revision: 2 })).status, 200);
+  assert.equal(submitted.length, 3);
+  assert.match(job.Meta.restart_request, /^[0-9a-f-]{36}$/);
+  assert.equal(job.Meta.spec, submitted[1].Meta.spec, 'restart keeps the release and settings');
+  assert.equal(job.TaskGroups[0].Count, 1);
+
+  const status = await (await fetch(`${origin}/api/v1/deployments/${nodeId}`, { headers: { Authorization: 'Bearer automation' } })).json();
+  assert.equal(status.allocations[0].startedAt, '2026-11-29T08:00:00.123Z');
+
+  const list = async query => (await (await fetch(`${origin}/api/v1/events${query}`,
+    { headers: { Authorization: 'Bearer automation' } })).json()).events;
+  const recorded = await list(`?nodeId=${nodeId}`);
+  assert.deepEqual(recorded.map(e => [e.action, e.outcome]),
+    [['restart', 'succeeded'], ['start', 'succeeded'], ['restart', 'failed'], ['stage', 'succeeded']]);
+  assert.deepEqual(recorded[0].actor, { kind: 'token', name: 'CI pipeline' });
+  assert.equal(recorded[2].code, 'deployment_stopped');
+  assert.equal(recorded[3].label, 'Studio meter');
+  assert.equal(recorded[3].version, '1.0.0');
+  assert.equal(JSON.stringify(recorded).includes('secretRef'), false, 'settings are never recorded');
+  assert.equal((await list('?limit=1')).length, 1);
+  assert.equal((await fetch(`${origin}/api/v1/events?nodeId=nope`, { headers: { Authorization: 'Bearer automation' } })).status, 400);
+  const reopened = await DeploymentEvents.open(join(root, 'events'));
+  assert.equal(reopened.list().length, 4);
+});

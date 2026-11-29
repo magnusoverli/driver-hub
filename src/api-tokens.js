@@ -42,11 +42,14 @@ export class ApiTokens {
   list() { return [...this.records.values()].map(visible); }
 
   // The role of an "Authorization: Bearer <token>" header value, or null.
-  role(authorization) {
+  role(authorization) { return this.find(authorization)?.role ?? null; }
+
+  // The name and role of the token an "Authorization: Bearer <token>" header value carries, or null.
+  find(authorization) {
     const token = /^Bearer (\S+)$/.exec(authorization ?? '')?.[1];
     if (!token) return null;
     const hash = digest(token);
-    for (const record of this.records.values()) if (record.hash === hash) return record.role;
+    for (const record of this.records.values()) if (record.hash === hash) return { name: record.name, role: record.role };
     return null;
   }
 

@@ -10,15 +10,17 @@ import {
 } from './navigation.js';
 
 describe('navigation', () => {
-	it('shows devices and the catalog to everyone, and settings to administrators', () => {
+	it('shows devices, the catalog and activity to everyone, and settings to administrators', () => {
 		expect(sidebarNavigation(visibleNavigation('viewer')).map((item) => item.id)).toEqual([
 			'devices',
 			'catalog',
+			'activity',
 			'about'
 		]);
 		expect(sidebarNavigation(visibleNavigation('admin')).map((item) => item.id)).toEqual([
 			'devices',
 			'catalog',
+			'activity',
 			'settings',
 			'about'
 		]);

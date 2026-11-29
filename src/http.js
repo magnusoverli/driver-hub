@@ -11,6 +11,7 @@ import { nomadTiming } from './nomad.js';
 import { setupDownloadHost } from './image-distribution.js';
 import { checkVideoIPathEndpoint } from './videoipath-reachability.js';
 import { withSiteTrust } from './videoipath-trust.js';
+import { uuidPattern } from './request-key.js';
 
 async function readSettings(request) {
   if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
@@ -63,8 +64,35 @@ function preview(searchParams) {
   return value === 'true';
 }
 
+function eventsQuery(searchParams) {
+  expect([...searchParams.keys()].every(key => ['nodeId', 'limit'].includes(key)), 'Unsupported events query');
+  const nodeId = searchParams.get('nodeId') ?? undefined, limit = searchParams.get('limit');
+  expect(nodeId === undefined || uuidPattern.test(nodeId), 'nodeId must be a lowercase UUID');
+  expect(limit === null || /^\d{1,3}$/.test(limit) && Number(limit) >= 1, 'limit must be 1 to 999');
+  return { nodeId, max: limit === null ? 200 : Number(limit) };
+}
+
+// Records a lifecycle change in the audit trail. Recording never changes the response.
+async function audit(request, events, entry, run) {
+  const record = async (outcome, result, code) => {
+    const nodeId = entry.nodeId ?? result?.nodeId;
+    try { await events?.record({ ...entry, nodeId, outcome, actor: request.actor ?? { kind: 'local' }, code }); }
+    catch (error) { console.error('Driver Hub could not record a deployment event:', error?.code ?? error?.name ?? 'unknown'); }
+  };
+  let result;
+  try {
+    result = await run();
+  } catch (error) {
+    const { code } = publicError(error);
+    await record(code === 'nomad_write_unconfirmed' ? 'uncertain' : 'failed', null, code);
+    throw error;
+  }
+  if (!result?.replayed && !result?.unchanged) await record('succeeded', result);
+  return result;
+}
+
 async function route(request, catalog, store, services, access, coordinator) {
-  const { deployments, builds, operations, site, localUsers, imports, images, apiTokens } = services;
+  const { deployments, builds, operations, site, localUsers, imports, images, apiTokens, events } = services;
   // A change may add, use or drop an image, so the copies on the Nomad clients are updated after it.
   const write = fn => coordinator.write(() => fn(services.deployments))
     .finally(() => { services.distribution?.trigger(); });
@@ -205,15 +233,23 @@ async function route(request, catalog, store, services, access, coordinator) {
     return { devices: await coordinator.read('directory', async () =>
       (await deployments.list()).map(({ nodeId, driverId, version }) => ({ nodeId, driverId, version, label: deployments.label(nodeId) }))) };
   }
+  if (pathname === '/api/v1/events') {
+    expect(request.method === 'GET', 'Expected GET', 405);
+    return { events: events ? events.list(eventsQuery(searchParams)) : [] };
+  }
   if (pathname === '/api/v1/deployments') {
     expect(deployments, 'Deployments are not configured', 503);
     if (request.method === 'GET') return { deployments: await coordinator.read('overview', () => deployments.overview()) };
     expect(request.method === 'POST', 'Expected GET or POST', 405);
     const input = await readSettings(request), dry = preview(searchParams);
     const stage = current => current.stage(input, dry, request.headers['idempotency-key']);
-    return dry ? stage(deployments) : write(stage);
+    if (dry) return stage(deployments);
+    const key = request.headers['idempotency-key'];
+    return audit(request, events, { action: 'stage', nodeId: input.nodeId ?? (uuidPattern.test(key ?? '') ? key : undefined),
+      label: typeof input.label === 'string' ? input.label.trim() : null, driverId: input.driverId, version: input.version },
+    () => write(stage));
   }
-  const deployment = /^\/api\/v1\/deployments\/([^/]+)(?:\/(start|stop|update|rollback|evaluations|history|label|rollout))?$/.exec(pathname);
+  const deployment = /^\/api\/v1\/deployments\/([^/]+)(?:\/(start|stop|restart|update|rollback|evaluations|history|label|rollout))?$/.exec(pathname);
   if (deployment) {
     expect(deployments, 'Deployments are not configured', 503);
     const [, nodeId, action] = deployment;
@@ -224,7 +260,8 @@ async function route(request, catalog, store, services, access, coordinator) {
     if (action === 'label') {
       expect(request.method === 'PUT', 'Expected PUT', 405);
       const { label } = await readSettings(request);
-      return write(current => current.relabel(nodeId, label));
+      return audit(request, events, { action: 'rename', nodeId, label: typeof label === 'string' ? label.trim() : null },
+        () => write(current => current.relabel(nodeId, label)));
     }
     if (action === 'history') {
       expect(request.method === 'GET', 'Expected GET', 405);
@@ -234,12 +271,19 @@ async function route(request, catalog, store, services, access, coordinator) {
       expect(request.method === 'GET', 'Expected GET', 405);
       return { evaluations: await deployments.evaluations(nodeId) };
     }
-    if (!action && request.method === 'DELETE') return write(current => current.remove(nodeId, revisionParam(searchParams)));
+    const label = uuidPattern.test(nodeId) ? deployments.label(nodeId) : null;
+    if (!action && request.method === 'DELETE') {
+      const revision = revisionParam(searchParams);
+      return audit(request, events, { action: 'delete', nodeId, label },
+        () => write(current => current.remove(nodeId, revision)));
+    }
     expect(request.method === (action ? 'POST' : 'GET'), 'Invalid deployment request method', 405);
     if (!action) return deployments.status(nodeId);
     const input = await readSettings(request), dry = preview(searchParams);
     const change = current => current.change(nodeId, action, input, dry);
-    return dry ? change(deployments) : write(change);
+    if (dry) return change(deployments);
+    return audit(request, events, { action, nodeId, label, ...(action === 'update' && typeof input.version === 'string' &&
+      { version: input.version }) }, () => write(change));
   }
   if (pathname === '/api/v1/releases') {
     if (request.method !== 'GET') throw new RequestError(405, 'Expected GET');
@@ -283,15 +327,22 @@ async function authorize(request, { token, apiTokens, sessions, localUsers }) {
   if (request.headers.authorization !== undefined || (!sessions && token)) {
     const digest = value => createHash('sha256').update(value).digest();
     const provided = digest(request.headers.authorization ?? '');
-    if (token && timingSafeEqual(provided, digest(`Bearer ${token}`))) return 'admin';
-    access = apiTokens?.role(request.headers.authorization);
-    expect(access, 'Authorization required', 401);
+    if (token && timingSafeEqual(provided, digest(`Bearer ${token}`))) {
+      request.actor = { kind: 'admin-token', name: null };
+      return 'admin';
+    }
+    const found = apiTokens?.find ? apiTokens.find(request.headers.authorization)
+      : { name: null, role: apiTokens?.role(request.headers.authorization) };
+    expect(found?.role, 'Authorization required', 401);
+    access = found.role;
+    request.actor = { kind: 'token', name: found.name };
   } else if (sessions) {
     // Kept for rules about the operator's own account, such as not deleting it.
     request.operator = await sessions.current(request);
     expect(!request.operator.mustChangePassword, 'Change the default password before using Driver Hub', 403,
       'password_change_required');
     access = request.operator.role;
+    request.actor = { kind: 'operator', name: request.operator.username };
     if (request.method !== 'GET') browserWrite(request, sessions.plainHttp);
   } else {
     expect(!localUsers, 'Operator session authentication is required', 503);
@@ -305,7 +356,7 @@ async function authorize(request, { token, apiTokens, sessions, localUsers }) {
   if (access === 'viewer') {
     const { pathname, searchParams } = new URL(request.url, 'http://localhost');
     const validation = /^\/api\/v1\/(retained|releases)\/[^/]+\/[^/]+\/(?:validate|deploy-form)$/.test(pathname);
-    const plan = /^\/api\/v1\/deployments(?:\/[^/]+\/(?:start|stop|update|rollback))?$/.test(pathname) &&
+    const plan = /^\/api\/v1\/deployments(?:\/[^/]+\/(?:start|stop|restart|update|rollback))?$/.test(pathname) &&
       searchParams.get('dryRun') === 'true';
     expect(request.method === 'GET' || (request.method === 'POST' && (validation || plan)),
       'This operation requires administrator access', 403, 'admin_required');

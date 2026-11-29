@@ -20,7 +20,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
 			await page.getByLabel('Password').fill(ADMIN.password);
 			await page.getByRole('button', { name: 'Sign in' }).click();
-			await expect(page.getByText('Site readiness')).toBeVisible();
+			await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible();
 			await expect(page.getByText('Checking…')).toHaveCount(0);
 			expect(await accessibilityViolations(page)).toEqual([]);
 

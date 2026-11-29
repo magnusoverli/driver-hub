@@ -172,7 +172,8 @@
 		{@const outcome = acquisitions.outcome}
 		<Callout tone={outcome.tone} title={outcome.title} live>
 			{#if outcome.body}<p>{outcome.body}</p>{/if}
-			<a href={resolve('/(app)/activity')}>{m.catalog_all_activity()}</a>
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
+			<a href={`${resolve('/(app)/activity')}?tab=downloads`}>{m.catalog_all_activity()}</a>
 		</Callout>
 	{:else if acquisitions.notice}
 		<Callout title={acquisitions.notice} live />

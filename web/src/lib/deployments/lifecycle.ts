@@ -5,7 +5,7 @@ import type { ResponseBody, Schema } from '#lib/api/types.js';
 import { m } from '#lib/paraglide/messages.js';
 import type { PlacementFailure } from './queries';
 
-export type LifecycleAction = 'start' | 'stop' | 'update' | 'rollback';
+export type LifecycleAction = 'start' | 'stop' | 'restart' | 'update' | 'rollback';
 export type Preview = Schema<'Preview'>;
 export type Submission = Schema<'Submission'>;
 
@@ -45,6 +45,8 @@ function send(api: ApiClient, action: LifecycleAction, input: ActionInput, dryRu
 			);
 		case 'stop':
 			return unwrap(api.POST('/deployments/{nodeId}/stop', { params, body: { revision } }));
+		case 'restart':
+			return unwrap(api.POST('/deployments/{nodeId}/restart', { params, body: { revision } }));
 		case 'update':
 			if (!input.version) throw new Error('An update needs a target version');
 			return unwrap(
@@ -138,6 +140,8 @@ export function actionProblem(error: unknown, stage: 'preview' | 'apply'): Actio
 				message: m.action_problem_placement(),
 				failures: placementFailures(error.details)
 			};
+		case 'deployment_stopped':
+			return { kind: 'other', message: m.action_problem_stopped() };
 		case 'original_stop_required':
 			return { kind: 'original', message: m.action_problem_original() };
 		case 'invalid_settings':

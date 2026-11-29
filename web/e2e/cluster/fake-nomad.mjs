@@ -27,7 +27,7 @@ const HOSTS = ['nomad-client-1', 'nomad-client-2', 'nomad-client-3'];
  *   ClientStatus: string,
  *   JobVersion: number,
  *   CreateIndex: number,
- *   TaskStates: { driver: { State: string, Restarts: number } }
+ *   TaskStates: { driver: { State: string, Restarts: number, StartedAt?: string } }
  * }} Allocation
  * @typedef {{
  *   ID: string,
@@ -113,7 +113,9 @@ export class FakeNomad {
 				ClientStatus: 'running',
 				JobVersion: version.Version,
 				CreateIndex: index,
-				TaskStates: { driver: { State: 'running', Restarts: 0 } }
+				TaskStates: {
+					driver: { State: 'running', Restarts: 0, StartedAt: new Date().toISOString() }
+				}
 			});
 		}
 		const evaluation = {
@@ -149,12 +151,13 @@ export class FakeNomad {
 		const latest = record?.allocations.at(-1);
 		return (record?.allocations ?? []).map((allocation) => {
 			if (allocation !== latest || allocation.DesiredStatus !== 'run') return allocation;
-			const { State, Restarts } = allocation.TaskStates.driver;
+			const { State, Restarts, StartedAt } = allocation.TaskStates.driver;
 			return {
 				...allocation,
 				ClientStatus: scenario.allocation ?? allocation.ClientStatus,
 				TaskStates: {
 					driver: {
+						StartedAt,
 						State: scenario.allocation === 'pending' ? 'pending' : State,
 						Restarts: scenario.restarts ?? Restarts
 					}

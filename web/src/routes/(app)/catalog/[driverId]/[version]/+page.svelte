@@ -157,7 +157,8 @@
 
 	{#if notice}
 		<Callout title={notice} live>
-			<a href={resolve('/(app)/activity')}>{m.catalog_all_activity()}</a>
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
+			<a href={`${resolve('/(app)/activity')}?tab=downloads`}>{m.catalog_all_activity()}</a>
 		</Callout>
 	{/if}
 	{#if problem}<Callout tone="fail" title={problem} live />{/if}

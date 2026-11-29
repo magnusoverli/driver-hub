@@ -13,8 +13,9 @@
 	import DeploymentTable from '#lib/deployments/DeploymentTable.svelte';
 	import { freshObservations } from '#lib/deployments/observations.svelte.js';
 	import { deploymentsQuery, updatesQuery } from '#lib/deployments/queries.js';
-	import StatusLegend from '#lib/deployments/StatusLegend.svelte';
-	import StatusTiles from '#lib/deployments/StatusTiles.svelte';
+	import BulkActionDialog from '#lib/deployments/BulkActionDialog.svelte';
+	import { BULK_ACTIONS, bulkEligible, type BulkAction } from '#lib/deployments/bulk.js';
+	import type { DeploymentSummary } from '#lib/deployments/queries.js';
 	import {
 		DEPLOYMENT_FILTERS,
 		filterQuery,
@@ -35,7 +36,13 @@
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Loading from '#lib/ui/Loading.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import FilterTabs from '#lib/ui/FilterTabs.svelte';
 	import SearchField from '#lib/ui/SearchField.svelte';
+	import { clock } from '#lib/time/clock.svelte.js';
+	import { formatRelative } from '#lib/time/format.js';
+	import { useQueryClient } from '@tanstack/svelte-query';
+	import { deploymentKeys } from '#lib/deployments/queries.js';
+	import { eventKeys } from '#lib/events/queries.js';
 
 	const api = getApi();
 	const session = getSession();
@@ -83,21 +90,48 @@
 	const visible = $derived(
 		rows.filter((row) => matchesFilter(row, filter, hints) && matchesSearch(row, search))
 	);
-	const tileLabels: Record<DeploymentFilter, () => string> = {
-		all: m.devices_tile_all,
+	const filterLabels: Record<DeploymentFilter, () => string> = {
+		all: m.devices_filter_all,
 		attention: m.devices_filter_attention,
 		running: m.devices_filter_running,
 		stopped: m.devices_filter_stopped,
 		updates: m.devices_filter_updates
 	};
-	const tiles = $derived(
+	const filters = $derived(
 		DEPLOYMENT_FILTERS.map((value) => ({
 			value,
-			label: tileLabels[value](),
-			count: rows.filter((row) => matchesFilter(row, value, hints)).length,
-			alert: value === 'attention'
+			label: filterLabels[value](),
+			count: rows.filter((row) => matchesFilter(row, value, hints)).length
 		}))
 	);
+	const attentionCount = $derived(filters.find((item) => item.value === 'attention')?.count ?? 0);
+
+	// Selection survives filtering and polling; rows that disappear drop out of it.
+	let selected = $state<string[]>([]);
+	const selectedRows = $derived(rows.filter((row) => selected.includes(row.nodeId)));
+	let bulkOpen = $state(false);
+	let bulkAction = $state<BulkAction>('start');
+	let bulkRows = $state<DeploymentSummary[]>([]);
+	const queryClient = useQueryClient();
+
+	function runAction(action: BulkAction, targets: DeploymentSummary[]) {
+		bulkAction = action;
+		bulkRows = targets;
+		bulkOpen = true;
+	}
+
+	function bulkApplied() {
+		selected = [];
+		void queryClient.invalidateQueries({ queryKey: deploymentKeys.all });
+		void queryClient.invalidateQueries({ queryKey: eventKeys.all });
+	}
+
+	const bulkLabels: Record<BulkAction, () => string> = {
+		start: m.action_start,
+		stop: m.action_stop,
+		restart: m.action_restart,
+		update: m.bulk_update_latest
+	};
 	const canAdd = $derived(session.isAdmin && cluster);
 	const addDevice = resolve('/(app)/devices/new');
 
@@ -107,7 +141,7 @@
 	}
 </script>
 
-<PageHeader title={m.devices_title()} description={m.devices_description()}>
+<PageHeader title={m.devices_title()}>
 	{#snippet actions()}
 		{#if canAdd}
 			<Button variant="primary" icon={Plus} href={addDevice}>{m.devices_add()}</Button>
@@ -167,7 +201,6 @@
 			{m.deployments_stale_body({ detail: errorMessage(deployments.error) })}
 		</Callout>
 	{/if}
-	<StatusTiles label={m.devices_filter_label()} items={tiles} bind:value={filter} />
 	<Card flush>
 		<div class="toolbar">
 			<SearchField
@@ -176,9 +209,37 @@
 				placeholder={m.deployments_search_placeholder()}
 				bind:value={search}
 			/>
+			<div class={['filters', { alert: attentionCount > 0 }]}>
+				<FilterTabs label={m.devices_filter_label()} items={filters} bind:value={filter} />
+			</div>
+			{#if deployments.dataUpdatedAt}
+				<span class="updated" role="status">
+					{m.deployments_updated({
+						time: formatRelative(new Date(deployments.dataUpdatedAt).toISOString(), clock.now)
+					})}
+				</span>
+			{/if}
 		</div>
+		{#if selectedRows.length}
+			<div class="bulk-bar" role="toolbar" aria-label={m.bulk_actions_label()}>
+				<span class="bulk-count">{m.bulk_selected({ count: selectedRows.length })}</span>
+				{#each BULK_ACTIONS as action (action)}
+					{@const count = bulkEligible(action, selectedRows, hints)}
+					<Button size="sm" disabled={count === 0} onclick={() => runAction(action, selectedRows)}>
+						{bulkLabels[action]()}{count ? ` (${count})` : ''}
+					</Button>
+				{/each}
+				<Button size="sm" variant="ghost" onclick={() => (selected = [])}>{m.bulk_clear()}</Button>
+			</div>
+		{/if}
 		{#if visible.length}
-			<DeploymentTable rows={visible} updates={hints} />
+			<DeploymentTable
+				rows={visible}
+				updates={hints}
+				bind:selected
+				onAction={runAction}
+				canApply={session.isAdmin}
+			/>
 		{:else}
 			<EmptyState icon={SearchX} title={m.deployments_no_match_title()}>
 				<p>{m.deployments_no_match_body()}</p>
@@ -188,12 +249,17 @@
 			</EmptyState>
 		{/if}
 	</Card>
-	<div class="below">
-		<p class="results" role="status">
-			{m.deployments_showing({ shown: visible.length, total: rows.length })}
-		</p>
-		<StatusLegend />
-	</div>
+	<p class="results">
+		{m.deployments_showing({ shown: visible.length, total: rows.length })}
+	</p>
+	<BulkActionDialog
+		bind:open={bulkOpen}
+		action={bulkAction}
+		rows={bulkRows}
+		updates={hints}
+		canApply={session.isAdmin}
+		onApplied={bulkApplied}
+	/>
 {/if}
 
 <style>
@@ -208,17 +274,38 @@
 
 	.toolbar :global(.search) {
 		flex: 1 1 14rem;
-		max-width: 26rem;
+		max-width: 22rem;
 	}
 
-	.below {
+	.filters.alert :global(.filter-tab[data-value='attention']),
+	.filters.alert :global(.filter-tab[data-value='attention'] .filter-count) {
+		color: var(--fail);
+	}
+
+	.updated {
+		margin-left: auto;
+		color: var(--text-3);
+		font-size: var(--text-sm);
+		white-space: nowrap;
+	}
+
+	.bulk-bar {
 		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-		margin-top: calc(-1 * var(--space-2));
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-4);
+		border-bottom: 1px solid var(--border);
+		background: var(--accent-soft);
+	}
+
+	.bulk-count {
+		margin-right: var(--space-2);
+		font-weight: var(--weight-semibold);
 	}
 
 	.results {
+		margin-top: calc(-1 * var(--space-2));
 		color: var(--text-3);
 		font-size: var(--text-sm);
 	}

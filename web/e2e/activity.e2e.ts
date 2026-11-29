@@ -49,7 +49,7 @@ test('activity lists downloads and builds with their outcome, and filters what n
 	page
 }) => {
 	await answerOperations(page, operations);
-	await signIn(page, ADMIN, '/activity');
+	await signIn(page, ADMIN, '/activity?tab=downloads');
 	const table = page.getByRole('table', { name: 'Downloads and builds' });
 	await expect(table.getByRole('row')).toHaveCount(5);
 	await expect(table.getByRole('row', { name: /exampleco-meter 1\.5\.0/ })).toContainText(
@@ -74,7 +74,7 @@ test('activity lists downloads and builds with their outcome, and filters what n
 
 test('with nothing to show, activity points to the catalog', async ({ page }) => {
 	await answerOperations(page, []);
-	await signIn(page, ADMIN, '/activity');
+	await signIn(page, ADMIN, '/activity?tab=downloads');
 	await expect(page.getByRole('heading', { name: 'No downloads or builds yet' })).toBeVisible();
 	await page.getByRole('link', { name: 'Open the catalog' }).click();
 	await expect(page).toHaveURL('/catalog');
@@ -102,7 +102,7 @@ test('a running download is followed until it completes', async ({ page }) => {
 			}
 		})
 	);
-	await signIn(page, ADMIN, '/activity');
+	await signIn(page, ADMIN, '/activity?tab=downloads');
 	const row = page.getByRole('row', { name: /exampleco-meter 1\.5\.0/ });
 	await expect(row).toContainText('In progress');
 	state = 'succeeded';

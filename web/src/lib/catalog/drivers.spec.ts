@@ -35,6 +35,12 @@ describe('catalogDrivers', () => {
 	});
 	const byId = new Map(drivers.map((driver) => [driver.driverId, driver]));
 
+	it('counts devices behind the latest stable version, never site builds', () => {
+		expect(byId.get('exampleco-meter')?.behind).toBe(2);
+		expect(byId.get('site-probe')?.behind).toBe(0);
+		expect(byId.get('rust-example')?.behind).toBe(0);
+	});
+
 	it('lists each driver once, by name, with its versions newest first', () => {
 		expect(drivers.map((driver) => driver.name)).toEqual([
 			'ExampleCo Meter',

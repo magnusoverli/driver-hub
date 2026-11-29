@@ -35,6 +35,10 @@
 	user-select: none;
 }
 
+a.menu-item {
+	text-decoration: none;
+}
+
 .menu-item svg {
 	flex: none;
 	color: var(--text-3);

@@ -159,7 +159,7 @@ What it needs from the cluster:
 - Clients must reach the manager's distribution listener (default TCP `5481`) for package and image downloads, and each other's TCP `5480` for peer copies. Both are read-only HTTP listeners: restrict them to the client network. For `Failed Artifact Download`, compare the job's artifact URL and checksum with what the client can fetch at the advertised address. Do not disable checksum verification.
 - Clients are `linux/amd64` or `linux/arm64`. The job has one task group per architecture, each running the image service built for it, and all copies serve one another. Drivers are placed only on architectures that both their image and the image service support.
 
-Back up retained releases, `DRIVER_HUB_DATA_DIR/images` and `DRIVER_HUB_DATA_DIR/labels` (operator-entered device names); use the customer's normal Nomad backup process for jobs and Variables. Do not delete a published digest needed by a running deployment or its rollback version.
+Back up retained releases, `DRIVER_HUB_DATA_DIR/images`, `DRIVER_HUB_DATA_DIR/labels` (operator-entered device names) and `DRIVER_HUB_DATA_DIR/events` (the audit trail of device changes); use the customer's normal Nomad backup process for jobs and Variables. Do not delete a published digest needed by a running deployment or its rollback version.
 
 **Upgrading from the separate image host:** Remove `imageHost` from scripts that call `PUT /site/deployment`; that field is no longer accepted. Upgrading the manager does not rewrite existing driver jobs. Before retiring the old host, inspect the pinned `image` in `GET /api/v1/deployments/{nodeId}` for each device. For jobs still pointing there, preview a start or version update as appropriate and apply it during the device's maintenance window. Confirm the job now pins `127.0.0.1:5480/driverhub/…@sha256:…` and verify the driver check.
 
@@ -197,7 +197,7 @@ Administrators create bearer tokens for scripts under Settings > API tokens, eac
 
 ## Site setup after container startup
 
-The supplied Compose file mounts the named data volume at `/data`. After first login, Hub opens **Settings → Site setup**, which links to the Nomad cluster and VideoIPath target pages and reports what still needs attention.
+The supplied Compose file mounts the named data volume at `/data`. After first login, Hub opens **Settings → Site status**, which links to the Nomad cluster and VideoIPath target pages and reports what still needs attention.
 
 The site endpoints below are admin-only; integration status is also readable by viewers. Paths are relative to `/api/v1`. Supply the latest site `revision` on each PUT; it covers all site settings. Tokens are write-only.
 
@@ -228,7 +228,7 @@ DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT=wss://10.69.24.24/x-driver/v1
 DRIVER_HUB_VIDEOIPATH_CA_FILE=/etc/driverhub/trust/videoipath-lab-ca.crt
 ```
 
-The URL must match the secure driver endpoint in **Settings → VideoIPath**. Designate only a site-specific file, never a system or multi-site trust store. DriverHub verifies the endpoint against this bundle and checks its hostname/IP. In the new-device wizard, use the site connection. A release declaring a non-secret string path bound to `VIDEOIPATH_CA_BUNDLE` (including `rust-example:0.4.0`) receives the CA automatically; an incompatible release cannot be staged with this trust. Manual connections and other sites do not inherit the file.
+The URL must match the secure driver endpoint in **Settings → VideoIPath**. Designate only a site-specific file, never a system or multi-site trust store. DriverHub verifies the endpoint against this bundle and checks its hostname/IP. When adding a device, use the site connection. A release declaring a non-secret string path bound to `VIDEOIPATH_CA_BUNDLE` (including `rust-example:0.4.0`) receives the CA automatically; an incompatible release cannot be staged with this trust. Manual connections and other sites do not inherit the file.
 
 Nomad stores a snapshot of the public PEM with the job and renders a read-only file on whichever client runs the allocation. Replacing the manager's PEM does **not** change a running or rescheduled allocation. Make the new file visible inside the manager (recreate it if a single-file bind mount still points to the old inode), check the endpoint, then explicitly **update the deployment**, even at the same version. Rollback restores the previous revision's trust. The token stays in its Nomad Variable throughout.
 
@@ -268,8 +268,10 @@ The following paths are relative to `/api/v1`. JSON requests use `Content-Type: 
 | Start / cut over | `POST /deployments/{nodeId}/start` with `revision` | Sets desired count to one. For migration, first stop the original process, then include `originalStopped: true`. |
 | Update | `POST /deployments/{nodeId}/update` with `revision`, `version`, optional replacement `settings` | Preflights the target before submission; preserves the device identity and saves the previous version **and settings**. Settings default to the existing set. |
 | Roll back | `POST /deployments/{nodeId}/rollback` with `revision` | Switches to the preceding saved version/settings. Does not undo physical device configuration changes. |
+| Restart | `POST /deployments/{nodeId}/restart` with `revision` | Replaces the running allocation with a new one of the same version and settings, by changing a job meta value. Refused with `409 deployment_stopped` for a stopped device. Claims no new VideoIPath token. |
 | Stop | `POST /deployments/{nodeId}/stop` with `revision` | Sets count to zero without needing the image store. Keeps deployment state. For migration back to an external host, verify that the allocation has actually stopped before restarting the original. |
 | Delete | `DELETE /deployments/{nodeId}?revision=N` | Admin only, for a stopped deployment with no nonterminal or `lost` allocations. Purges the job/history and label. Cleanup removes only the registration key whose write Hub recorded, with a Variable CAS check; other keys and the device's own secrets path are preserved. The reserved VideoIPath token stays in its pool. Cannot be undone. |
+| Audit changes | `GET /events?nodeId=…&limit=…` | Lifecycle changes made through Hub, newest first: stage, start, stop, restart, update, rollback, rename and delete, with the actor (operator, API token name, emergency token) and outcome (`succeeded`, `failed` with its error `code`, or `uncertain`). Kept in `DRIVER_HUB_DATA_DIR/events` (newest 1000). Never contains settings. Changes made directly in Nomad are not recorded. |
 
 Example stage body using the proposed meter configuration:
 

@@ -20,7 +20,7 @@
 	bind:value={() => value, (next) => (value = (next as T) || value)}
 >
 	{#each items as item (item.value)}
-		<ToggleGroup.Item value={item.value} class="filter-tab">
+		<ToggleGroup.Item value={item.value} class="filter-tab" data-value={item.value}>
 			<span>{item.label}</span>
 			{#if item.count !== undefined}<span class="filter-count">{item.count}</span>{/if}
 		</ToggleGroup.Item>

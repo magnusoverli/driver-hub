@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { DropdownMenu } from 'bits-ui';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Download from '@lucide/svelte/icons/download';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import Plus from '@lucide/svelte/icons/plus';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import History from '@lucide/svelte/icons/history';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -127,9 +130,9 @@
 	}
 </script>
 
-<PageHeader title={m.nav_catalog()} description={m.catalog_description()}>
+<PageHeader title={m.nav_catalog()}>
 	{#snippet actions()}
-		<Button variant="ghost" icon={History} href={resolve('/(app)/activity')}>
+		<Button variant="ghost" icon={History} href={`${resolve('/(app)/activity')}?tab=downloads`}>
 			{m.catalog_history()}
 			{#if running.length}<Badge tone="accent">{running.length}</Badge>{/if}
 		</Button>
@@ -194,7 +197,8 @@
 	{@const outcome = acquisitions.outcome}
 	<Callout tone={outcome.tone} title={outcome.title} live>
 		{#if outcome.body}<p>{outcome.body}</p>{/if}
-		<a href={resolve('/(app)/activity')}>{m.catalog_all_activity()}</a>
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
+		<a href={`${resolve('/(app)/activity')}?tab=downloads`}>{m.catalog_all_activity()}</a>
 	</Callout>
 {:else if acquisitions.notice}
 	<Callout title={acquisitions.notice} live />
@@ -234,7 +238,8 @@
 					<th scope="col">{m.catalog_column_driver()}</th>
 					<th scope="col">{m.catalog_latest()}</th>
 					<th scope="col">{m.catalog_availability()}</th>
-					<th scope="col">{m.catalog_devices()}</th>
+					<th scope="col" class="numeric">{m.catalog_devices()}</th>
+					<th scope="col" class="numeric">{m.catalog_behind()}</th>
 					<th scope="col"><span class="visually-hidden">{m.users_column_actions()}</span></th>
 				</tr>
 			</thead>
@@ -242,9 +247,9 @@
 				{#each rows as driver (driver.driverId)}
 					{@const latest = driver.latest}
 					{@const ready = driver.newestDownloaded}
-					<tr>
+					<tr data-row-link>
 						<td>
-							<a class="driver-link" href={driverPage(driver.driverId)}>{driver.name}</a>
+							<a class="row-link driver-link" href={driverPage(driver.driverId)}>{driver.name}</a>
 							{#if driver.name !== driver.driverId}
 								<small class="mono">{driver.driverId}</small>
 							{/if}
@@ -270,37 +275,81 @@
 								<small>{m.catalog_other_downloaded({ version: ready.version })}</small>
 							{/if}
 						</td>
-						<td>
+						<td class="numeric">
 							{#if driver.devices}
 								<span class="mono">{driver.devices}</span>
 							{:else}
 								<span class="none">—</span>
 							{/if}
 						</td>
-						<td>
+						<td class="numeric above">
+							{#if driver.behind}
+								<!-- eslint-disable svelte/no-navigation-without-resolve -- resolve()d path plus query -->
+								<a
+									class="behind"
+									href={`${resolve('/(app)')}?q=${encodeURIComponent(driver.driverId)}&show=updates`}
+								>
+									{driver.behind}
+								</a>
+								<!-- eslint-enable svelte/no-navigation-without-resolve -->
+							{:else}
+								<span class="none">—</span>
+							{/if}
+						</td>
+						<td class="above">
 							<span class="row-actions">
-								{#if latest.state === 'available' && latest.published && session.isAdmin && caps.data}
-									<Button
-										size="sm"
-										disabled={acquisitions.submitting}
-										onclick={() =>
-											acquisitions.start({ driverId: driver.driverId, version: latest.version })}
-									>
-										{m.catalog_download()}
-									</Button>
+								{#if latest.state === 'downloading'}
+									<span class="none">{m.catalog_downloading()}</span>
 								{/if}
-								{#if ready?.retained && clusterReady}
-									{@const release = ready.retained}
-									<Button
-										size="sm"
-										variant={latest.state === 'downloaded' ? 'primary' : 'secondary'}
-										href={setUp(release)}
-									>
-										{ready === latest
-											? m.catalog_stage()
-											: m.catalog_stage_version({ version: ready.version })}
-									</Button>
-								{/if}
+								<DropdownMenu.Root>
+									<DropdownMenu.Trigger>
+										{#snippet child({ props })}
+											<IconButton
+												{...props}
+												size="sm"
+												icon={Ellipsis}
+												label={m.catalog_row_actions({ name: driver.name })}
+											/>
+										{/snippet}
+									</DropdownMenu.Trigger>
+									<DropdownMenu.Portal>
+										<DropdownMenu.Content class="menu-content" align="end" sideOffset={4}>
+											{#if latest.state === 'available' && latest.published && session.isAdmin && caps.data}
+												<DropdownMenu.Item
+													class="menu-item"
+													disabled={acquisitions.submitting}
+													onSelect={() =>
+														acquisitions.start({
+															driverId: driver.driverId,
+															version: latest.version
+														})}
+												>
+													<Download size={15} aria-hidden="true" />
+													{m.catalog_download_version({ version: latest.version })}
+												</DropdownMenu.Item>
+											{/if}
+											{#if ready?.retained && clusterReady && session.isAdmin}
+												{@const release = ready.retained}
+												<DropdownMenu.Item class="menu-item">
+													{#snippet child({ props })}
+														<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
+														<a {...props} href={setUp(release)}>
+															<Plus size={15} aria-hidden="true" />
+															{m.catalog_stage_version({ version: ready.version })}
+														</a>
+													{/snippet}
+												</DropdownMenu.Item>
+											{/if}
+											<DropdownMenu.Item class="menu-item">
+												{#snippet child({ props })}
+													<a {...props} href={driverPage(driver.driverId)}>
+														{m.catalog_open_driver()}
+													</a>
+												{/snippet}
+											</DropdownMenu.Item>
+										</DropdownMenu.Content>
+									</DropdownMenu.Portal>
+								</DropdownMenu.Root>
 							</span>
 						</td>
 					</tr>
@@ -374,6 +423,22 @@
 
 	.none {
 		color: var(--text-3);
+	}
+
+	.numeric {
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+	}
+
+	.behind {
+		color: var(--fail);
+		font-weight: var(--weight-semibold);
+	}
+
+	/* Controls in a row stay clickable above the link that covers the row. */
+	.above {
+		position: relative;
+		z-index: 1;
 	}
 
 	.row-actions {

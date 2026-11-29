@@ -22,6 +22,7 @@ import { imageHandler } from './distribution.js';
 import { dockerHostFor } from './host-route.js';
 import { HubUpdates } from './hub-updates.js';
 import { InventoryReader } from './inventory-reader.js';
+import { DeploymentEvents } from './events.js';
 
 // Only what the manager needs before its web interface exists comes from the environment.
 // Everything else is saved in the site settings and changed in the web interface.
@@ -40,6 +41,7 @@ const site = await Site.open(environment.siteDir, {},
 const deploymentServices = { store, inventory: new InventoryReader(site), images: new Images(environment.imagesDir),
   labels: await DeploymentLabels.open(join(dataDir, 'labels')) };
 const localUsers = await LocalUsers.open(join(dataDir, 'auth'));
+const events = await DeploymentEvents.open(join(dataDir, 'events'));
 const apiTokens = await ApiTokens.open(join(dataDir, 'auth'));
 if (!localUsers.list().length && (environment.bootstrapPasswordFile || !token)) {
   const password = environment.bootstrapPasswordFile
@@ -67,7 +69,7 @@ const server = createApi(new Catalog(new GitHubReleases()), store, {
   distribution, updates,
   get builds() { return site.state.manager.buildsEnabled && site.buildsAvailable ? builder : null; },
   get timings() { return site.state.manager.timings; },
-  site, operations, token, apiTokens, sessions, localUsers, web, imports, images: deploymentServices.images,
+  site, operations, events, token, apiTokens, sessions, localUsers, web, imports, images: deploymentServices.images,
   environment: environment.entries
 });
 server.listen(port, host, () => {

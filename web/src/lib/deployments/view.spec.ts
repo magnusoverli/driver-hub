@@ -4,7 +4,10 @@ import type { DeploymentSummary } from './queries';
 import {
 	compareVersions,
 	condition,
+	checkState,
 	evidenceText,
+	inventoryState,
+	runState,
 	filterQuery,
 	hopExplanations,
 	imageDigest,
@@ -62,6 +65,35 @@ describe('condition', () => {
 		expect(needsAttention('starting')).toBe(false);
 		expect(needsAttention('running')).toBe(false);
 		expect(needsAttention('stopped')).toBe(false);
+	});
+});
+
+describe('run, check and inventory states', () => {
+	it('separates whether Nomad runs the driver from what its control check reports', () => {
+		expect(runState(running)).toBe('running');
+		expect(runState({ ...running, allocation: null })).toBe('starting');
+		expect(runState({ ...running, allocation: { ...running.allocation!, status: 'failed' } })).toBe(
+			'failed'
+		);
+		expect(runState({ ...running, requested: 'stopped' })).toBe('stopped');
+		expect(runState({ ...running, requested: null })).toBe('unknown');
+		// A failing check does not change the run state.
+		expect(runState({ ...running, communication: 'check-failed' })).toBe('running');
+	});
+
+	it('reports the control check, telling a missing check from a missing result', () => {
+		expect(checkState(running)).toBe('none');
+		const evidence = { state: 'unknown', reason: 'no_observation' };
+		expect(checkState({ ...running, communicationEvidence: evidence })).toBe('unknown');
+		expect(checkState({ ...running, communication: 'driver-reports-connected' })).toBe('passing');
+		expect(checkState({ ...running, communication: 'check-failed' })).toBe('failing');
+		expect(checkState({ ...running, requested: 'stopped' })).toBe('inactive');
+	});
+
+	it('reads Inventory membership without implying a connection', () => {
+		expect(inventoryState(running)).toBe('unknown');
+		expect(inventoryState({ ...running, approval: 'verified' })).toBe('listed');
+		expect(inventoryState({ ...running, approval: 'not-added' })).toBe('missing');
 	});
 });
 

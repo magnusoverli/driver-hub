@@ -68,20 +68,17 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			await expect(page.getByRole('table', { name: 'Drivers' })).toBeVisible();
 			expect(await audit(page)).toEqual([]);
 
-			await page
-				.getByRole('row', { name: /exampleco-meter/ })
-				.getByRole('link', { name: /Set up/ })
-				.click();
+			await page.getByRole('button', { name: 'Actions for ExampleCo Meter' }).click();
+			await page.getByRole('menuitem', { name: /^New device with/ }).click();
 			const stage = page.getByRole('main');
 			await stage.getByLabel('Device name').fill('Accessibility meter');
-			await stage.getByRole('button', { name: 'Continue' }).click();
-			await stage.getByRole('button', { name: 'Preview', exact: true }).click();
+			await stage.getByRole('button', { name: 'Review plan' }).click();
 			await expect(stage.getByText('Required.').first()).toBeVisible();
 			expect(await audit(page)).toEqual([]);
 
 			for (const [path, heading] of [
 				['/catalog/exampleco-meter/1.4.0', 'ExampleCo Meter'],
-				['/activity', 'Download history'],
+				['/activity', 'Activity'],
 				['/settings/users', 'Users'],
 				['/settings/nomad', 'Nomad cluster'],
 				['/settings/videoipath', 'VideoIPath'],

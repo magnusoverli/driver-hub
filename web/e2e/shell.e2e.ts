@@ -37,9 +37,9 @@ test('the command palette opens from the keyboard and navigates', async ({ page 
 test('every section deep-links, and unknown addresses get a not-found page', async ({ page }) => {
 	await signIn(page, ADMIN);
 	const sections: [string, string][] = [
-		['/settings', 'Site setup'],
+		['/settings', 'Site status'],
 		['/catalog', 'Catalog'],
-		['/activity', 'Download history'],
+		['/activity', 'Activity'],
 		['/settings/nomad', 'Nomad cluster'],
 		['/settings/videoipath', 'VideoIPath'],
 		['/settings/users', 'Users'],
@@ -58,7 +58,7 @@ test('every section deep-links, and unknown addresses get a not-found page', asy
 test('an unconfigured site opens setup and links to the missing connection', async ({ page }) => {
 	await signIn(page, ADMIN);
 	await expect(page).toHaveURL('/settings');
-	const readiness = page.getByRole('region', { name: 'Site readiness' });
+	const readiness = page.getByRole('region', { name: 'Integrations' });
 	await expect(readiness.getByText('No cluster address is configured yet.')).toBeVisible();
 	await expect(
 		readiness.getByText('Starts automatically when you save the Nomad connection.')

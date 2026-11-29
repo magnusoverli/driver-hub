@@ -40,11 +40,19 @@ async function mapLimited(items, limit, run) {
   return results;
 }
 
+// Nomad reports task times as RFC 3339 strings; the zero time means "never".
+function isoTime(value) {
+  if (typeof value !== 'string' || value.startsWith('0001-')) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
+
 function allocationView(a) {
   const event = a.TaskStates?.driver?.Events?.at(-1);
   return { id: a.ID, host: a.NodeName, desired: a.DesiredStatus, status: a.ClientStatus, jobVersion: a.JobVersion,
     ...(event && /^[A-Za-z][A-Za-z -]{0,47}$/.test(event.Type) && { lastEvent: event.Type }),
-    taskState: a.TaskStates?.driver?.State, restarts: a.TaskStates?.driver?.Restarts };
+    taskState: a.TaskStates?.driver?.State, restarts: a.TaskStates?.driver?.Restarts,
+    ...(isoTime(a.TaskStates?.driver?.StartedAt) && { startedAt: isoTime(a.TaskStates.driver.StartedAt) }) };
 }
 
 // The allocation an operator means by "where it runs": the newest one Nomad still wants running.
@@ -436,6 +444,12 @@ export class Deployments {
       // Stopping must work even if release files or image storage are unavailable.
       job.TaskGroups[0].Count = 0;
       job.Stop = false;
+      if (preview) return this.plan(job, input.revision);
+      return { nodeId, ...await this.nomad.submit(job, input.revision) };
+    } else if (action === 'restart') {
+      // A changed job meta value replaces the allocation with the same release and settings.
+      expect(start, 'Start the deployment instead; it is not requested to run', 409, 'deployment_stopped');
+      job.Meta = { ...job.Meta, restart_request: randomUUID() };
       if (preview) return this.plan(job, input.revision);
       return { nodeId, ...await this.nomad.submit(job, input.revision) };
     } else if (action === 'update') {

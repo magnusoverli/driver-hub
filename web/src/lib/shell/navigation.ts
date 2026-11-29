@@ -68,8 +68,8 @@ export const NAVIGATION: readonly NavItem[] = [
 		route: '/(app)/activity',
 		label: m.nav_activity,
 		icon: Activity,
-		section: 'other',
-		keywords: ['operations', 'downloads', 'builds', 'history']
+		section: 'main',
+		keywords: ['operations', 'events', 'audit', 'changes', 'downloads', 'builds', 'history']
 	},
 	{
 		id: 'settings',
