@@ -65,7 +65,7 @@ To [upgrade](OPERATIONS.md#upgrading-a-compose-installation), repeat the pull an
 
 Driver Hub is a management and monitoring console for VideoIPath external drivers on Nomad. The side navigation has **Devices**, **Catalog**, **Activity** and **Settings**.
 
-![Devices page with counts that filter the list, two devices that need attention, available updates and a legend for the status path](docs/screenshots/devices.png)
+![Devices table with state, control check, VideoIPath and client columns, filter chips with counts, available updates and row action menus](docs/screenshots/devices.png)
 
 *Screenshots use the six demo devices from `npm run demo`, with illustrative upstream releases, downloads and image-distribution status.*
 
@@ -73,36 +73,42 @@ Driver Hub is a management and monitoring console for VideoIPath external driver
 | --- | --- |
 | **Devices** | The home page: one dense row per device with its **State** (Running, Starting, Failed, Stopped, Unknown), **Control check**, **VideoIPath** Inventory membership, Nomad client and uptime. Filters (**Needs attention**, **Running**, **Stopped**, **Update available**) and search live in the address. Select devices to **Start**, **Stop**, **Restart** or **Update to latest** together; each row's menu does the same for one device. **Add device** creates another. |
 | **Device page** | A header with the device's state, driver, version and actions (**Start** or **Restart** and **Stop**, **Update to**, and a menu with **Edit configuration**, version change, rollback, rename, **Duplicate** and delete). Tabs: **Overview** (conditions with their last change, configuration, node ID and technical details), **Allocations** (with Nomad log links), **Events** (who changed the device and the result), **Evaluations** and **Versions**. |
-| **Catalog** | One row per driver with its latest version, availability, devices using it and devices **behind latest**, which links to those devices on **Devices**. A row's menu downloads the latest version or creates a **New device** with it. A driver's page says what it needs, how it connects and whether Hub can monitor it, and lists every version. Imports and source builds are under **Add custom driver**. |
+| **Catalog** | One row per driver with its latest version, availability, devices using it and devices **behind latest**, which links to those devices on **Devices**. A row's menu downloads the latest version or creates a **New device** with it. A driver's page says what it needs, how it connects and whether Hub can monitor it, and lists every version. Imports and source builds are under **Add custom driver**; **Downloads** opens Activity's downloads and builds. |
 | **Activity** | **Device changes**: every start, stop, restart, update, rollback, rename, creation and deletion made through Hub, with who made it and whether the manager accepted it. **Downloads and builds**: background acquisitions and their outcome. |
 | **Settings** | **Site status** reports each integration (Nomad, VideoIPath, image distribution) and, until a site is complete, the remaining setup. **Connections** holds the Nomad cluster with image distribution, and the VideoIPath target with its driver tokens. **Access** holds users and API tokens. **Advanced** holds source builds, request timings, Nomad job options and the manager's startup settings. |
 
 **Creating a device:** **Add device** (or **New device** in the Catalog, or **Duplicate** on a device) opens one form: release, name and node ID, VideoIPath connection and the driver's configuration, with a summary beside it. **Review plan** asks Nomad to plan the job; the confirmation shows the node ID, image and whether the driver starts. Devices that need secrets in Nomad or replace an external driver are created stopped, and their Overview lists what to do before **Start**. Approve the device in VideoIPath under Inspect → Devices.
 
-![Setting up a device: the third of four steps, with the site's VideoIPath connection, the driver's required settings and the option to start right away](docs/screenshots/setup.png)
+![New device form with release, identity and configuration sections and a summary with Review plan](docs/screenshots/new-device.png)
 
 **Review before applying.** Hub asks Nomad to plan a start, stop, restart, update, configuration change or rollback, for one device or for each selected device. The preview shows the version, requested state, pinned image and placement. Hub applies the revision you reviewed; if another operator has changed it, you get a conflict instead of overwriting their work. Viewers can inspect these plans; administrators apply them.
 
 ![Update preview for Studio 3 meter showing the change from version 1.3.0 to 1.4.0, the pinned image and Nomad's placement result](docs/screenshots/update-preview.png)
 
-<details>
-<summary><strong>See more of the interface</strong> — device status, catalog, diagnostics and settings</summary>
+![Restarting two selected devices together: each device's plan is ready before anything is applied](docs/screenshots/bulk-restart.png)
 
-| A device | Investigate placement |
+<details>
+<summary><strong>See more of the interface</strong> — device conditions, events, catalog, activity and settings</summary>
+
+| A device | Who changed it |
 | --- | --- |
-| ![Device page with the status path, the next step, its configuration and its VideoIPath node ID](docs/screenshots/device.png) | ![Diagnostics with each status step explained, technical details and scheduler evaluations](docs/screenshots/diagnostics.png) |
+| ![Device Overview with its state, actions, conditions table, configuration and technical details](docs/screenshots/device.png) | ![A device's Events tab listing a restart by an operator, a start and its creation](docs/screenshots/events.png) |
+
+| Investigate placement | Follow device changes |
+| --- | --- |
+| ![Scheduler evaluations for a device Nomad cannot place, with the constraints and resources that ruled out clients](docs/screenshots/evaluations.png) | ![Activity listing device changes across the site, with who made each and its result](docs/screenshots/activity.png) |
 
 | Find a driver | Know what it needs |
 | --- | --- |
-| ![Catalog with one entry per driver, its latest version, availability and devices](docs/screenshots/catalog.png) | ![Driver page with what it needs, its connection, monitoring, versions and devices](docs/screenshots/driver.png) |
+| ![Catalog with one row per driver, its latest version, availability, devices and devices behind latest](docs/screenshots/catalog.png) | ![Driver page with its summary, versions and the devices that run it](docs/screenshots/driver.png) |
 
 | Inspect a release | Follow downloads and builds |
 | --- | --- |
-| ![Release page with every input, how it is passed, monitoring and technical details](docs/screenshots/release.png) | ![Download history with a running download, a failed build and a completed download](docs/screenshots/activity.png) |
+| ![Release page with every input, how it is passed, monitoring and technical details](docs/screenshots/release.png) | ![Activity's downloads and builds with a running download, a failed build and a completed download](docs/screenshots/downloads.png) |
 
 | Check the site | Connect VideoIPath |
 | --- | --- |
-| ![Site setup reporting the Nomad cluster, VideoIPath target and image distribution as ready](docs/screenshots/site-setup.png) | ![VideoIPath settings with the endpoint check, connection and driver token pool](docs/screenshots/videoipath.png) |
+| ![Site status reporting the Nomad cluster, VideoIPath target and image distribution as healthy](docs/screenshots/site-status.png) | ![VideoIPath settings with the endpoint check, connection and driver token pool](docs/screenshots/videoipath.png) |
 
 Also pictured: [a failing device in dark mode](docs/screenshots/device-dark.png) · [Devices on a narrow screen](docs/screenshots/mobile.png). Use <kbd>Ctrl</kbd> + <kbd>K</kbd> to jump to a page, release or device.
 

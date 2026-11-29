@@ -207,6 +207,25 @@ const open = async (path) => {
 await open('/');
 await shot(page, 'devices');
 
+// Two devices selected, then the plan for restarting them together.
+const devicesTable = page.getByRole('table', { name: 'Devices' });
+await devicesTable.getByLabel('Select Studio 3 meter').check();
+await devicesTable.getByLabel('Select Control room meter').check();
+await page
+	.getByRole('toolbar', { name: 'Actions for the selected devices' })
+	.getByRole('button', { name: /^Restart/ })
+	.click();
+await page.getByRole('dialog').getByText('Ready').first().waitFor();
+await shot(page, 'bulk-restart');
+// Applying it records an operator's change in the event log pictured below.
+const bulk = page.getByRole('dialog');
+await bulk.getByRole('button', { name: /^Restart \(/ }).click();
+await bulk
+	.getByText(/Submitted/)
+	.first()
+	.waitFor();
+await bulk.getByRole('contentinfo').getByRole('button', { name: 'Close' }).click();
+
 await open(`/devices/${byName('Studio 3 meter').nodeId}`);
 await shot(page, 'device');
 await page.getByRole('button', { name: /Update to/ }).click();
@@ -215,15 +234,16 @@ await page.getByRole('dialog').getByText('Nomad can place the driver now').waitF
 await shot(page, 'update-preview');
 await page.keyboard.press('Escape');
 
-await open(`/devices/${byName('Rack B gateway').nodeId}`);
-await page.getByText(/^Diagnostics/).click();
-await page.getByRole('tab', { name: /Scheduler evaluations/ }).click();
+await open(`/devices/${byName('Studio 3 meter').nodeId}?tab=events`);
+await page.getByRole('table', { name: 'Device changes' }).waitFor();
+await shot(page, 'events');
+
+await open(`/devices/${byName('Rack B gateway').nodeId}?tab=evaluations`);
 await page
 	.getByText(/clients evaluated/)
 	.first()
 	.waitFor();
-await page.getByText(/^Diagnostics/).scrollIntoViewIfNeeded();
-await shot(page, 'diagnostics');
+await shot(page, 'evaluations');
 
 await open('/catalog');
 await shot(page, 'catalog');
@@ -234,16 +254,22 @@ await shot(page, 'release');
 
 await open('/devices/new?driver=exampleco-meter&version=1.4.0');
 await page.getByLabel('Device name').fill('Studio 5 meter');
-await page.getByRole('button', { name: 'Continue' }).click();
 await page.getByLabel(/^Device host/).waitFor();
 await page.getByLabel(/^Device host/).fill('meter-studio5.site.example');
 await page.getByLabel(/^Device credential/).fill('device_token');
-await shot(page, 'setup');
+await page.evaluate(() => {
+	if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+	window.scrollTo(0, 0);
+});
+await shot(page, 'new-device');
 
 await open('/activity');
+await page.getByRole('table', { name: 'Device changes' }).waitFor();
 await shot(page, 'activity');
+await open('/activity?tab=downloads');
+await shot(page, 'downloads');
 await open('/settings');
-await shot(page, 'site-setup');
+await shot(page, 'site-status');
 await open('/settings/videoipath');
 await page.getByText('Driver endpoint reachable').waitFor();
 await shot(page, 'videoipath');

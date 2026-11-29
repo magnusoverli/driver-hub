@@ -82,7 +82,6 @@
 			<th scope="col">{m.deployments_column_control()}</th>
 			<th scope="col">{m.deployments_column_inventory()}</th>
 			<th scope="col">{m.deployments_column_client()}</th>
-			<th scope="col" class="numeric">{m.deployments_column_uptime()}</th>
 			{#if selectable}<th scope="col">
 					<span class="visually-hidden">{m.common_actions()}</span>
 				</th>{/if}
@@ -151,15 +150,15 @@
 				<td data-column="inventory">
 					<StateIndicator tone={inventoryTone[inventory]} label={inventoryStateLabel(inventory)} />
 				</td>
-				<td><span class="mono host">{row.allocation?.host ?? '—'}</span></td>
-				<td class="numeric">
-					{#if started}
-						<time datetime={started} title={formatTimestamp(started)}>
-							{formatAge(started, clock.now)}
-						</time>
-					{:else}
-						<span class="none">—</span>
-					{/if}
+				<td>
+					<div class="client">
+						<span class="mono host">{row.allocation?.host ?? '—'}</span>
+						{#if started}
+							<time class="uptime" datetime={started} title={formatTimestamp(started)}>
+								{m.conditions_up({ age: formatAge(started, clock.now) })}
+							</time>
+						{/if}
+					</div>
 				</td>
 				{#if selectable}
 					<td class="row-actions above">
@@ -273,22 +272,30 @@
 		white-space: nowrap;
 	}
 
-	.numeric {
-		color: var(--text-2);
-		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
-		text-align: right;
-		white-space: nowrap;
+	.client {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
 	}
 
-	.none {
+	.uptime {
 		color: var(--text-3);
+		font-size: var(--text-xs);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
 	}
 
 	/* Dense rows: this is a list to scan, not to read. */
 	tbody td {
 		padding-top: var(--space-2);
 		padding-bottom: var(--space-2);
+	}
+
+	/* Narrower than the shared table padding, so every column fits a laptop screen. */
+	thead tr > th[scope],
+	tbody tr[data-node-id] > td {
+		padding-right: var(--space-3);
+		padding-left: var(--space-3);
 	}
 
 	.select {

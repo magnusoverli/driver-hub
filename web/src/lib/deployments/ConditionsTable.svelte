@@ -115,7 +115,13 @@
 </Table>
 
 <style>
+	/* Row headers look like the cells beside them. */
+	tbody tr:last-child .name {
+		border-bottom: 0;
+	}
+
 	.name {
+		padding: var(--space-3) var(--space-4);
 		color: var(--text);
 		font-size: var(--text-md);
 		font-weight: var(--weight-semibold);

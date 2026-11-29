@@ -298,9 +298,6 @@
 						</td>
 						<td class="above">
 							<span class="row-actions">
-								{#if latest.state === 'downloading'}
-									<span class="none">{m.catalog_downloading()}</span>
-								{/if}
 								<DropdownMenu.Root>
 									<DropdownMenu.Trigger>
 										{#snippet child({ props })}
