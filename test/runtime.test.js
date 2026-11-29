@@ -14,6 +14,8 @@ import { buildOci } from '../src/builds.js';
 import { Images } from '../src/images.js';
 import { createJob } from '../src/job.js';
 import { Nomad } from '../src/nomad.js';
+import { Deployments } from '../src/deployments.js';
+import { Site } from '../src/site.js';
 
 const run = promisify(execFile);
 async function workspace(t) {
@@ -113,6 +115,27 @@ test('isolated Nomad server persists a staged job and rejects stale writes', {
     assert.equal(saved.TaskGroups[0].Count, 0);
     assert.equal((await nomad.list()).find(j => j.ID === job.ID).Meta.managed_by, 'driver-hub');
     await assert.rejects(nomad.submit(job, 0), error => error.status === 409);
+
+    // Exercise the actual manager record against Nomad's normalized job and a real purge.
+    // The server has no clients; image publication and the release catalog are local stubs.
+    const open = () => Site.open(join(dir, 'hub'), { nomad: { address } });
+    const services = {
+      store: { load: () => ({ record: { driverId: 'probe', version: '1.0.0',
+        image: { platforms: ['linux/amd64'], digest: `sha256:${'1'.repeat(64)}` } },
+      configuration: { inputs: [] } }), archivePath: () => '' }, images: { publish: async () => {} }
+    };
+    let hub = Deployments.forSite(await open(), services);
+    const id = randomUUID();
+    await hub.stage({ driverId: 'probe', version: '1.0.0', label: 'Persistent probe' }, false, id);
+    assert.equal((await hub.status(id)).runtimeState, 'present');
+    await nomad.deregister(`driverhub-${id}`);
+    hub = Deployments.forSite(await open(), services);
+    const missing = await hub.status(id);
+    assert.equal(missing.label, 'Persistent probe');
+    assert.equal(missing.runtimeState, 'missing');
+    await hub.recreate(id, missing.deviceRevision);
+    assert.equal((await hub.status(id)).requested, 'stopped');
+    assert.equal((await nomad.get(`driverhub-${id}`)).TaskGroups[0].Count, 0);
   } finally {
     agent.kill();
     await closed;
