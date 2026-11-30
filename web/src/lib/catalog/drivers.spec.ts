@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RetainedRelease } from './queries';
-import { catalogDrivers, matchesDriver } from './drivers';
+import { catalogDrivers, matchesDriver, versionLabel } from './drivers';
 
 const retained = (
 	driverId: string,
@@ -10,6 +10,21 @@ const retained = (
 ): RetainedRelease => ({ driverId, version, displayName, origin }) as RetainedRelease;
 
 describe('catalogDrivers', () => {
+	it('labels rebuilds independently of the identity used to select them', () => {
+		const ids = ['b30158b3-0000-4000-8000-000000000001', 'deadcafe-0000-4000-8000-000000000002'];
+		const [driver] = catalogDrivers({
+			published: [],
+			retained: ids.map((id) => ({
+				...retained('videohub', `0.0.0-local.${id}`, 'Videohub', 'customer'),
+				softwareVersion: '0.0.3-dev'
+			}))
+		});
+		for (const id of ids) {
+			const entry = driver.versions.find((row) => row.version === `0.0.0-local.${id}`)!;
+			expect(versionLabel(entry, driver.versions)).toBe(`0.0.3-dev (build ${id.slice(0, 8)})`);
+			expect(versionLabel({ ...entry, retained: undefined }, driver.versions)).toBe(entry.version);
+		}
+	});
 	const drivers = catalogDrivers({
 		published: [
 			{ driverId: 'exampleco-meter', version: '1.5.0', prerelease: false },

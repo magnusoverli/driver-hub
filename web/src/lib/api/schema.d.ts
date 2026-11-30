@@ -1126,6 +1126,7 @@ export interface components {
                 /** @constant */
                 schemaVersion: 1;
                 displayName: string;
+                softwareVersion?: string;
                 /** @enum {string} */
                 origin?: "customer" | "maintainer";
                 source?: {
@@ -2816,6 +2817,7 @@ export interface operations {
                             displayName: string;
                             digest: string;
                             origin: string;
+                            softwareVersion?: string;
                         }[];
                     };
                 };

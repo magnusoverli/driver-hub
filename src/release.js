@@ -9,6 +9,12 @@ const hashPattern = /^[0-9a-f]{64}$/;
 
 export class InvalidRelease extends Error {}
 
+// Free-form software version supplied by a driver, used only as a single-line label.
+export function softwareVersion(value) {
+  const label = typeof value === 'string' ? value.trim() : '';
+  return label && label.length <= 128 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label) ? label : undefined;
+}
+
 export function requireRelease(condition, message) {
   if (!condition) throw new InvalidRelease(message);
 }

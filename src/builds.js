@@ -1,19 +1,27 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import { expect, RequestError } from './errors.js';
 import { checkDeclaration } from './settings.js';
-import { parseTag, readRecord } from './release.js';
+import { parseTag, readRecord, softwareVersion } from './release.js';
 import { GitHubReleases } from './github.js';
 import { unpackSource } from './source-zip.js';
 
 const repository = 'VideoIPath/VideoIPath_External_Drivers';
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+
+async function sourceVersion(context) {
+  const path = join(context, 'VERSION');
+  const file = await stat(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (file?.isFile() && file.size <= 1024) return softwareVersion(await readFile(path, 'utf8'));
+}
 
 export function buildOci(context, workspace, platform) {
   return new Promise((resolve, reject) => {
@@ -80,6 +88,7 @@ export class Builds {
       const configBytes = Buffer.from(JSON.stringify(configuration));
       const manifestBytes = Buffer.from(JSON.stringify({
         schemaVersion: 1, driverId, displayName: driverId, version, origin: 'customer',
+        softwareVersion: uploaded ? await sourceVersion(context) : undefined,
         source: uploaded ? { archiveSha256: sha(Buffer.from(input.sourceZip, 'base64')) } : { commit, directory },
         configuration: { file: 'driver-config.json', sha256: sha(configBytes) },
         image: { digest: meta['containerimage.digest'], platforms: [platform],

@@ -126,7 +126,7 @@ const schemas = {
   }, ['name', 'type', 'required', 'source'])), validation: ref('Validation') }),
   Release: object({
     record: object({
-      ...identity, schemaVersion: { const: 1 }, displayName: str, origin: values('customer', 'maintainer'),
+      ...identity, schemaVersion: { const: 1 }, displayName: str, softwareVersion: str, origin: values('customer', 'maintainer'),
       source: object({ commit: str, directory: str }, []), configuration: object({ file: str, sha256: str }),
       image: object({ digest: str, platforms: array(str), archive: str, archiveSha256: str })
     }, ['driverId', 'version', 'schemaVersion', 'displayName', 'configuration', 'image']),
@@ -267,7 +267,9 @@ const paths = {
   '/releases': { get: endpoint('listReleases', object({ releases: array(object({ ...identity, prerelease: bool, displayName: str },
     ['driverId', 'version', 'prerelease'])) }),
     { parameters: [{ name: 'prerelease', in: 'query', schema: bool }] }) },
-  '/retained': { get: endpoint('listRetained', object({ releases: array(object({ ...identity, displayName: str, digest: str, origin: str })) })) },
+  '/retained': { get: endpoint('listRetained', object({ releases: array(object({
+    ...identity, displayName: str, digest: str, origin: str, softwareVersion: str
+  }, ['driverId', 'version', 'displayName', 'digest', 'origin'])) })) },
   '/updates': { get: endpoint('listUpdates', object({ updates: array(object({ ...identity, nodeId: uuid, availableVersion: str })) })) },
   '/builds': { post: endpoint('buildDriver', ref('Release'), {
     async: true, parameters: acquisition, body: { oneOf: [

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import tar from 'tar-stream';
-import { InvalidRelease, parseJson, requireRelease } from './release.js';
+import { InvalidRelease, parseJson, requireRelease, softwareVersion } from './release.js';
 
 export const digestPattern = /^sha256:[0-9a-f]{64}$/;
 const oci = 'application/vnd.oci.image.';
@@ -18,7 +18,7 @@ export function imageKey(record) {
   return hash(JSON.stringify([record.driverId, record.version, record.image.digest]));
 }
 
-async function unpack(archive, dir, signal) {
+async function unpack(archive, dir, signal, metadataOnly = false) {
   const entries = new Map();
   const extract = tar.extract();
   async function* bounded(source) {
@@ -49,7 +49,12 @@ async function unpack(archive, dir, signal) {
           yield chunk;
         }
       }
-      await pipeline(chunks(), createWriteStream(join(dir, blob ? blob[1] : name), { flags: 'wx' }));
+      if (metadataOnly && entry.header.size > maxMetadata) {
+        // Too large to be a config or manifest. Verify the layer without staging a copy.
+        for await (const chunk of entry) digest.update(chunk);
+      } else {
+        await pipeline(chunks(), createWriteStream(join(dir, blob ? blob[1] : name), { flags: 'wx' }));
+      }
       const hex = digest.digest('hex');
       requireRelease(!blob || hex === blob[1], 'Corrupt OCI blob');
       entries.set(name, { hex, size: entry.header.size });
@@ -151,10 +156,20 @@ function requirePlatformIndex(descriptors) {
 }
 
 // Verify actual uploaded bytes, even if a published image with this digest already exists.
-export async function inspectArchive(archive, workspace, signal) {
+export async function inspectArchive(archive, workspace, signal, retainedImage) {
   const staging = await mkdtemp(join(workspace, '.verify-'));
   try {
-    const { digest, platforms } = await verifyGraph(staging, await unpack(archive, staging, signal), undefined, signal);
+    const entries = await unpack(archive, staging, signal, true);
+    const { digest, platforms, objects } = await verifyGraph(staging, entries, retainedImage, signal);
+    if (retainedImage) {
+      const versions = new Set();
+      for (const object of Object.values(objects)) {
+        if (object.role !== 'config') continue;
+        const config = parseJson(await readFile(join(staging, object.file)), 'OCI image config');
+        versions.add(softwareVersion(config.config?.Labels?.['org.opencontainers.image.version']));
+      }
+      return { digest, platforms, softwareVersion: versions.size === 1 ? [...versions][0] : undefined };
+    }
     return { digest, platforms };
   } finally { await rm(staging, { recursive: true, force: true }); }
 }

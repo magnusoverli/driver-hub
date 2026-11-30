@@ -9,7 +9,12 @@
 	import { getApi } from '#lib/api/context.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import { Acquisitions } from '#lib/catalog/acquisitions.svelte.js';
-	import { catalogDrivers, setupPath, type DriverVersion } from '#lib/catalog/drivers.js';
+	import {
+		catalogDrivers,
+		setupPath,
+		versionLabel,
+		type DriverVersion
+	} from '#lib/catalog/drivers.js';
 	import DriverOverview from '#lib/catalog/DriverOverview.svelte';
 	import {
 		catalogKeys,
@@ -271,7 +276,7 @@
 					<tr data-row-link>
 						<td>
 							<a class="row-link version-link mono" href={releasePage(version.version)}>
-								{version.version}
+								{versionLabel(version, driver.versions)}
 							</a>
 						</td>
 						<td>{channel(version)}</td>

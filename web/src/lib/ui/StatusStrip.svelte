@@ -18,7 +18,7 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import { clock } from '#lib/time/clock.svelte.js';
-	import { formatRelative, formatTimestamp } from '#lib/time/format.js';
+	import { formatRelative, formatTimestamp, isJustNow } from '#lib/time/format.js';
 	import StateIndicator from './StateIndicator.svelte';
 
 	/** A resource's live state at a glance: one cell per thing Hub observes about it. */
@@ -27,18 +27,19 @@
 
 <ul class="strip" aria-label={m.status_label()} style:--cells={cells.length}>
 	{#each cells as cell (cell.id)}
+		{@const showCheck = cell.at && (cell.sub || !isJustNow(cell.at, clock.now))}
 		<li class="cell" data-condition={cell.id} title={cell.explanation}>
 			<span class="label">{cell.label}</span>
 			<StateIndicator tone={cell.tone} label={cell.state} />
 			<span class="sub">
 				{#if cell.sub}<span>{cell.sub}</span>{/if}
-				{#if cell.at}
+				{#if showCheck && cell.at}
 					<time datetime={cell.at} title={formatTimestamp(cell.at)}>
 						{m.status_observed({ time: formatRelative(cell.at, clock.now) })}
 					</time>
 				{/if}
 				<!-- Keeps cells the same height when there is nothing more to say. -->
-				{#if !cell.sub && !cell.at}<span aria-hidden="true">&nbsp;</span>{/if}
+				{#if !cell.sub && !showCheck}<span aria-hidden="true">&nbsp;</span>{/if}
 			</span>
 			{#if cell.explanation}<span class="visually-hidden">{cell.explanation}</span>{/if}
 		</li>

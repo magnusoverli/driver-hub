@@ -28,7 +28,7 @@ const configuration = { schemaVersion: 1, controlHealth: { port: 8080, path: '/c
   { name: 'credential', secret: true, type: 'string', required: true, file: '/run/secrets/token' }
 ] };
 
-async function archive(version, corrupt = false) {
+async function archive(version, corrupt = false, labels) {
   const pack = tar.pack();
   function descriptor(mediaType, bytes) {
     const hex = hash(bytes);
@@ -36,7 +36,9 @@ async function archive(version, corrupt = false) {
     return { mediaType, digest: `sha256:${hex}`, size: bytes.length };
   }
   const type = 'application/vnd.oci.image.';
-  const config = descriptor(`${type}config.v1+json`, encode({ os: 'linux', architecture: 'amd64' }));
+  const config = descriptor(`${type}config.v1+json`, encode({
+    os: 'linux', architecture: 'amd64', config: labels && { Labels: labels }
+  }));
   const layer = descriptor(`${type}layer.v1.tar`, Buffer.from(version));
   const manifest = descriptor(`${type}manifest.v1+json`, encode({ schemaVersion: 2, config, layers: [layer] }));
   pack.entry({ name: 'index.json' }, encode({ schemaVersion: 2, manifests: [manifest] }));
@@ -243,6 +245,38 @@ test('source build uses a pinned upstream context and retains separate customer 
   assert.match(record.version, /^0\.0\.0-local\./);
   assert.ok(await images.publish(record, store.archivePath(record.driverId, record.version)));
   assert.equal((await store.list())[0].origin, 'customer');
+  assert.equal((await store.list())[0].softwareVersion, undefined);
+});
+
+test('ZIP rebuilds retain the declared software version alongside distinct immutable images', async t => {
+  const { store } = await setup(t);
+  // Videohub/Dockerfile and Videohub/VERSION containing "0.0.3-dev\r\n".
+  const sourceZip = 'UEsDBBQAAAAIADBrfl2472owDgAAAAwAAAATAAAAVmlkZW9odWIvRG9ja2VyZmlsZXML8vdVKE4uSixJzgAAUEsDBBQAAAAIADBrfl0PhUCXDQAAAAsAAAAQAAAAVmlkZW9odWIvVkVSU0lPTjPQM9Az1k1JLePlAgBQSwECFAAUAAAACAAwa35duO9qMA4AAAAMAAAAEwAAAAAAAAAAAAAAAAAAAAAAVmlkZW9odWIvRG9ja2VyZmlsZVBLAQIUABQAAAAIADBrfl0PhUCXDQAAAAsAAAAQAAAAAAAAAAAAAAAAAD8AAABWaWRlb2h1Yi9WRVJTSU9OUEsFBgAAAAACAAIAfwAAAHoAAAAAAA==';
+  const builds = new Builds(store, async (_, root) => {
+    const { raw, manifest } = await archive(randomUUID(), false, { 'org.opencontainers.image.version': 'from-image' });
+    await writeFile(join(root, 'image.tar'), raw);
+    await writeFile(join(root, 'metadata.json'), encode({ 'containerimage.digest': manifest.digest }));
+  });
+  const input = { driverId: 'videohub', configuration, sourceZip };
+  const first = (await builds.create(input)).record;
+  const second = (await builds.create(input)).record;
+  assert.notEqual(first.version, second.version);
+  assert.notEqual(first.image.digest, second.image.digest);
+  for (const item of await store.list()) {
+    assert.equal(item.softwareVersion, '0.0.3-dev');
+    assert.equal((await store.load(item.driverId, item.version)).record.image.digest, item.digest);
+  }
+
+  // Simulate a pre-upgrade release record. The image and its identity stay intact.
+  const path = join(store.archivePath(first.driverId, first.version), '..', 'driver-release.json');
+  const legacy = { ...first };
+  delete legacy.softwareVersion;
+  await writeFile(path, encode(legacy));
+  const reopened = new ReleaseStore(store.root);
+  const recovered = (await reopened.list()).find(item => item.version === first.version);
+  assert.equal(recovered.softwareVersion, 'from-image');
+  assert.equal(recovered.digest, first.image.digest);
+  assert.deepEqual(JSON.parse(await readFile(path)), legacy);
 });
 
 test('new-device staging with a request key survives retries without triggering migration or reverting updates', async t => {

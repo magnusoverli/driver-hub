@@ -8,7 +8,7 @@
 	import { getApi } from '#lib/api/context.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import { operationKey } from '#lib/api/operation-key.js';
-	import { catalogDrivers } from '#lib/catalog/drivers.js';
+	import { catalogDrivers, versionLabel } from '#lib/catalog/drivers.js';
 	import { retainedQuery } from '#lib/catalog/queries.js';
 	import ConfigurationFields from '#lib/deployments/ConfigurationFields.svelte';
 	import {
@@ -352,7 +352,10 @@
 		}))
 	);
 	const versionOptions = $derived(
-		downloadedVersions.map((entry) => ({ value: entry.version, label: entry.version }))
+		downloadedVersions.map((entry) => ({
+			value: entry.version,
+			label: versionLabel(entry, downloadedVersions)
+		}))
 	);
 	const identityOptions = $derived([
 		{

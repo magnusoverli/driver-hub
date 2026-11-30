@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:f
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { readRecord, requireRelease, verifyConfiguration } from './release.js';
+import { readRecord, requireRelease, softwareVersion, verifyConfiguration } from './release.js';
+import { inspectArchive } from './images.js';
 import { checkDeclaration } from './settings.js';
 
 export class ReleaseConflict extends Error {}
@@ -29,6 +30,7 @@ async function saveArchive(path, chunks, expectedHash) {
 export class ReleaseStore {
   constructor(root) {
     this.root = root;
+    this.versionLookups = new Map();
   }
 
   archivePath(driverId, version) {
@@ -41,10 +43,32 @@ export class ReleaseStore {
     for (const key of await readdir(this.root)) {
       if (!/^[a-f0-9]{64}$/.test(key)) continue;
       const bytes = await readFile(join(this.root, key, 'driver-release.json'));
-      const { driverId, version, displayName, image, origin = 'maintainer' } = JSON.parse(bytes);
-      records.push({ driverId, version, displayName, digest: image.digest, origin });
+      const record = JSON.parse(bytes);
+      const { driverId, version, displayName, image, origin = 'maintainer' } = record;
+      const summary = { driverId, version, displayName, digest: image.digest, origin };
+      if (origin === 'customer' && version.startsWith('0.0.0-local.')) {
+        const label = softwareVersion(record.softwareVersion) ?? await this.imageVersion(key, image);
+        if (label) summary.softwareVersion = label;
+      }
+      records.push(summary);
     }
     return records;
+  }
+
+  // Share a single inspection per immutable image, including a successful lookup with no label.
+  imageVersion(key, image) {
+    const cacheKey = `${image.archiveSha256}/${image.digest}`;
+    if (!this.versionLookups.has(cacheKey)) {
+      const archive = join(this.root, key, 'image.oci.tar.gz');
+      const lookup = inspectArchive(archive, this.root, undefined, image)
+        .then(result => result.softwareVersion)
+        .catch(() => {
+          this.versionLookups.delete(cacheKey);
+          return undefined; // Optional metadata must not hide an otherwise listable release.
+        });
+      this.versionLookups.set(cacheKey, lookup);
+    }
+    return this.versionLookups.get(cacheKey);
   }
 
   // Renaming first makes the release disappear at once; listing skips the leftover until removed.

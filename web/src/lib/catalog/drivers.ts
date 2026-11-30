@@ -1,4 +1,5 @@
 import { compareVersions } from '#lib/deployments/view.js';
+import { m } from '#lib/paraglide/messages.js';
 import type { Identity, RetainedRelease } from './queries';
 
 /** A release as the catalog lists it upstream, named when the manager has read its manifest. */
@@ -48,7 +49,25 @@ export interface CatalogInput {
 	devices?: readonly Identity[];
 }
 
-const isBuild = (version: string) => version.startsWith('0.0.0-local.');
+const buildPrefix = '0.0.0-local.';
+const isBuild = (version: string) => version.startsWith(buildPrefix);
+export function versionLabel({ version, retained }: DriverVersion, versions: DriverVersion[]) {
+	if (retained?.softwareVersion && isBuild(version)) {
+		let end = buildPrefix.length + 8;
+		while (
+			end < version.length &&
+			versions.some(
+				(other) => other.version !== version && other.version.startsWith(version.slice(0, end))
+			)
+		)
+			end++;
+		return m.catalog_build_version({
+			version: retained.softwareVersion,
+			build: version.slice(buildPrefix.length, end)
+		});
+	}
+	return version;
+}
 const same = (a: Identity, b: Identity) => a.driverId === b.driverId && a.version === b.version;
 
 /**

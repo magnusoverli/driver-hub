@@ -25,6 +25,11 @@ export function formatDuration(milliseconds: number, locale = getLocale()): stri
 	return unit(seconds, 'second');
 }
 
+/** The same window used for the relative "now" label, also used to hide redundant fresh checks. */
+export function isJustNow(iso: string, now: number): boolean {
+	return Math.abs(Math.round((Date.parse(iso) - now) / 1000)) < 45;
+}
+
 /** How long ago a moment was, such as "5 min ago" or "2 days ago", in the active locale. */
 export function formatRelative(iso: string, now = Date.now(), locale = getLocale()): string {
 	const time = Date.parse(iso);
@@ -32,7 +37,7 @@ export function formatRelative(iso: string, now = Date.now(), locale = getLocale
 	const seconds = Math.round((time - now) / 1000);
 	const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' });
 	const abs = Math.abs(seconds);
-	if (abs < 45) return format.format(0, 'second');
+	if (isJustNow(iso, now)) return format.format(0, 'second');
 	if (abs < 3600) return format.format(Math.round(seconds / 60), 'minute');
 	if (abs < 86_400) return format.format(Math.round(seconds / 3600), 'hour');
 	return format.format(Math.round(seconds / 86_400), 'day');
