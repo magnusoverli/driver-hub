@@ -55,6 +55,7 @@ function bindings(configuration, settings, nodeId, jobId, profile) {
 export function createJob({ spec, previous, running, migrated, image, release, namespace, datacenters,
   architectures, label }) {
   const id = `driverhub-${spec.nodeId}`;
+  const deviceName = label || `${spec.driverId} (${spec.nodeId.slice(0, 8)})`;
   const { templates, volumes } = bindings(release.configuration, spec.settings, spec.nodeId, id, spec.videoIPath);
   const offered = release.record.image.platforms.filter(p => p.startsWith('linux/')).map(p => p.split('/')[1]);
   expect(offered.length && offered.every(value => /^[a-z0-9]+$/.test(value)), 'No supported Linux image platform', 422);
@@ -88,7 +89,7 @@ export function createJob({ spec, previous, running, migrated, image, release, n
     }];
   }
   return {
-    ID: id, Name: label ? `${label} (${spec.driverId})` : `${spec.driverId} (${spec.nodeId.slice(0, 8)})`,
+    ID: id, Name: `${deviceName} (${spec.version})`,
     Namespace: namespace, Type: 'service', Datacenters: datacenters,
     Meta: {
       managed_by: 'driver-hub', hub_schema: '1', spec: JSON.stringify(spec), previous: JSON.stringify(previous),
