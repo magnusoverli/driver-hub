@@ -29,6 +29,7 @@ export class Acquisitions {
 	submitting = $state(false);
 	problem = $state<string | null>(null);
 	notice = $state<string | null>(null);
+	buildDriver = $state<string | null>(null);
 	#started = $state<Operation | null>(null);
 	#options: Options;
 
@@ -45,7 +46,7 @@ export class Acquisitions {
 	}
 
 	clear() {
-		this.problem = this.notice = this.#started = null;
+		this.problem = this.notice = this.buildDriver = this.#started = null;
 	}
 
 	/** Shows a message instead of the last operation's outcome. */
@@ -59,6 +60,7 @@ export class Acquisitions {
 		const { api, client, background } = this.#options;
 		this.submitting = true;
 		this.clear();
+		if ('sourceZip' in input) this.buildDriver = input.driverId;
 		try {
 			const result = await acquire(api, input, background());
 			if (result.kind === 'operation') {

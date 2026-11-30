@@ -14,6 +14,7 @@ export class Operations {
     this.root = root;
     this.instance = randomUUID();
     this.active = 0;
+    this.buildPhases = new Map();
     this.unrecorded = new Map();
   }
 
@@ -25,6 +26,9 @@ export class Operations {
   view(record) {
     const { owner, hash, ...result } = record;
     if (record.state === 'running' && owner !== this.instance) result.state = 'interrupted';
+    if (result.state === 'running' && this.buildPhases.has(record.id)) {
+      result.buildPhase = this.buildPhases.get(record.id);
+    }
     return result;
   }
 
@@ -100,7 +104,8 @@ export class Operations {
 
   async finish(record, run) {
     try {
-      const { record: release } = await run();
+      const reportPhase = record.kind === 'build' ? phase => this.buildPhases.set(record.id, phase) : undefined;
+      const { record: release } = await run(reportPhase);
       record.state = 'succeeded';
       record.release = { driverId: release.driverId, version: release.version, digest: release.image.digest,
         ...(release.softwareVersion && { softwareVersion: release.softwareVersion }) };
@@ -109,6 +114,10 @@ export class Operations {
       record.failure = publicError(error);
     }
     record.finishedAt = now();
-    await this.write(record);
+    try {
+      await this.write(record);
+    } finally {
+      this.buildPhases.delete(record.id);
+    }
   }
 }

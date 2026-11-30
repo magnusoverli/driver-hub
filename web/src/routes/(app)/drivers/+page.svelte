@@ -9,6 +9,7 @@
 	import { getApi } from '#lib/api/context.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import { Acquisitions } from '#lib/catalog/acquisitions.svelte.js';
+	import AcquisitionStatus from '#lib/catalog/AcquisitionStatus.svelte';
 	import AddVersionMenu from '#lib/catalog/AddVersionMenu.svelte';
 	import {
 		catalogDrivers,
@@ -150,18 +151,7 @@
 		<Button size="sm" onclick={() => operations.refetch()}>{m.common_retry()}</Button>
 	</Callout>
 {/if}
-{#if acquisitions.problem}
-	<Callout tone="fail" title={acquisitions.problem} live />
-{:else if acquisitions.outcome}
-	{@const outcome = acquisitions.outcome}
-	<Callout tone={outcome.tone} title={outcome.title} live>
-		{#if outcome.body}<p>{outcome.body}</p>{/if}
-		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
-		<a href={`${resolve('/(app)/activity')}?tab=downloads`}>{m.catalog_all_activity()}</a>
-	</Callout>
-{:else if acquisitions.notice}
-	<Callout title={acquisitions.notice} live />
-{/if}
+<AcquisitionStatus {acquisitions} />
 {#if published.error}
 	<Callout tone="warn" title={m.catalog_published_error()} live>
 		<p>{errorMessage(published.error)}</p>

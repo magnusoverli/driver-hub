@@ -1162,6 +1162,8 @@ export interface components {
             finishedAt?: string;
             /** @enum {string} */
             state: "running" | "succeeded" | "failed" | "interrupted";
+            /** @enum {string} */
+            buildPhase?: "preparing" | "building" | "saving";
             release?: {
                 driverId: string;
                 version: string;

@@ -269,7 +269,7 @@ async function route(request, catalog, store, services, access, coordinator) {
     expect(request.method === 'POST', 'Expected POST', 405);
     expect(builds, 'Source builds are disabled', 503);
     const input = await readSettings(request, 12 * 1024 * 1024 + 64 * 1024);
-    return acquire(request, operations, 'build', input, () => builds.create(input));
+    return acquire(request, operations, 'build', input, reportPhase => builds.create(input, reportPhase));
   }
   if (pathname === '/api/v1/updates') {
     expect(request.method === 'GET', 'Expected GET', 405);

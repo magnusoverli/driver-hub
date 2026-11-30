@@ -258,7 +258,9 @@ test('ZIP rebuilds retain the declared software version alongside distinct immut
     await writeFile(join(root, 'metadata.json'), encode({ 'containerimage.digest': manifest.digest }));
   });
   const input = { driverId: 'videohub', configuration, sourceZip };
-  const first = (await builds.create(input)).record;
+  const phases = [];
+  const first = (await builds.create(input, phase => phases.push(phase))).record;
+  assert.deepEqual(phases, ['preparing', 'building', 'saving']);
   const second = (await builds.create(input)).record;
   assert.notEqual(first.version, second.version);
   assert.notEqual(first.image.digest, second.image.digest);

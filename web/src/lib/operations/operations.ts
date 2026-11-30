@@ -99,7 +99,8 @@ export function operationOutcome(operation: Operation): OperationOutcome {
 				tone: 'info',
 				title: build
 					? m.catalog_build_running({ driver })
-					: m.catalog_download_running({ driver, version })
+					: m.catalog_download_running({ driver, version }),
+				...(build && operation.buildPhase && { body: buildPhaseLabels[operation.buildPhase]() })
 			};
 		case 'succeeded':
 			return {
@@ -126,6 +127,12 @@ export function operationOutcome(operation: Operation): OperationOutcome {
 			};
 	}
 }
+
+const buildPhaseLabels = {
+	preparing: m.catalog_build_preparing,
+	building: m.catalog_build_image,
+	saving: m.catalog_build_saving
+} satisfies Record<NonNullable<Operation['buildPhase']>, () => string>;
 
 /** How long it ran, or has been running so far. */
 export function operationDuration(operation: Operation, now: number): number {

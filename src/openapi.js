@@ -135,6 +135,7 @@ const schemas = {
   Operation: object({
     id: uuid, kind: values('build', 'retain'), target: object({ ...identity, commit: str }, []), startedAt: date, finishedAt: date,
     state: values('running', 'succeeded', 'failed', 'interrupted'),
+    buildPhase: values('preparing', 'building', 'saving'),
     release: object({ ...identity, digest: str, softwareVersion: str }, ['driverId', 'version', 'digest']),
     failure: { allOf: [ref('Error'), object({ status: integer })] }
   }, ['id', 'kind', 'startedAt', 'state']),

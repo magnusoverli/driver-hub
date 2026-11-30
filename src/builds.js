@@ -53,7 +53,7 @@ export class Builds {
     this.busy = false;
   }
 
-  async create(input) {
+  async create(input, reportPhase) {
     expect(!this.busy, 'A source build is already running', 409);
     const { commit, directory, driverId, platform = 'linux/amd64' } = input;
     const version = `0.0.0-local.${randomUUID()}`;
@@ -70,6 +70,7 @@ export class Builds {
     this.busy = true;
     let workspace;
     try {
+      reportPhase?.('preparing');
       workspace = await mkdtemp(join(tmpdir(), 'driverhub-build-'));
       const context = uploaded ? await unpackSource(input.sourceZip, join(workspace, 'source'))
         : `https://github.com/${repository}.git#${commit}:${directory}`;
@@ -79,7 +80,9 @@ export class Builds {
         }) : await this.source.sourceConfig(commit, directory));
       expect(declaration, 'No configuration declaration at that revision; supply configuration explicitly', 422);
       const configuration = checkDeclaration(declaration);
+      reportPhase?.('building');
       await this.build(context, workspace, platform);
+      reportPhase?.('saving');
       const meta = JSON.parse(await readFile(join(workspace, 'metadata.json'), 'utf8'));
       const archive = join(workspace, 'image.tar.gz');
       await pipeline(createReadStream(join(workspace, 'image.tar')), createGzip(), createWriteStream(archive));

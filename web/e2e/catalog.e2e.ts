@@ -263,7 +263,7 @@ test('the three required fields import a deployable release with no source metad
 	await expect(page.getByText('This driver declares no configuration inputs')).toBeVisible();
 });
 
-test('a build-enabled site accepts a source ZIP and shows build failure', async ({ page }) => {
+test('source build progress and failure are shown without leaving Drivers', async ({ page }) => {
 	await page.route('**/api/v1/capabilities', async (route) => {
 		const response = await route.fetch();
 		const capabilities = (await response.json()) as Record<string, unknown>;
@@ -283,6 +283,7 @@ test('a build-enabled site accepts a source ZIP and shows build failure', async 
 		startedAt: new Date().toISOString()
 	};
 	let submitted = false;
+	let failed = false;
 	await page.route('**/api/v1/builds', async (route) => {
 		expect(route.request().postDataJSON()).toEqual(body);
 		submitted = true;
@@ -293,11 +294,13 @@ test('a build-enabled site accepts a source ZIP and shows build failure', async 
 			json: {
 				operations: submitted
 					? [
-							{
-								...op,
-								state: 'failed',
-								failure: { error: 'Buildx failed', code: 'build_failed', status: 422 }
-							}
+							failed
+								? {
+										...op,
+										state: 'failed',
+										failure: { error: 'Buildx failed', code: 'build_failed', status: 422 }
+									}
+								: { ...op, state: 'running', buildPhase: 'building' }
 						]
 					: []
 			}
@@ -311,13 +314,14 @@ test('a build-enabled site accepts a source ZIP and shows build failure', async 
 		.setInputFiles({ name: 'driver.zip', mimeType: 'application/zip', buffer: zip });
 	await page.getByLabel('Platform').selectOption(body.platform);
 	await page.getByRole('button', { name: 'Build driver' }).click();
+	await expect(
+		page.getByRole('status').filter({ hasText: 'Building the driver image' })
+	).toBeVisible();
+	failed = true;
 	const result = page.getByRole('alert').filter({ hasText: 'Building exampleco-meter failed' });
 	await expect(result).toContainText('Buildx failed');
-	await result.getByRole('link', { name: 'View all activity' }).click();
-	await expect(page).toHaveURL('/activity?tab=downloads');
-	await expect(page.getByRole('table', { name: 'Downloads and builds' })).toContainText(
-		'Buildx failed'
-	);
+	await expect(result.getByRole('link')).toHaveCount(0);
+	await expect(page).toHaveURL('/drivers');
 });
 
 test('a removed customer release leaves the catalog, after typing its version', async ({

@@ -26,8 +26,9 @@ async function fixture(t, services = {}, catalog = null) {
 test('async requests persist results, deduplicate concurrent retries and reject changed input', async t => {
   let calls = 0, releaseBuild;
   const ready = new Promise(resolve => { releaseBuild = resolve; });
-  const builds = { async create() {
+  const builds = { async create(input, reportPhase) {
     calls++;
+    reportPhase('building');
     await ready;
     return { record: { driverId: 'meter', version: '0.0.0-local.36f3c48c', softwareVersion: '0.0.4', image: { digest: 'sha256:test' } } };
   } };
@@ -43,6 +44,7 @@ test('async requests persist results, deduplicate concurrent retries and reject 
   assert.equal(a.headers.get('location'), `/api/v1/operations/${id}`);
   assert.equal((await a.json()).id, id);
   assert.equal(calls, 1);
+  assert.equal((await (await fetch(`${base}/operations/${id}`)).json()).buildPhase, 'building');
   assert.equal((await send({ driverId: 'other' })).status, 409);
   assert.equal((await new Operations(root).get(id)).state, 'interrupted');
   releaseBuild();
@@ -53,6 +55,7 @@ test('async requests persist results, deduplicate concurrent retries and reject 
     await delay(5);
   }
   assert.equal(current.state, 'succeeded');
+  assert.equal(current.buildPhase, undefined);
   assert.equal(current.release.version, '0.0.0-local.36f3c48c');
   assert.equal(current.release.softwareVersion, '0.0.4');
   assert.deepEqual(await new Operations(root).get(id), current);
