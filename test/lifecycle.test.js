@@ -278,7 +278,7 @@ test('new-device staging with a request key survives retries without triggering 
   assert.equal(job.Meta.migrated, 'false');
   assert.equal(labels.get(nodeId), 'Meter A');
   assert.equal(job.ID, `driverhub-${nodeId}`);
-  assert.equal(job.Name, 'Meter A (meter)');
+  assert.equal(job.Name, 'Meter A (1.0.0)');
   await deployments.change(nodeId, 'update', { revision: 1, version: '2.0.0' });
   const replay = await (await stage({ ...input, label: 'Meter B' })).json();
   assert.equal(replay.replayed, true);
@@ -286,9 +286,9 @@ test('new-device staging with a request key survives retries without triggering 
   assert.equal(labels.get(nodeId), 'Meter B');
   assert.equal((await stage({ ...input, version: '2.0.0' })).status, 409);
   assert.equal(submissions, 2);
-  assert.equal(job.Name, 'Meter A (meter)');
+  assert.equal(job.Name, 'Meter A (2.0.0)');
   await deployments.change(nodeId, 'start', { revision: 2 });
-  assert.equal(job.Name, 'Meter B (meter)');
+  assert.equal(job.Name, 'Meter B (2.0.0)');
   assert.equal(job.ID, `driverhub-${nodeId}`);
   assert.equal(job.TaskGroups[0].Count, 1);
 });
@@ -351,10 +351,12 @@ test('migration, guarded start, update, rollback and stop use one stable Nomad j
   assert.equal((await (await fetch(`${base}/${nodeId}`)).json()).requested, 'stopped');
   assert.equal((await (await post(`${update}?dryRun=true`, { revision: 2, version: '2.0.0' })).json()).requested, 'stopped');
   assert.equal((await post(update, { revision: 2, version: '2.0.0' })).status, 200);
+  assert.equal(job.Name, `meter (${nodeId.slice(0, 8)}) (2.0.0)`);
   assert.notEqual(job.TaskGroups[0].Tasks[0].Config.image, original);
   assert.equal(job.TaskGroups[0].Count, 0);
   assert.equal((await (await post(update, { revision: 3, version: '2.0.0' })).json()).unchanged, true);
   assert.equal((await post(`/${nodeId}/rollback`, { revision: 3 })).status, 200);
+  assert.equal(job.Name, `meter (${nodeId.slice(0, 8)}) (1.0.0)`);
   assert.equal(job.TaskGroups[0].Tasks[0].Config.image, original);
   assert.equal(job.TaskGroups[0].Count, 0);
   assert.equal(job.TaskGroups[0].Tasks[0].Env.VIDEOIPATH_NODE_ID, nodeId);
