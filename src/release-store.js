@@ -46,20 +46,24 @@ export class ReleaseStore {
       const record = JSON.parse(bytes);
       const { driverId, version, displayName, image, origin = 'maintainer' } = record;
       const summary = { driverId, version, displayName, digest: image.digest, origin };
-      if (origin === 'customer' && version.startsWith('0.0.0-local.')) {
-        const label = softwareVersion(record.softwareVersion) ?? await this.imageVersion(key, image);
-        if (label) summary.softwareVersion = label;
-      }
+      const label = await this.buildSoftwareVersion(record, join(this.root, key));
+      if (label) summary.softwareVersion = label;
       records.push(summary);
     }
     return records;
   }
 
+  buildSoftwareVersion(record, path) {
+    if (record.origin === 'customer' && record.version.startsWith('0.0.0-local.')) {
+      return softwareVersion(record.softwareVersion) ?? this.imageVersion(path, record.image);
+    }
+  }
+
   // Share a single inspection per immutable image, including a successful lookup with no label.
-  imageVersion(key, image) {
+  imageVersion(path, image) {
     const cacheKey = `${image.archiveSha256}/${image.digest}`;
     if (!this.versionLookups.has(cacheKey)) {
-      const archive = join(this.root, key, 'image.oci.tar.gz');
+      const archive = join(path, 'image.oci.tar.gz');
       const lookup = inspectArchive(archive, this.root, undefined, image)
         .then(result => result.softwareVersion)
         .catch(() => {
@@ -84,7 +88,7 @@ export class ReleaseStore {
     return true;
   }
 
-  async load(driverId, version) {
+  async load(driverId, version, { resolveSoftwareVersion = false } = {}) {
     const path = directory(this.root, driverId, version);
     let bytes;
     try {
@@ -94,6 +98,10 @@ export class ReleaseStore {
       throw error;
     }
     const record = readRecord(bytes, { driverId, version });
+    if (resolveSoftwareVersion) {
+      const label = await this.buildSoftwareVersion(record, path);
+      if (label) record.softwareVersion = label;
+    }
     const config = await readFile(join(path, 'driver-config.json'));
     return { record, configuration: checkDeclaration(verifyConfiguration(config, record)) };
   }

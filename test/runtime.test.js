@@ -121,8 +121,11 @@ test('isolated Nomad server persists a staged job and rejects stale writes', {
     // Exercise the actual manager record against Nomad's normalized job and a real purge.
     // The server has no clients; image publication and the release catalog are local stubs.
     const open = () => Site.open(join(dir, 'hub'), { nomad: { address } });
+    const custom = `0.0.0-local.${randomUUID()}`;
+    let declared = '0.0.4-dev';
     const services = {
-      store: { load: () => ({ record: { driverId: 'probe', version: '1.0.0',
+      store: { load: (driverId, version) => ({ record: { driverId, version,
+        ...(version === custom && { origin: 'customer', softwareVersion: declared }),
         image: { platforms: ['linux/amd64'], digest: `sha256:${'1'.repeat(64)}` } },
       configuration: { inputs: [{ name: 'advertisedName', env: 'DRIVER_DEVICE_LABEL', type: 'string',
         default: 'External Driver API Example' }] } }), archivePath: () => '' }, images: { publish: async () => {} }
@@ -132,6 +135,20 @@ test('isolated Nomad server persists a staged job and rejects stale writes', {
     await hub.stage({ driverId: 'probe', version: '1.0.0', label: 'Persistent probe' }, false, id);
     assert.equal((await hub.status(id)).runtimeState, 'present');
     assert.equal((await hub.status(id)).settings.advertisedName, 'Persistent probe');
+    const jobId = `driverhub-${id}`;
+    const change = async (action, version) => hub.change(id, action, {
+      revision: (await nomad.get(jobId)).JobModifyIndex, version
+    });
+    await change('update', custom);
+    assert.equal((await nomad.list()).find(job => job.ID === jobId).Name,
+      `Persistent probe (0.0.4-dev, build ${custom.slice(12, 20)})`);
+    // Additional metadata becomes available for a release that is already deployed.
+    declared = '0.0.4-dev.1';
+    await change('update', custom);
+    assert.equal((await nomad.get(jobId)).Name, `Persistent probe (0.0.4-dev.1, build ${custom.slice(12, 20)})`);
+    assert.equal((await change('update', custom)).unchanged, true);
+    await change('rollback');
+    assert.equal((await nomad.list()).find(job => job.ID === jobId).Name, 'Persistent probe (1.0.0)');
     await nomad.deregister(`driverhub-${id}`);
     hub = Deployments.forSite(await open(), services);
     const missing = await hub.status(id);

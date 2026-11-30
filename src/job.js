@@ -1,6 +1,7 @@
 import { expect } from './errors.js';
 import { caPath, nodeEnv, resolveDeploymentInputs } from './deployment-inputs.js';
 import { publicCaBundle } from './videoipath-trust.js';
+import { softwareVersion } from './release.js';
 
 const second = 1e9; // Nomad JSON durations are nanoseconds.
 
@@ -49,13 +50,21 @@ function bindings(configuration, settings, nodeId, jobId, profile) {
   return { templates, volumes };
 }
 
+export function jobDisplayName(spec, label, record) {
+  const device = label || `${spec.driverId} (${spec.nodeId.slice(0, 8)})`;
+  const prefix = '0.0.0-local.';
+  const declared = record?.origin === 'customer' && spec.version?.startsWith(prefix) &&
+    softwareVersion(record.softwareVersion);
+  const version = declared ? `${declared}, build ${spec.version.slice(prefix.length, prefix.length + 8)}` : spec.version;
+  return `${device} (${version})`;
+}
+
 // `architectures`: the client architectures Hub's image service runs on. A driver is placed only
 // there, so its machine has a copy of the image to pull. Empty or unset places it on any
 // architecture the image has, for installations without image distribution.
 export function createJob({ spec, previous, running, migrated, image, release, namespace, datacenters,
   architectures, label }) {
   const id = `driverhub-${spec.nodeId}`;
-  const deviceName = label || `${spec.driverId} (${spec.nodeId.slice(0, 8)})`;
   const { templates, volumes } = bindings(release.configuration, spec.settings, spec.nodeId, id, spec.videoIPath);
   const offered = release.record.image.platforms.filter(p => p.startsWith('linux/')).map(p => p.split('/')[1]);
   expect(offered.length && offered.every(value => /^[a-z0-9]+$/.test(value)), 'No supported Linux image platform', 422);
@@ -89,7 +98,7 @@ export function createJob({ spec, previous, running, migrated, image, release, n
     }];
   }
   return {
-    ID: id, Name: `${deviceName} (${spec.version})`,
+    ID: id, Name: jobDisplayName(spec, label, release.record),
     Namespace: namespace, Type: 'service', Datacenters: datacenters,
     Meta: {
       managed_by: 'driver-hub', hub_schema: '1', spec: JSON.stringify(spec), previous: JSON.stringify(previous),

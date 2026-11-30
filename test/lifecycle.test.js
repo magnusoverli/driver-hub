@@ -275,6 +275,7 @@ test('ZIP rebuilds retain the declared software version alongside distinct immut
   const reopened = new ReleaseStore(store.root);
   const recovered = (await reopened.list()).find(item => item.version === first.version);
   assert.equal(recovered.softwareVersion, 'from-image');
+  assert.equal((await reopened.load(first.driverId, first.version, { resolveSoftwareVersion: true })).record.softwareVersion, 'from-image');
   assert.equal(recovered.digest, first.image.digest);
   assert.deepEqual(JSON.parse(await readFile(path)), legacy);
 });

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { expect, RequestError } from './errors.js';
-import { createJob } from './job.js';
+import { createJob, jobDisplayName } from './job.js';
 import { withSiteTrust } from './videoipath-trust.js';
 import { approvalResult } from './inventory-reader.js';
 import { imageKey } from './images.js';
@@ -671,7 +671,7 @@ export class Deployments {
     expect(typeof spec.driverId === 'string' && typeof spec.version === 'string' &&
       parseTag(`drivers/${spec.driverId}/v${spec.version}`), 'Invalid driver identity or version');
     expect(this.registry, 'Image distribution is not configured', 503, 'image_host_missing');
-    const release = await this.store.load(spec.driverId, spec.version);
+    const release = await this.store.load(spec.driverId, spec.version, { resolveSoftwareVersion: true });
     expect(release, 'Release must be retained before deployment', 404);
     // Seed the advertised name at setup. Save it with the driver settings so recovery
     // and rollback reproduce it independently of subsequent Hub-only renames.
@@ -896,7 +896,16 @@ export class Deployments {
         // Keep the staged CA unless the manager designates a replacement for this endpoint.
         next.videoIPath = await withSiteTrust(spec.videoIPath);
       }
-      if (isDeepStrictEqual(next, spec) && !preview) return { nodeId, revision: job.JobModifyIndex, unchanged: true };
+      if (isDeepStrictEqual(next, spec)) {
+        const release = spec.version.startsWith('0.0.0-local.')
+          ? await this.store.load(spec.driverId, spec.version, { resolveSoftwareVersion: true }) : undefined;
+        const name = jobDisplayName(spec, this.label(nodeId), release?.record);
+        if (!preview && job.Name === name) return { nodeId, revision: job.JobModifyIndex, unchanged: true };
+        // Correct stale display metadata in place; the image and rollback spec are already correct.
+        job.Name = name;
+        if (preview) return this.plan(job, input.revision);
+        return this.submitRuntime(job, saved, input.revision);
+      }
       previous = spec;
       spec = next;
     } else if (action === 'rollback') {
