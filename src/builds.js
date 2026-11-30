@@ -10,6 +10,7 @@ import { expect, RequestError } from './errors.js';
 import { checkDeclaration } from './settings.js';
 import { parseTag, readRecord } from './release.js';
 import { GitHubReleases } from './github.js';
+import { unpackSource } from './source-zip.js';
 
 const repository = 'VideoIPath/VideoIPath_External_Drivers';
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -50,18 +51,27 @@ export class Builds {
     const version = `0.0.0-local.${randomUUID()}`;
     const identity = parseTag(`drivers/${driverId}/v${version}`);
     expect(identity && identity.driverId === driverId, 'Invalid driver ID');
-    expect(typeof commit === 'string' && /^[0-9a-f]{40}$/.test(commit), 'Specify a full upstream Git commit');
-    expect(typeof directory === 'string' && /^(Drivers|examples)(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$/.test(directory),
-      'Expected a driver directory under Drivers or examples');
+    const uploaded = input.sourceZip !== undefined;
+    if (uploaded) expect(commit === undefined && directory === undefined, 'Choose ZIP or Git source');
+    else {
+      expect(typeof commit === 'string' && /^[0-9a-f]{40}$/.test(commit), 'Specify a full upstream Git commit');
+      expect(typeof directory === 'string' && /^(Drivers|examples)(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$/.test(directory),
+        'Expected a driver directory under Drivers or examples');
+    }
     expect(['linux/amd64', 'linux/arm64'].includes(platform), 'Unsupported build platform');
     this.busy = true;
     let workspace;
     try {
       workspace = await mkdtemp(join(tmpdir(), 'driverhub-build-'));
-      const declaration = input.configuration ?? await this.source.sourceConfig(commit, directory);
+      const context = uploaded ? await unpackSource(input.sourceZip, join(workspace, 'source'))
+        : `https://github.com/${repository}.git#${commit}:${directory}`;
+      const declaration = input.configuration ?? (uploaded
+        ? await readFile(join(context, 'driver-config.json'), 'utf8').then(JSON.parse).catch(() => {
+          throw new RequestError(422, 'Include a valid driver-config.json beside the Dockerfile');
+        }) : await this.source.sourceConfig(commit, directory));
       expect(declaration, 'No configuration declaration at that revision; supply configuration explicitly', 422);
       const configuration = checkDeclaration(declaration);
-      await this.build(`https://github.com/${repository}.git#${commit}:${directory}`, workspace, platform);
+      await this.build(context, workspace, platform);
       const meta = JSON.parse(await readFile(join(workspace, 'metadata.json'), 'utf8'));
       const archive = join(workspace, 'image.tar.gz');
       await pipeline(createReadStream(join(workspace, 'image.tar')), createGzip(), createWriteStream(archive));
@@ -70,7 +80,8 @@ export class Builds {
       const configBytes = Buffer.from(JSON.stringify(configuration));
       const manifestBytes = Buffer.from(JSON.stringify({
         schemaVersion: 1, driverId, displayName: driverId, version, origin: 'customer',
-        source: { commit, directory }, configuration: { file: 'driver-config.json', sha256: sha(configBytes) },
+        source: uploaded ? { archiveSha256: sha(Buffer.from(input.sourceZip, 'base64')) } : { commit, directory },
+        configuration: { file: 'driver-config.json', sha256: sha(configBytes) },
         image: { digest: meta['containerimage.digest'], platforms: [platform],
           archive: 'image.oci.tar.gz', archiveSha256: digest.digest('hex') }
       }));

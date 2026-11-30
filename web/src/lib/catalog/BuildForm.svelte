@@ -6,12 +6,7 @@
 	import TextArea from '#lib/ui/TextArea.svelte';
 	import TextField from '#lib/ui/TextField.svelte';
 	import type { BuildInput } from './queries';
-	import {
-		buildDirectoryProblem,
-		commitProblem,
-		driverIdProblem,
-		parseDeclaration
-	} from './validation';
+	import { driverIdProblem, parseDeclaration } from './validation';
 
 	let { busy, submit }: { busy: boolean; submit: (input: BuildInput) => Promise<void> } = $props();
 
@@ -21,36 +16,51 @@
 	] as const;
 
 	let driverId = $state('');
-	let commit = $state('');
-	let directory = $state('');
+	let files = $state<FileList>();
+	let readError = $state(false);
+	let reading = $state(false);
 	let platform = $state<(typeof PLATFORMS)[number]['value']>('linux/amd64');
 	let declaration = $state('');
 	let attempted = $state(false);
 
 	const driverError = $derived(attempted ? driverIdProblem(driverId) : null);
-	const commitError = $derived(attempted ? commitProblem(commit, true) : null);
-	const directoryError = $derived(attempted ? buildDirectoryProblem(directory) : null);
 	const declarationError = $derived(attempted ? parseDeclaration(declaration).problem : null);
 
 	async function build(event: SubmitEvent) {
 		event.preventDefault();
 		attempted = true;
+		const file = files?.[0];
 		const parsed = parseDeclaration(declaration);
 		if (
 			driverIdProblem(driverId) ||
-			commitProblem(commit, true) ||
-			buildDirectoryProblem(directory) ||
+			!file ||
+			file.size === 0 ||
+			file.size > 9 * 1024 * 1024 ||
+			reading ||
 			parsed.problem
 		) {
 			return;
 		}
-		await submit({
-			driverId: driverId.trim(),
-			commit: commit.trim(),
-			directory: directory.trim(),
-			platform,
-			...(parsed.declaration && { configuration: parsed.declaration })
-		});
+		reading = true;
+		const reader = new FileReader();
+		reader.onerror = () => {
+			readError = true;
+			reading = false;
+		};
+		reader.onload = async () => {
+			try {
+				await submit({
+					driverId: driverId.trim(),
+					sourceZip: String(reader.result).split(',')[1],
+					platform,
+					...(parsed.declaration && { configuration: parsed.declaration })
+				});
+			} finally {
+				reading = false;
+			}
+		};
+		readError = false;
+		reader.readAsDataURL(file);
 	}
 </script>
 
@@ -69,23 +79,13 @@
 		/>
 		<SelectField label={m.catalog_platform()} options={[...PLATFORMS]} bind:value={platform} />
 	</div>
-	<TextField
-		label={m.catalog_commit()}
-		bind:value={commit}
-		autocomplete="off"
-		spellcheck={false}
-		hint={m.catalog_commit_hint()}
-		error={commitError}
-	/>
-	<TextField
-		label={m.catalog_directory()}
-		bind:value={directory}
-		placeholder="Drivers/exampleco-meter"
-		autocomplete="off"
-		spellcheck={false}
-		hint={m.catalog_directory_hint()}
-		error={directoryError}
-	/>
+	<label>
+		{m.catalog_source_zip()}
+		<input type="file" accept=".zip,application/zip" bind:files />
+	</label>
+	{#if readError || (attempted && (!files?.[0]?.size || files[0].size > 9 * 1024 * 1024))}
+		<p role="alert">{m.catalog_source_zip_error()}</p>
+	{/if}
 	<TextArea
 		label={m.catalog_declaration()}
 		bind:value={declaration}

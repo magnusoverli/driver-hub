@@ -20,7 +20,8 @@ export async function acquire(
 	input: Identity | BuildInput,
 	background: boolean
 ): Promise<Acquired> {
-	const payload = 'commit' in input ? input : { driverId: input.driverId, version: input.version };
+	const payload =
+		'sourceZip' in input ? input : { driverId: input.driverId, version: input.version };
 	const fingerprint = JSON.stringify(payload);
 	const key = background ? (pendingKeys.get(fingerprint) ?? operationKey()) : undefined;
 	if (key) pendingKeys.set(fingerprint, key);

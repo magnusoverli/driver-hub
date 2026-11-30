@@ -13,7 +13,7 @@ import { checkVideoIPathEndpoint } from './videoipath-reachability.js';
 import { withSiteTrust } from './videoipath-trust.js';
 import { uuidPattern } from './request-key.js';
 
-async function readSettings(request) {
+async function readSettings(request, limit = 64 * 1024) {
   if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
     throw new RequestError(415, 'Expected application/json');
   }
@@ -21,7 +21,7 @@ async function readSettings(request) {
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 64 * 1024) throw new RequestError(413, 'Settings exceed size limit');
+    if (size > limit) throw new RequestError(413, 'Settings exceed size limit');
     chunks.push(chunk);
   }
   let settings;
@@ -268,7 +268,7 @@ async function route(request, catalog, store, services, access, coordinator) {
   if (pathname === '/api/v1/builds') {
     expect(request.method === 'POST', 'Expected POST', 405);
     expect(builds, 'Source builds are disabled', 503);
-    const input = await readSettings(request);
+    const input = await readSettings(request, 12 * 1024 * 1024 + 64 * 1024);
     return acquire(request, operations, 'build', input, () => builds.create(input));
   }
   if (pathname === '/api/v1/updates') {

@@ -66,7 +66,7 @@ export class Acquisitions {
 			} else {
 				const { driverId: driver, version } = result.release.record;
 				this.notice =
-					'commit' in input
+					'sourceZip' in input
 						? m.catalog_build_done({ driver, version })
 						: m.catalog_download_done({ driver, version });
 				await client.invalidateQueries({ queryKey: catalogKeys.retained() });

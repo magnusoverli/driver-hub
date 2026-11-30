@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@fastify/busboy": "3.2.6",
-    "tar-stream": "3.3.0"
+    "tar-stream": "3.3.0",
+    "yauzl": "^3.4.0"
   }
 }

@@ -199,26 +199,23 @@ test('the three required fields import a deployable release with no source metad
 	await expect(page.getByText('This driver declares no configuration inputs')).toBeVisible();
 });
 
-test('a build-enabled site accepts a pinned source revision and shows build failure', async ({
-	page
-}) => {
+test('a build-enabled site accepts a source ZIP and shows build failure', async ({ page }) => {
 	await page.route('**/api/v1/capabilities', async (route) => {
 		const response = await route.fetch();
 		const capabilities = (await response.json()) as Record<string, unknown>;
 		await route.fulfill({ json: { ...capabilities, buildsEnabled: true } });
 	});
 	await page.route('**/api/v1/releases?*', (route) => route.fulfill({ json: { releases: [] } }));
-	const commit = 'a'.repeat(40);
+	const zip = Buffer.from('mock source archive');
 	const body = {
 		driverId: 'exampleco-meter',
-		commit,
-		directory: 'Drivers/exampleco-meter',
+		sourceZip: zip.toString('base64'),
 		platform: 'linux/arm64'
 	};
 	const op = {
 		id: crypto.randomUUID(),
 		kind: 'build',
-		target: { driverId: body.driverId, commit },
+		target: { driverId: body.driverId },
 		startedAt: new Date().toISOString()
 	};
 	let submitted = false;
@@ -245,8 +242,9 @@ test('a build-enabled site accepts a pinned source revision and shows build fail
 	await signIn(page, ADMIN, '/drivers');
 	await openCustomDriver(page, 'Build from source…');
 	await page.getByLabel('Driver ID').fill(body.driverId);
-	await page.getByLabel('Source commit').fill(commit);
-	await page.getByLabel('Source directory').fill(body.directory);
+	await page
+		.getByLabel('Driver source ZIP')
+		.setInputFiles({ name: 'driver.zip', mimeType: 'application/zip', buffer: zip });
 	await page.getByLabel('Platform').selectOption(body.platform);
 	await page.getByRole('button', { name: 'Build driver' }).click();
 	const result = page.getByRole('alert').filter({ hasText: 'Building exampleco-meter failed' });

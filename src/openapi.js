@@ -270,8 +270,10 @@ const paths = {
   '/retained': { get: endpoint('listRetained', object({ releases: array(object({ ...identity, displayName: str, digest: str, origin: str })) })) },
   '/updates': { get: endpoint('listUpdates', object({ updates: array(object({ ...identity, nodeId: uuid, availableVersion: str })) })) },
   '/builds': { post: endpoint('buildDriver', ref('Release'), {
-    async: true, parameters: acquisition, body: object({ driverId: str, commit: str, directory: str,
-      platform: str, configuration: ref('Declaration') }, ['driverId', 'commit', 'directory'])
+    async: true, parameters: acquisition, body: { oneOf: [
+      object({ driverId: str, commit: str, directory: str, platform: str, configuration: ref('Declaration') }, ['driverId', 'commit', 'directory']),
+      object({ driverId: str, sourceZip: { type: 'string', format: 'byte' }, platform: str, configuration: ref('Declaration') }, ['driverId', 'sourceZip'])
+    ] }
   }) },
   '/deployments': {
     get: endpoint('listDeployments', object({ deployments: array(ref('DeploymentSummary')) })),

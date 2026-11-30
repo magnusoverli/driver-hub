@@ -2889,6 +2889,12 @@ export interface operations {
                     directory: string;
                     platform?: string;
                     configuration?: components["schemas"]["Declaration"];
+                } | {
+                    driverId: string;
+                    /** Format: byte */
+                    sourceZip: string;
+                    platform?: string;
+                    configuration?: components["schemas"]["Declaration"];
                 };
             };
         };

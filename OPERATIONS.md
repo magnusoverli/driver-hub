@@ -430,6 +430,12 @@ Allow temporary disk space in the manager data volume for both the compressed ar
 
 ## Customer builds
 
+In **Drivers → Add custom driver → Build from source**, upload a ZIP of the driver folder.
+For example, zip `Drivers/Blackmagic/Videohub` itself or its contents. Include exactly one
+`Dockerfile`, its build context, and a `driver-config.json` beside it (or supply the declaration
+in the form). Limits: 9 MiB compressed, 64 MiB expanded, 4096 entries. No Git push is required.
+API clients may send the base64 ZIP as `sourceZip` instead of `commit` and `directory`.
+
 **Source builds are available in the standard installation but disabled on a new site.** An administrator enables them under **Administration → Settings → Configuration**. Both the UI and `POST /api/v1/builds` honor that saved choice. Existing sites keep their saved setting across upgrades.
 
 The manager's Docker CLI/Buildx uses the `hub-compose` builder. Its rootless BuildKit worker communicates over a shared Unix socket, has its own cache volume, and exposes no TCP port or host Docker socket. The worker needs outbound access to the public source repository and any base-image registries. Its container permits nested namespaces, mounts and process sandboxing; use it for reviewed driver source. Builds export OCI archives to Hub, not to a registry.

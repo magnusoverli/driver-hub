@@ -37,8 +37,7 @@ export function importRelease(
 }
 export type BuildInput = {
 	driverId: string;
-	commit: string;
-	directory: string;
+	sourceZip: string;
 	platform: string;
 	configuration?: Schema<'Declaration'>;
 };
@@ -81,7 +80,7 @@ export function releaseQuery(
 
 export function acquireRelease(api: ApiClient, input: Identity | BuildInput, key?: string) {
 	const header = key ? { Prefer: 'respond-async' as const, 'Idempotency-Key': key } : undefined;
-	return 'commit' in input
+	return 'sourceZip' in input
 		? unwrap(api.POST('/builds', { params: { header }, body: input }))
 		: unwrap(
 				api.PUT('/retained/{driverId}/{version}', {
