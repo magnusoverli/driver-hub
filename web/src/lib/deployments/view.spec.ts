@@ -218,9 +218,40 @@ describe('versions', () => {
 		]);
 	});
 
-	it('never counts a customer build as outdated or as newer', () => {
+	it('does not recommend switching from local builds to published versions', () => {
 		const build = { ...running, version: '0.0.0-local.1' };
 		expect(updateTargets(build, [retained('meter', '2.0.0')])[0].newer).toBe(false);
+	});
+
+	it('recommends a newer local software version by exact build identity', () => {
+		const local = (id: string, softwareVersion?: string) => ({
+			...retained('meter', `0.0.0-local.${id}`, 'customer'),
+			softwareVersion
+		});
+		const current = local('b30158b3', '0.0.3-dev');
+		const next = local('5a02ad22', '0.0.4-dev');
+		const older = local('ffffffff', '0.0.2-dev');
+		const same = local('deadcafe', '0.0.3-dev');
+		const releases = [local('686a5ae3'), current, older, same, local('aaaaaaaa', 'nightly'), next];
+		const device = { ...running, version: current.version };
+		const targets = updateTargets(device, releases);
+		expect(targets[0]).toMatchObject({
+			version: next.version,
+			label: '0.0.4-dev (build 5a02ad22)',
+			newer: true
+		});
+		expect(targets.filter((t) => t.older).map((t) => t.version)).toEqual([older.version]);
+		expect(targets.filter((t) => t.newer).map((t) => t.version)).toEqual([next.version]);
+		expect(updateHints([device], [], releases).get(device.nodeId)).toEqual({
+			version: next.version,
+			label: targets[0].label,
+			retained: true
+		});
+		expect(
+			updateTargets({ ...device, version: releases[0].version }, releases).every(
+				(t) => !t.newer && !t.older
+			)
+		).toBe(true);
 	});
 
 	it('hints at a retained update, or a newer upstream one that still has to be downloaded', () => {

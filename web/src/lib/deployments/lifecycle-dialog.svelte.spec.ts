@@ -183,14 +183,25 @@ describe('LifecycleDialog', () => {
 			action: 'update',
 			deployment: { ...stopped, requested: 'running' },
 			targets: [
-				{ version: '1.5.0', displayName: 'Meter', origin: 'maintainer', newer: true },
-				{ version: '1.3.0', displayName: 'Meter', origin: 'maintainer', newer: false }
+				{ version: '1.5.0', label: '1.5.0', origin: 'maintainer', newer: true, older: false },
+				{
+					version: '0.0.0-local.5a02ad22-355d-47fb-bcee-45731be2e9f5',
+					label: '0.0.4-dev (build 5a02ad22)',
+					origin: 'customer',
+					newer: false,
+					older: false
+				}
 			]
 		});
 		await expect.element(page.getByLabelText(/1\.5\.0/)).toBeChecked();
-		await userEvent.click(page.getByLabelText(/1\.3\.0/));
+		await userEvent.click(page.getByLabelText(/0\.0\.4-dev \(build 5a02ad22\)/));
 		await userEvent.click(page.getByRole('button', { name: 'Preview update' }));
-		await expect.element(page.getByRole('button', { name: 'Update to 1.3.0' })).toBeEnabled();
-		expect(calls).toEqual([{ dryRun: true, body: { revision: 7, version: '1.3.0' } }]);
+		await expect.element(page.getByRole('button', { name: /Update to/ })).toBeEnabled();
+		expect(calls).toEqual([
+			{
+				dryRun: true,
+				body: { revision: 7, version: '0.0.0-local.5a02ad22-355d-47fb-bcee-45731be2e9f5' }
+			}
+		]);
 	});
 });

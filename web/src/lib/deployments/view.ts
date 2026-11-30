@@ -1,4 +1,10 @@
 import type { RetainedRelease } from '#lib/catalog/queries.js';
+import {
+	isBuild,
+	precedenceVersion,
+	releaseVersionLabel,
+	type ReleaseVersion
+} from '#lib/catalog/versions.js';
 import { m } from '#lib/paraglide/messages.js';
 import { formatTimestamp } from '#lib/time/format.js';
 import type { IndicatorTone } from '#lib/ui/indicator.js';
@@ -428,34 +434,49 @@ export function compareVersions(a: string, b: string): number {
 
 export interface UpdateTarget {
 	version: string;
-	displayName: string;
+	label: string;
 	/** "maintainer" for published releases, "customer" for site builds. */
 	origin: string;
 	newer: boolean;
+	older: boolean;
 }
 
-/**
- * The retained versions a deployment can switch to: the same driver, any other version, newest
- * first. Customer builds are listed but never counted as newer, as the manager does.
- */
+// Switching between a local build and a published release is a manual choice.
+export function releaseDifference(a: ReleaseVersion, b: ReleaseVersion) {
+	if (isBuild(a.version) !== isBuild(b.version)) return undefined;
+	const left = precedenceVersion(a),
+		right = precedenceVersion(b);
+	return left && right ? compareVersions(left, right) : undefined;
+}
+
+export function newestFirst(a: ReleaseVersion, b: ReleaseVersion) {
+	if (isBuild(a.version) !== isBuild(b.version)) return isBuild(a.version) ? 1 : -1;
+	const left = precedenceVersion(a),
+		right = precedenceVersion(b);
+	if (!left || !right) return Number(Boolean(right)) - Number(Boolean(left));
+	return compareVersions(right, left);
+}
+
+/** All other retained identities remain selectable, even without comparable metadata. */
 export function updateTargets(
 	deployment: Pick<DeploymentSummary, 'driverId' | 'version'>,
 	retained: readonly RetainedRelease[]
 ): UpdateTarget[] {
-	const isBuild = (version: string) => version.startsWith('0.0.0-local.');
-	return retained
-		.filter((release) => release.driverId === deployment.driverId)
+	const releases = retained.filter((release) => release.driverId === deployment.driverId);
+	const current = releases.find((release) => release.version === deployment.version) ?? deployment;
+	return releases
 		.filter((release) => release.version !== deployment.version)
-		.map((release) => ({
-			version: release.version,
-			displayName: release.displayName,
-			origin: release.origin,
-			newer:
-				!isBuild(release.version) &&
-				!isBuild(deployment.version) &&
-				compareVersions(release.version, deployment.version) > 0
-		}))
-		.sort((a, b) => compareVersions(b.version, a.version));
+		.sort(newestFirst)
+		.map((release) => {
+			const difference = releaseDifference(release, current) ?? 0;
+			return {
+				version: release.version,
+				label: releaseVersionLabel(release, releases),
+				origin: release.origin,
+				newer: difference > 0,
+				older: difference < 0
+			};
+		});
 }
 
 type HopInput = StatusInput & { communicationEvidence: CommunicationEvidence };
@@ -515,7 +536,7 @@ export function labelProblem(value: string): string | null {
 }
 
 /** The newest version a device could move to: retained here, or only published upstream. */
-export type UpdateHint = { version: string; retained: boolean };
+export type UpdateHint = { version: string; label?: string; retained: boolean };
 
 /**
  * Per device, the newest version worth mentioning in the list. A retained newer version can be
@@ -529,9 +550,9 @@ export function updateHints(
 	const published = new Map(suggestions.map((s) => [s.nodeId, s.availableVersion]));
 	const hints = new Map<string, UpdateHint>();
 	for (const row of rows) {
-		const ready = updateTargets(row, retained).find((target) => target.newer)?.version;
+		const ready = updateTargets(row, retained).find((target) => target.newer);
 		const upstream = published.get(row.nodeId);
-		if (upstream && (!ready || compareVersions(upstream, ready) > 0)) {
+		if (upstream && (!ready || compareVersions(upstream, ready.version) > 0)) {
 			hints.set(row.nodeId, {
 				version: upstream,
 				retained: retained.some(
@@ -539,7 +560,11 @@ export function updateHints(
 				)
 			});
 		} else if (ready) {
-			hints.set(row.nodeId, { version: ready, retained: true });
+			hints.set(row.nodeId, {
+				version: ready.version,
+				retained: true,
+				...(ready.label !== ready.version && { label: ready.label })
+			});
 		}
 	}
 	return hints;

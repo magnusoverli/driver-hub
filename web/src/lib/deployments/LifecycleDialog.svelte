@@ -46,6 +46,7 @@
 		deployment: Deployment;
 		/** Retained versions to update to, newest first. */
 		targets: UpdateTarget[];
+		labelVersion?: (version: string) => string;
 		/** A newer version published upstream that is not retained yet. */
 		published?: string;
 		/** Update only: change the configuration and keep the current version. */
@@ -65,6 +66,7 @@
 		action,
 		deployment,
 		targets,
+		labelVersion = (value) => value,
 		published,
 		configure = false,
 		fixedVersion,
@@ -360,10 +362,10 @@
 					{#each targets as target (target.version)}
 						<label class="option">
 							<input type="radio" name="version" value={target.version} bind:group={version} />
-							<span class="mono">{target.version}</span>
+							<span class="mono">{target.label}</span>
 							{#if target.newer}
 								<Badge tone="accent">{m.update_newer()}</Badge>
-							{:else}
+							{:else if target.older}
 								<Badge>{m.update_older()}</Badge>
 							{/if}
 							{#if target.origin === 'customer'}<Badge>{m.update_customer_build()}</Badge>{/if}
@@ -419,8 +421,8 @@
 					<fieldset class="settings">
 						<legend>
 							{configuring
-								? m.configure_legend({ version })
-								: m.update_configuration_legend({ version })}
+								? m.configure_legend({ version: labelVersion(version) })
+								: m.update_configuration_legend({ version: labelVersion(version) })}
 						</legend>
 						{#if problem?.kind === 'settings'}
 							<Callout tone="fail" title={problem.message} live />
@@ -456,7 +458,9 @@
 			{:else if preview}
 				<Facts>
 					<dt>{m.preview_version()}</dt>
-					<dd class="mono">{@render change(deployment.version, targetVersion)}</dd>
+					<dd class="mono">
+						{@render change(labelVersion(deployment.version), labelVersion(targetVersion))}
+					</dd>
 					<dt>{m.preview_requested()}</dt>
 					<dd>
 						{@render change(
@@ -560,8 +564,8 @@
 								: configuring
 									? m.configure_apply()
 									: action === 'update'
-										? m.action_apply_update({ version: targetVersion })
-										: m.action_apply_rollback({ version: targetVersion })}
+										? m.action_apply_update({ version: labelVersion(targetVersion) })
+										: m.action_apply_rollback({ version: labelVersion(targetVersion) })}
 				</Button>
 			{/if}
 		{/if}

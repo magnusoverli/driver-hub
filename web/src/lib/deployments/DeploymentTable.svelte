@@ -146,7 +146,7 @@
 						{#if update}
 							<Badge tone={update.retained ? 'accent' : 'neutral'}>
 								{update.retained
-									? m.deployments_update_ready({ version: update.version })
+									? m.deployments_update_ready({ version: update.label ?? update.version })
 									: m.deployments_update_published({ version: update.version })}
 							</Badge>
 						{/if}
@@ -234,7 +234,7 @@
 												onSelect={() => onAction?.('update', [row])}
 											>
 												<CircleArrowUp size={15} aria-hidden="true" />
-												{m.device_update_to({ version: update.version })}
+												{m.device_update_to({ version: update.label ?? update.version })}
 											</DropdownMenu.Item>
 										{:else if update}
 											<!-- Not downloaded yet: the device's update dialog downloads it first. -->

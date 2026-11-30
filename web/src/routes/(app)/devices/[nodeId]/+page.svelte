@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { releaseVersionLabel } from '#lib/catalog/versions.js';
 	import { DropdownMenu } from 'bits-ui';
 	import CircleArrowUp from '@lucide/svelte/icons/circle-arrow-up';
 	import Copy from '@lucide/svelte/icons/copy';
@@ -153,6 +154,13 @@
 
 	const notFound = $derived(!validId || (isApiError(detail.error) && detail.error.status === 404));
 	const targets = $derived(deployment ? updateTargets(deployment, retained.data ?? []) : []);
+	const driverReleases = $derived(
+		(retained.data ?? []).filter((r) => r.driverId === deployment?.driverId)
+	);
+	function labelVersion(version: string) {
+		const release = driverReleases.find((r) => r.version === version);
+		return release ? releaseVersionLabel(release, driverReleases) : version;
+	}
 	// A newer upstream version worth mentioning only while it still has to be downloaded.
 	const published = $derived.by(() => {
 		const version = updates.data?.find((update) => update.nodeId === nodeId)?.availableVersion;
@@ -270,8 +278,8 @@
 			start: () => m.notice_started({ revision }),
 			stop: () => m.notice_stopped({ revision }),
 			restart: () => m.notice_restarted({ revision }),
-			update: () => m.notice_updated({ version, revision }),
-			rollback: () => m.notice_rolled_back({ version, revision })
+			update: () => m.notice_updated({ version: labelVersion(version), revision }),
+			rollback: () => m.notice_rolled_back({ version: labelVersion(version), revision })
 		};
 		notice = submission.unchanged
 			? { nodeId, title: m.notice_unchanged_title(), body: m.notice_unchanged_body() }
@@ -356,7 +364,7 @@
 					label={issue ?? (neverStarted ? m.state_never_started() : runStateLabel(run))}
 				/>
 			</span>
-			<span class="mono">{deployment.driverId} {deployment.version}</span>
+			<span class="mono">{deployment.driverId} {labelVersion(deployment.version)}</span>
 			<span class="mono" title={deployment.nodeId}>{shortId(deployment.nodeId)}</span>
 			{#if deployment.requiresOriginalStopped}
 				<Badge tone="warn">{m.deployments_badge_migration()}</Badge>
@@ -366,7 +374,7 @@
 			{#if admin}
 				{#if !issue && offered}
 					<Button icon={CircleArrowUp} onclick={() => openAction('update', { version: offered })}>
-						{m.device_update_to({ version: offered })}
+						{m.device_update_to({ version: labelVersion(offered) })}
 					</Button>
 				{/if}
 				{#if issue}
@@ -406,7 +414,7 @@
 								{#if deployment.previousVersion}
 									<DropdownMenu.Item class="menu-item" onSelect={() => openAction('rollback')}>
 										<Undo2 size={15} aria-hidden="true" />
-										{m.action_rollback({ version: deployment.previousVersion })}
+										{m.action_rollback({ version: labelVersion(deployment.previousVersion) })}
 									</DropdownMenu.Item>
 								{/if}
 							{/if}
@@ -488,7 +496,7 @@
 				<div class="failure-actions">
 					{#if admin && deployment.previousVersion}
 						<Button size="sm" icon={Undo2} onclick={() => openAction('rollback')}>
-							{m.action_rollback({ version: deployment.previousVersion })}
+							{m.action_rollback({ version: labelVersion(deployment.previousVersion) })}
 						</Button>
 					{/if}
 					<Button size="sm" variant="ghost" onclick={() => (tab = 'allocations')}>
@@ -581,6 +589,7 @@
 			{fixedVersion}
 			{deployment}
 			{targets}
+			{labelVersion}
 			{published}
 			onReload={refresh}
 			onApplied={applied}
@@ -689,7 +698,7 @@
 						</dd>
 						<dt>{m.facts_version()}</dt>
 						<dd>
-							<span class="mono">{deployment.version}</span>
+							<span class="mono">{labelVersion(deployment.version)}</span>
 							{#if admin && !issue}
 								<button type="button" class="inline-action" onclick={() => openAction('update')}>
 									{m.device_change_version_short()}
@@ -697,7 +706,7 @@
 							{/if}
 							{#if deployment.previousVersion}
 								<span class="secondary">
-									{m.facts_previous_version({ version: deployment.previousVersion })}
+									{m.facts_previous_version({ version: labelVersion(deployment.previousVersion) })}
 								</span>
 							{/if}
 						</dd>

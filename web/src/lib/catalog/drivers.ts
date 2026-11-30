@@ -1,5 +1,5 @@
-import { compareVersions } from '#lib/deployments/view.js';
-import { m } from '#lib/paraglide/messages.js';
+import { newestFirst, releaseDifference } from '#lib/deployments/view.js';
+import { isBuild, releaseVersionLabel } from './versions';
 import type { Identity, RetainedRelease } from './queries';
 
 /** A release as the catalog lists it upstream, named when the manager has read its manifest. */
@@ -36,7 +36,7 @@ export interface Driver {
 	custom: boolean;
 	/** Devices that run any version of this driver. */
 	devices: number;
-	/** Devices that run an older version than `latest`; site builds are not counted. */
+	/** Devices known to run an older version in the same release channel. */
 	behind: number;
 }
 
@@ -49,24 +49,8 @@ export interface CatalogInput {
 	devices?: readonly Identity[];
 }
 
-const buildPrefix = '0.0.0-local.';
-const isBuild = (version: string) => version.startsWith(buildPrefix);
 export function versionLabel({ version, retained }: DriverVersion, versions: DriverVersion[]) {
-	if (retained?.softwareVersion && isBuild(version)) {
-		let end = buildPrefix.length + 8;
-		while (
-			end < version.length &&
-			versions.some(
-				(other) => other.version !== version && other.version.startsWith(version.slice(0, end))
-			)
-		)
-			end++;
-		return m.catalog_build_version({
-			version: retained.softwareVersion,
-			build: version.slice(buildPrefix.length, end)
-		});
-	}
-	return version;
+	return releaseVersionLabel(retained ?? { version }, versions);
 }
 const same = (a: Identity, b: Identity) => a.driverId === b.driverId && a.version === b.version;
 
@@ -118,7 +102,9 @@ export function catalogDrivers({
 	}
 	const drivers: Driver[] = [];
 	for (const [driverId, map] of byDriver) {
-		const versions = [...map.values()].sort((a, b) => compareVersions(b.version, a.version));
+		const versions = [...map.values()].sort((a, b) =>
+			newestFirst(a.retained ?? a, b.retained ?? b)
+		);
 		const stable = versions.find((version) => !version.prerelease && !isBuild(version.version));
 		const newestDownloaded = versions.find((version) => version.state === 'downloaded');
 		const latest = stable ?? versions[0];
@@ -133,9 +119,10 @@ export function catalogDrivers({
 			behind: devices.filter(
 				(device) =>
 					device.driverId === driverId &&
-					!isBuild(device.version) &&
-					!isBuild(latest.version) &&
-					compareVersions(device.version, latest.version) < 0
+					(releaseDifference(
+						latest.retained ?? latest,
+						map.get(device.version)?.retained ?? device
+					) ?? 0) > 0
 			).length
 		});
 	}

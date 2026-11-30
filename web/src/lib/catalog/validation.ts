@@ -23,8 +23,10 @@ export function driverIdProblem(value: string): string | null {
 
 export function versionProblem(value: string): string | null {
 	if (!value.trim()) return m.catalog_error_version_required();
-	return SEMVER.test(value.trim()) ? null : m.catalog_error_version_format();
+	return isSemanticVersion(value.trim()) ? null : m.catalog_error_version_format();
 }
+
+export const isSemanticVersion = (value: string) => SEMVER.test(value);
 
 /** A full lowercase Git commit; optional where the source is only for reference. */
 export function commitProblem(value: string, required: boolean): string | null {
