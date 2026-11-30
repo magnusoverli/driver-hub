@@ -203,7 +203,6 @@
 			filterLabel={m.devices_filter_label()}
 			{filters}
 			bind:filter
-			alert="attention"
 		>
 			{#snippet end()}
 				<span>{m.list_count({ shown: visible.length, total: rows.length })}</span>

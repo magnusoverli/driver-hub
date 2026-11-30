@@ -119,7 +119,7 @@ describe('run, check and inventory states', () => {
 		expect(deviceIssue(row)?.reason).toContain('Unreachable');
 		row.approvalEvidence.device = { id: 'device3', syncSeverity: 2, stateName: 'normal' };
 		expect(integrationStage(row)).toBe('Integrated');
-		expect(deviceIssue(row)?.reason).toBe('Integrated · Not in topology');
+		expect(deviceIssue(row)).toBeNull();
 		expect(videoIPathConnectivity(row).label).toBe('Unknown');
 		row.approvalEvidence.device = { id: 'device3', reachable: true };
 		expect(integrationStage(row)).toBe('Integrated · Placement unknown');
@@ -132,6 +132,8 @@ describe('run, check and inventory states', () => {
 		row.approval = 'not-added';
 		expect(integrationStage(row)).toBe('Not added');
 		expect(videoIPathConnectivity(row).label).toBe('Not applicable');
+		expect(matchesFilter(row, 'attention')).toBe(false);
+		expect(matchesFilter({ ...row, communication: 'check-failed' }, 'attention')).toBe(true);
 	});
 });
 

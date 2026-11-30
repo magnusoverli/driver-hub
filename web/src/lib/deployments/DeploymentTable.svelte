@@ -141,9 +141,8 @@
 				</td>
 				<td>
 					<div class="driver">
-						<span class="driver-line mono">
-							{row.driverId} <span class="version">{row.version}</span>
-						</span>
+						<span class="mono">{row.driverId}</span>
+						<span class="version mono">{row.version}</span>
 						{#if update}
 							<Badge tone={update.retained ? 'accent' : 'neutral'}>
 								{update.retained
@@ -283,11 +282,6 @@
 		gap: 2px;
 	}
 
-	/* Identifiers read as a unit; the table scrolls rather than breaking them at hyphens. */
-	.driver-line {
-		white-space: nowrap;
-	}
-
 	.name {
 		color: var(--text);
 		font-weight: var(--weight-semibold);
@@ -327,6 +321,8 @@
 
 	.version {
 		color: var(--text-2);
+		max-width: 28ch;
+		overflow-wrap: anywhere;
 	}
 
 	.uptime {
@@ -347,6 +343,10 @@
 	tbody tr[data-node-id] > td {
 		padding-right: var(--space-3);
 		padding-left: var(--space-3);
+	}
+
+	thead tr > th[scope] {
+		white-space: normal;
 	}
 
 	.select {

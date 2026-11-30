@@ -247,14 +247,6 @@ export function deviceIssue(row: DeploymentSummary) {
 			rank: 0
 		};
 	}
-	const unplaced = row.approval === 'verified' && row.approvalEvidence.device?.syncSeverity === 2;
-	if (run === 'running' && (row.approval === 'not-added' || unplaced))
-		return {
-			source: 'VideoIPath',
-			reason: unplaced ? m.integration_unpositioned() : integrationStage(row),
-			at: row.approvalEvidence.observedAt,
-			rank: 1
-		};
 	if (
 		row.approval === 'verified' &&
 		[0, 3].includes(row.approvalEvidence.device?.syncSeverity ?? -1)

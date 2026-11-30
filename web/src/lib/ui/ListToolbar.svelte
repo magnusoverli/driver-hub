@@ -65,8 +65,6 @@
 		max-width: 22rem;
 	}
 
-	.filters[data-alert='attention'] :global(.filter-tab[data-value='attention']),
-	.filters[data-alert='attention'] :global(.filter-tab[data-value='attention'] .filter-count),
 	.filters[data-alert='problems'] :global(.filter-tab[data-value='problems']),
 	.filters[data-alert='problems'] :global(.filter-tab[data-value='problems'] .filter-count) {
 		color: var(--fail);

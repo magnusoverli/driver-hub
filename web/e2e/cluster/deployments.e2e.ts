@@ -84,11 +84,13 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 test('VideoIPath placement stays separate from connectivity and the combined check', async ({
 	page
 }) => {
+	await page.setViewportSize({ width: 1920, height: 900 });
 	await page.route('**/api/v1/deployments', async (route) => {
 		const response = await route.fetch();
 		const body = (await response.json()) as ResponseBody<'/deployments', 'get'>;
 		const meter = body.deployments.find((row) => row.nodeId === studio.nodeId);
 		if (!meter) throw new Error('Expected the seeded Studio 3 meter');
+		meter.version = '0.0.0-local.b30158b3-a549-4700-b109-c331758ab984';
 		meter.approval = 'verified';
 		meter.approvalEvidence = {
 			reason: 'inventory_match',
@@ -108,6 +110,16 @@ test('VideoIPath placement stays separate from connectivity and the combined che
 	await expect(meter.locator('[data-column="inventory"]')).toHaveText('In topology');
 	await expect(meter.locator('[data-column="vip-connectivity"]')).toHaveText('Unreachable');
 	await expect(meter.locator('[data-column="control"]')).toHaveText('Passing');
+	const table = page.getByRole('table', { name: 'Devices' });
+	expect(
+		await table.evaluate((element) => {
+			const container = element.parentElement!;
+			return (
+				container.scrollWidth <= container.clientWidth + 1 &&
+				window.innerWidth - container.getBoundingClientRect().right < 48
+			);
+		})
+	).toBe(true);
 });
 
 test('Dashboard state counts open the same devices and attention links to the reported cause', async ({

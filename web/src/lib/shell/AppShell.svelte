@@ -114,7 +114,7 @@
 		<div class="side">
 			<SideNav items={navigation} routeId={page.route.id} counts={{ drivers: running }} />
 		</div>
-		<main id="main" tabindex="-1">
+		<main id="main" tabindex="-1" class:wide={page.route.id === '/(app)/devices'}>
 			{@render children()}
 		</main>
 	</div>
@@ -171,6 +171,10 @@
 
 	main:focus {
 		outline: none;
+	}
+
+	main.wide {
+		max-width: none;
 	}
 
 	@media (max-width: 56rem) {

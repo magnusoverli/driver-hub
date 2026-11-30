@@ -932,7 +932,6 @@
 	"integration_sync_issue": "Topology sync issue",
 	"integration_no_driver": "No driver",
 	"integration_in_topology": "In topology",
-	"integration_unpositioned": "Integrated · Not in topology",
 	"integration_out_of_sync": "Out of sync",
 	"integration_placement_unknown": "Integrated · Placement unknown",
 	"integration_reachable": "Reachable",
