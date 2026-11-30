@@ -95,6 +95,8 @@ test('isolated Nomad server persists a staged job and rejects stale writes', {
     assert.ok(active, 'Nomad keyring did not become ready');
     const nomad = new Nomad(address, null);
     assert.deepEqual(await nomad.connection(), { state: 'connected', namespace: 'default' });
+    // The Dashboard lists Hub allocations even on a cluster with no clients.
+    assert.deepEqual(await nomad.hubAllocations(), []);
     const job = createJob({
       spec: { nodeId: randomUUID(), driverId: 'probe', version: '1.0.0', settings: {} },
       release: { record: { image: { platforms: ['linux/amd64'] } }, configuration: { inputs: [], controlHealth: { port: 8080, path: '/control' } } },

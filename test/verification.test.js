@@ -26,7 +26,8 @@ function stubNomad(state) {
       return Response.json(state.nodes ?? []);
     }
     if (url.pathname === '/v1/allocations') {
-      assert.equal(url.searchParams.get('prefix'), 'driverhub-');
+      assert.equal(url.searchParams.has('prefix'), false);
+      assert.equal(url.searchParams.get('filter'), 'JobID matches "^driverhub-"');
       return Response.json(state.hubAllocations ?? []);
     }
     return new Response('not found', { status: 404 });
