@@ -79,22 +79,23 @@ function nomadItem({ nomad, nomadError, clients, clientsError }: ReadinessInput)
 	}
 	switch (nomad?.state) {
 		case 'connected': {
-			const target = clients?.clients.filter((client) => client.inDatacenters);
-			const usable = target?.filter(
+			const connected = m.readiness_nomad_connected({ namespace: nomad.namespace });
+			if (clientsError || clients?.reason) {
+				const reason =
+					!clientsError && clients?.reason === 'access_denied'
+						? m.nomad_clients_no_access()
+						: m.readiness_clients_unknown();
+				return { ...base, state: 'unverified', detail: `${connected} · ${reason}` };
+			}
+			if (!clients) return { ...base, state: 'unverified', detail: connected };
+			const target = clients.clients.filter((client) => client.inDatacenters);
+			const usable = target.filter(
 				(client) => client.status === 'ready' && client.eligible && !client.draining
 			);
-			const canRead = !clientsError && !clients?.reason && target && usable;
-			const capacity = canRead
-				? m.nomad_clients_ready({ ready: usable.length, total: target.length })
-				: clientsError || clients?.reason
-					? m.readiness_clients_unknown()
-					: '';
 			return {
 				...base,
-				state: !canRead ? 'unverified' : usable.length ? 'ready' : 'attention',
-				detail: [m.readiness_nomad_connected({ namespace: nomad.namespace }), capacity]
-					.filter(Boolean)
-					.join(' · ')
+				state: usable.length ? 'ready' : 'attention',
+				detail: `${connected} · ${m.nomad_clients_ready({ ready: usable.length, total: target.length })}`
 			};
 		}
 		case 'no_leader':

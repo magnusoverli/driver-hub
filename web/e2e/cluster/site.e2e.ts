@@ -135,7 +135,13 @@ test('per-device tokens are added to a pool, and assignments show which device h
 test('the Nomad page lists the clients with their state, Hub drivers and image service', async ({
 	page
 }) => {
-	await signIn(page, ADMIN, '/environment/nomad');
+	await signIn(page, ADMIN, '/');
+	const environment = page.getByRole('region', { name: 'Environment' });
+	const nomad = environment
+		.getByRole('listitem')
+		.filter({ has: page.getByText('Nomad', { exact: true }) });
+	await expect(nomad).toContainText('3 of 3 usable');
+	await nomad.getByRole('link', { name: 'View' }).click();
 	await expect(page.getByRole('list', { name: 'Status' })).toContainText('3 of 3 usable');
 	await page.getByRole('tab', { name: /Clients/ }).click();
 	await expect(page).toHaveURL('/environment/nomad?tab=clients');

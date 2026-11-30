@@ -99,6 +99,16 @@ describe('site readiness', () => {
 		expect(nomad.detail).toContain('Nomad request failed');
 	});
 
+	it('explains denied node access without treating an allocation request error as a permission problem', () => {
+		const clients = { clients: [], reason: 'access_denied' as const };
+		const [denied] = siteReadiness(input({ clients }));
+		expect(denied.detail).toContain('node read access');
+		const [failed] = siteReadiness(
+			input({ clients, clientsError: new Error('upstream unavailable') })
+		);
+		expect(failed.detail).toContain('Usable client count unavailable');
+	});
+
 	it('links every item to the settings page where it is changed', () => {
 		const items = siteReadiness(input({ nomad: undefined }));
 		expect(items.map((item) => item.settingsRoute)).toEqual([

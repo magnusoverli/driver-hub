@@ -305,11 +305,15 @@ async function handle(nomad, request, response) {
 			}))
 		);
 	}
-	// Allocation stubs across the namespace, filtered by job ID prefix as Nomad does.
+	// Hub requests allocation stubs for its jobs. Nomad's prefix parameter is for allocation UUIDs.
 	if (path === '/v1/allocations' && method === 'GET') {
-		const prefix = url.searchParams.get('prefix') ?? '';
+		if (
+			url.searchParams.has('prefix') ||
+			url.searchParams.get('filter') !== 'JobID matches "^driverhub-"'
+		)
+			return send(response, 400, 'Expected the Hub job ID filter');
 		const stubs = [...nomad.jobs.keys()]
-			.filter((id) => id.startsWith(prefix))
+			.filter((id) => id.startsWith('driverhub-'))
 			.flatMap((id) =>
 				nomad.allocations(id).map(({ ID, NodeName, DesiredStatus, ClientStatus, JobVersion }) => ({
 					ID,

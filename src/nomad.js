@@ -81,7 +81,11 @@ export class Nomad {
   // The cluster's clients. Needs node read access, which a namespace-only token may not have.
   nodes() { return this.collection('nodes'); }
   // Every allocation of Hub's jobs in the namespace, as stubs: where each runs and its status.
-  hubAllocations() { return this.collection('allocations?prefix=driverhub-'); }
+  hubAllocations() {
+    // Nomad's prefix parameter matches allocation UUIDs. Hub's prefix belongs to the job ID.
+    const query = new URLSearchParams({ filter: 'JobID matches "^driverhub-"', task_states: 'false' });
+    return this.collection(`allocations?${query}`);
+  }
   evaluations(id) { return this.collection(`job/${id}/evaluations`); }
   versions(id) { return this.call(`job/${id}/versions?diffs=false`); }
   checks(id) { return this.call(`client/allocation/${encodeURIComponent(id)}/checks`, { allowMissing: true }); }
