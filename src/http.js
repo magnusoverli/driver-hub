@@ -381,7 +381,7 @@ async function route(request, catalog, store, services, access, coordinator) {
   if (request.method !== method) throw new RequestError(405, `Expected ${method}`);
   const input = action ? await readSettings(request) : null;
   const source = collection === 'retained' ? store : catalog;
-  const release = await source.load(driverId, version);
+  const release = await source.load(driverId, version, { resolveSoftwareVersion: !action });
   if (!release) throw new RequestError(404, 'Unknown driver release');
   if (action === 'deploy-form') return deployForm(release.configuration, input,
     input.inheritSite === false ? null : await withSiteTrust(deployments?.profile));

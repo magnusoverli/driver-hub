@@ -13,7 +13,7 @@ export function precedenceVersion({ version, softwareVersion }: ReleaseVersion) 
 
 export function releaseVersionLabel(
 	{ version, softwareVersion }: ReleaseVersion,
-	peers: readonly { version: string }[]
+	peers: readonly { version: string }[] = []
 ) {
 	if (!softwareVersion || !isBuild(version)) return version;
 	let end = buildPrefix.length + 8;
@@ -28,4 +28,14 @@ export function releaseVersionLabel(
 		version: softwareVersion,
 		build: version.slice(buildPrefix.length, end)
 	});
+}
+
+type DriverRelease = ReleaseVersion & { driverId: string };
+
+/** Resolve a stored identity for display without changing its selection or deployment value. */
+export function retainedVersionLabel(release: DriverRelease, retained: readonly DriverRelease[]) {
+	if (!isBuild(release.version)) return release.version;
+	const peers = retained.filter((other) => other.driverId === release.driverId);
+	const match = peers.find((other) => other.version === release.version);
+	return releaseVersionLabel(release.softwareVersion ? release : (match ?? release), peers);
 }

@@ -13,7 +13,8 @@
 	import { releaseQuery, type Identity } from './queries';
 
 	/** What a driver needs and offers, from the version a new device would use. */
-	let { release, downloaded }: { release: Identity; downloaded: boolean } = $props();
+	let { release, downloaded, label }: { release: Identity; downloaded: boolean; label: string } =
+		$props();
 
 	const api = getApi();
 	const detail = createQuery(() =>
@@ -37,7 +38,7 @@
 	);
 </script>
 
-<DetailSection title={m.driver_overview_description({ version: release.version })}>
+<DetailSection title={m.driver_overview_description({ version: label })}>
 	{#if detail.error}
 		<p class="muted">{errorMessage(detail.error)}</p>
 	{:else if !detail.data || !declaration}

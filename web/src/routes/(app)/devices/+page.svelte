@@ -229,6 +229,7 @@
 		{/if}
 		{#if visible.length}
 			<DeploymentTable
+				releases={retained.data ?? []}
 				rows={visible}
 				updates={hints}
 				bind:selected
@@ -245,6 +246,7 @@
 		{/if}
 	</Card>
 	<BulkActionDialog
+		releases={retained.data ?? []}
 		bind:open={bulkOpen}
 		action={bulkAction}
 		rows={bulkRows}

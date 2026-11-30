@@ -29,7 +29,7 @@ test('async requests persist results, deduplicate concurrent retries and reject 
   const builds = { async create() {
     calls++;
     await ready;
-    return { record: { driverId: 'meter', version: '1.0.0', image: { digest: 'sha256:test' } } };
+    return { record: { driverId: 'meter', version: '0.0.0-local.36f3c48c', softwareVersion: '0.0.4', image: { digest: 'sha256:test' } } };
   } };
   const { base, root } = await fixture(t, { builds });
   const id = randomUUID();
@@ -53,7 +53,8 @@ test('async requests persist results, deduplicate concurrent retries and reject 
     await delay(5);
   }
   assert.equal(current.state, 'succeeded');
-  assert.equal(current.release.version, '1.0.0');
+  assert.equal(current.release.version, '0.0.0-local.36f3c48c');
+  assert.equal(current.release.softwareVersion, '0.0.4');
   assert.deepEqual(await new Operations(root).get(id), current);
   assert.deepEqual((await (await fetch(`${base}/operations`)).json()).operations, [current]);
   assert.equal((await (await send({ driverId: 'meter' })).json()).state, 'succeeded');

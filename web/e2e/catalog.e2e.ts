@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { ResponseBody } from '#lib/api/types.js';
 import { ADMIN, SERVICE_TOKEN } from './environment.mjs';
 import { createAccount, signIn } from './support';
 import { ociArchive } from './cluster/seed.mjs';
@@ -109,6 +110,69 @@ test('a viewer can browse releases but cannot download or build them', async ({
 	await expect(page.getByRole('button', { name: 'Add custom driver' })).toHaveCount(0);
 	await page.getByRole('link', { name: release.driverId }).click();
 	await expect(page.getByRole('button', { name: /^Download/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Add version' })).toHaveCount(0);
+});
+
+test('a driver page imports and builds new versions with its driver ID locked', async ({
+	page
+}) => {
+	const driverId = 'versioned-probe';
+	await page.route('**/api/v1/releases?*', (route) =>
+		route.fulfill({
+			json: { releases: [{ driverId, version: '1.0.0', prerelease: false }] }
+		})
+	);
+	await signIn(page, ADMIN, `/drivers/${driverId}`);
+	const menu = page.getByRole('button', { name: 'Add version' });
+	const dialog = page.getByRole('dialog');
+	const id = dialog.getByLabel('Driver ID', { exact: true });
+	await menu.click();
+	await expect(page.getByRole('menuitem', { name: /Build from source/ })).toBeDisabled();
+	await page.getByRole('menuitem', { name: 'Import local image' }).click();
+	await expect(id).toHaveValue(driverId);
+	await expect(id).not.toBeEditable();
+	await dialog.getByLabel('Version', { exact: true }).fill('1.1.0');
+	await dialog.getByLabel('Image archive', { exact: true }).setInputFiles({
+		name: 'probe.tar.gz',
+		mimeType: 'application/gzip',
+		buffer: ociArchive(driverId).bytes
+	});
+	await dialog.getByRole('button', { name: 'Import image', exact: true }).click();
+	await expect(dialog).toBeHidden();
+	await page.getByRole('tab', { name: /Versions/ }).click();
+	await expect(page.getByRole('link', { name: '1.1.0', exact: true })).toHaveAttribute(
+		'href',
+		`/drivers/${driverId}/1.1.0`
+	);
+
+	await page.route('**/api/v1/capabilities', async (route) => {
+		const response = await route.fetch();
+		const capabilities = (await response.json()) as ResponseBody<'/capabilities', 'get'>;
+		await route.fulfill({
+			json: { ...capabilities, buildsEnabled: true, asyncAcquisition: false }
+		});
+	});
+	await page.route('**/api/v1/builds', async (route) => {
+		await route.fulfill({
+			json: { record: { driverId, version: '0.0.0-local.36f3c48c', softwareVersion: '0.0.4' } }
+		});
+	});
+	await page.reload();
+	await menu.click();
+	await page.getByRole('menuitem', { name: /Build from source/ }).click();
+	await expect(id).toHaveValue(driverId);
+	await expect(id).not.toBeEditable();
+	await dialog.getByLabel('Driver source ZIP').setInputFiles({
+		name: 'probe.zip',
+		mimeType: 'application/zip',
+		buffer: Buffer.from('mock archive')
+	});
+	const submitted = page.waitForRequest('**/api/v1/builds');
+	await dialog.getByRole('button', { name: 'Build driver' }).click();
+	expect((await submitted).postDataJSON()).toMatchObject({ driverId });
+	await expect(
+		page.getByText(`${driverId} 0.0.4 (build 36f3c48c) is built and ready to set up.`)
+	).toBeVisible();
 });
 
 test('an admin imports a local OCI archive without a cluster and sees the verified release', async ({

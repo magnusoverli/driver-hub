@@ -10,7 +10,7 @@
 		description?: string;
 		/** A blocking dialog cannot be dismissed with Escape, the backdrop or a close button. */
 		dismissible?: boolean;
-		width?: 'sm' | 'md' | 'lg';
+		width?: 'sm' | 'md' | 'lg' | 'fit';
 		footer?: Snippet;
 		children?: Snippet;
 		onOpenAutoFocus?: (event: Event) => void;
@@ -88,6 +88,11 @@
 
 	:global(.dialog-lg) {
 		max-width: 40rem;
+	}
+
+	:global(.dialog-fit) {
+		width: max-content;
+		max-width: min(60rem, calc(100vw - 2 * var(--space-4)));
 	}
 
 	.dialog-header {

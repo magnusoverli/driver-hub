@@ -15,6 +15,7 @@
 	import Table from '#lib/ui/Table.svelte';
 	import type { BulkAction } from './bulk';
 	import type { DeploymentSummary } from './queries';
+	import { retainedVersionLabel, type ReleaseVersion } from '#lib/catalog/versions.js';
 	import { checkTone, runTone } from './states';
 	import {
 		checkState,
@@ -33,6 +34,7 @@
 
 	type Props = {
 		rows: DeploymentSummary[];
+		releases: (ReleaseVersion & { driverId: string })[];
 		updates: ReadonlyMap<string, UpdateHint>;
 		/** Node IDs of the selected rows; selection is offered only with `onAction`. */
 		selected?: string[];
@@ -46,6 +48,7 @@
 
 	let {
 		rows,
+		releases,
 		updates,
 		selected = $bindable([]),
 		onAction,
@@ -142,7 +145,9 @@
 				<td>
 					<div class="driver">
 						<span class="mono">{row.driverId}</span>
-						<span class="version mono">{row.version}</span>
+						<span class="version mono" title={row.version}>
+							{retainedVersionLabel(row, releases)}
+						</span>
 						{#if update}
 							<Badge tone={update.retained ? 'accent' : 'neutral'}>
 								{update.retained

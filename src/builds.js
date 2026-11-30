@@ -95,7 +95,12 @@ export class Builds {
           archive: 'image.oci.tar.gz', archiveSha256: digest.digest('hex') }
       }));
       const record = readRecord(manifestBytes, identity);
-      return await this.store.save({ detail: { record, configuration }, manifestBytes, configBytes }, createReadStream(archive));
+      const saved = await this.store.save({ detail: { record, configuration }, manifestBytes, configBytes }, createReadStream(archive));
+      if (!saved.record.softwareVersion) {
+        const label = await this.store.buildSoftwareVersion(saved.record);
+        if (label) return { ...saved, record: { ...saved.record, softwareVersion: label } };
+      }
+      return saved;
     } finally {
       this.busy = false;
       if (workspace) await rm(workspace, { recursive: true, force: true });

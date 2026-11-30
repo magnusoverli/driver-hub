@@ -109,7 +109,13 @@ describe('run, check and inventory states', () => {
 			approval: 'verified',
 			approvalEvidence: {
 				reason: 'inventory_match',
-				device: { id: 'device3', syncSeverity: 3, reachable: false, stateName: 'Enabled' }
+				device: {
+					id: 'device3',
+					inTopology: true,
+					syncSeverity: 3,
+					reachable: false,
+					stateName: 'Enabled'
+				}
 			}
 		};
 		expect(integrationStage(row)).toBe('In topology');
@@ -121,9 +127,11 @@ describe('run, check and inventory states', () => {
 		expect(integrationStage(row)).toBe('Integrated');
 		expect(deviceIssue(row)).toBeNull();
 		expect(videoIPathConnectivity(row).label).toBe('Unknown');
-		row.approvalEvidence.device = { id: 'device3', reachable: true };
-		expect(integrationStage(row)).toBe('Integrated · Placement unknown');
-		expect(videoIPathConnectivity(row).label).toBe('Reachable');
+		row.approvalEvidence.device = { id: 'device3', syncSeverity: 1, reachable: true };
+		expect(integrationStage(row)).toBe('Integrated');
+		expect(videoIPathConnectivity(row).label).toBe('OK');
+		row.approvalEvidence.device.inTopology = false;
+		expect(integrationStage(row)).toBe('Integrated');
 		row.approvalEvidence.device.inTopology = true;
 		expect(integrationStage(row)).toBe('In topology');
 		row.approval = 'unknown';
@@ -131,7 +139,7 @@ describe('run, check and inventory states', () => {
 		expect(videoIPathConnectivity(row).label).toBe('Unknown');
 		row.approval = 'not-added';
 		expect(integrationStage(row)).toBe('Not added');
-		expect(videoIPathConnectivity(row).label).toBe('Not applicable');
+		expect(videoIPathConnectivity(row)).toEqual({ label: 'Not added', tone: 'muted' });
 		expect(matchesFilter(row, 'attention')).toBe(false);
 		expect(matchesFilter({ ...row, communication: 'check-failed' }, 'attention')).toBe(true);
 	});

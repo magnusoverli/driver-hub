@@ -102,7 +102,8 @@ export class Operations {
     try {
       const { record: release } = await run();
       record.state = 'succeeded';
-      record.release = { driverId: release.driverId, version: release.version, digest: release.image.digest };
+      record.release = { driverId: release.driverId, version: release.version, digest: release.image.digest,
+        ...(release.softwareVersion && { softwareVersion: release.softwareVersion }) };
     } catch (error) {
       record.state = 'failed';
       record.failure = publicError(error);

@@ -48,7 +48,7 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	await expect(cell(/Studio 3 meter/, 'state')).toHaveText('Running');
 	await expect(cell(/Studio 3 meter/, 'control')).toHaveText('Passing');
 	await expect(cell(/Studio 3 meter/, 'device-connection')).toHaveText(
-		'Not supported by this release'
+		'Not supported by this driver'
 	);
 	await expect(
 		page.getByRole('columnheader', { name: /^VideoIPath (status|connectivity)$/ })
@@ -95,7 +95,13 @@ test('VideoIPath placement stays separate from connectivity and the combined che
 		meter.approvalEvidence = {
 			reason: 'inventory_match',
 			observedAt: new Date().toISOString(),
-			device: { id: 'device3', syncSeverity: 3, reachable: false, stateName: 'normal' }
+			device: {
+				id: 'device3',
+				inTopology: true,
+				syncSeverity: 3,
+				reachable: false,
+				stateName: 'normal'
+			}
 		};
 		await route.fulfill({ response, json: body });
 	});
@@ -120,6 +126,36 @@ test('VideoIPath placement stays separate from connectivity and the combined che
 			);
 		})
 	).toBe(true);
+});
+
+test('stop confirmation fits the full version and result without a horizontal scroll', async ({
+	page
+}) => {
+	const version = '0.0.0-local.5a02ad22-355d-47fb-bcee-45731be2e9f5';
+	await page.route('**/api/v1/deployments', async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as ResponseBody<'/deployments', 'get'>;
+		const meter = body.deployments.find((row) => row.nodeId === studio.nodeId)!;
+		meter.version = version;
+		await route.fulfill({ response, json: body });
+	});
+	await signIn(page, ADMIN, '/devices');
+	await page.getByRole('button', { name: 'Actions for Studio 3 meter' }).click();
+	await page.getByRole('menuitem', { name: 'Stop', exact: true }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByText(version)).toBeVisible();
+	for (const width of [1230, 390]) {
+		await page.setViewportSize({ width, height: 663 });
+		await expect(dialog.getByRole('button', { name: 'Stop (1)' })).toBeInViewport();
+		expect(
+			await dialog.evaluate((el) =>
+				[el, ...el.querySelectorAll('.dialog-body,.table-scroll')].every(
+					(part) =>
+						part.scrollWidth <= part.clientWidth + 1 && part.scrollHeight <= part.clientHeight + 1
+				)
+			)
+		).toBe(true);
+	}
 });
 
 test('Dashboard state counts open the same devices and attention links to the reported cause', async ({

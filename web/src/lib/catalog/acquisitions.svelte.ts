@@ -9,6 +9,7 @@ import {
 } from '#lib/operations/operations.js';
 import { m } from '#lib/paraglide/messages.js';
 import { acquire } from './acquire';
+import { releaseVersionLabel } from './versions';
 import { catalogKeys, type BuildInput, type Identity } from './queries';
 
 type Options = {
@@ -64,7 +65,8 @@ export class Acquisitions {
 				this.#started = result.operation;
 				await client.invalidateQueries({ queryKey: operationKeys.all });
 			} else {
-				const { driverId: driver, version } = result.release.record;
+				const { driverId: driver } = result.release.record;
+				const version = releaseVersionLabel(result.release.record);
 				this.notice =
 					'sourceZip' in input
 						? m.catalog_build_done({ driver, version })

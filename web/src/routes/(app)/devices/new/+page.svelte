@@ -570,7 +570,12 @@
 			<div class="stack">
 				<Facts>
 					<dt>{m.stage_review_release()}</dt>
-					<dd>{releaseName} · <span class="mono">{version}</span></dd>
+					<dd>
+						{releaseName} ·
+						<span class="mono">
+							{versionOptions.find((option) => option.value === version)?.label ?? version}
+						</span>
+					</dd>
 					<dt>{m.facts_node_id()}</dt>
 					<dd><code>{review.nodeId}</code></dd>
 					<dt>{m.stage_review_connection()}</dt>

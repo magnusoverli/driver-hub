@@ -9,10 +9,11 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import { releaseUses, removeRelease, type Identity, type ReleaseUse } from './queries';
+	import { releaseVersionLabel, type ReleaseVersion } from './versions';
 
 	type Props = {
 		open: boolean;
-		release: Identity & { displayName?: string; origin?: string };
+		release: Identity & ReleaseVersion & { displayName?: string; origin?: string };
 		onRemoved: () => void;
 	};
 
@@ -57,7 +58,7 @@
 	bind:open
 	title={m.release_remove_title({
 		name: release.displayName ?? release.driverId,
-		version: release.version
+		version: releaseVersionLabel(release)
 	})}
 	confirmLabel={m.release_remove_confirm()}
 	phrase={customer ? release.version : undefined}

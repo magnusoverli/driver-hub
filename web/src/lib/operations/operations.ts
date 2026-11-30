@@ -3,6 +3,7 @@ import { unwrap, type ApiClient } from '#lib/api/client.js';
 import type { Schema } from '#lib/api/types.js';
 import { m } from '#lib/paraglide/messages.js';
 import type { Tone } from '#lib/ui/Badge.svelte';
+import { releaseVersionLabel } from '#lib/catalog/versions.js';
 
 export type Operation = Schema<'Operation'>;
 export type OperationState = Operation['state'];
@@ -88,7 +89,9 @@ export type OperationOutcome = { tone: 'info' | 'warn' | 'fail'; title: string; 
 /** What the catalog tells the operator about a download or build they started there. */
 export function operationOutcome(operation: Operation): OperationOutcome {
 	const driver = operation.release?.driverId ?? operation.target?.driverId ?? m.operation_unknown();
-	const version = operation.release?.version ?? operation.target?.version ?? '';
+	const version = operation.release
+		? releaseVersionLabel(operation.release)
+		: (operation.target?.version ?? '');
 	const build = operation.kind === 'build';
 	switch (operation.state) {
 		case 'running':

@@ -8,14 +8,19 @@
 	import type { BuildInput } from './queries';
 	import { driverIdProblem, parseDeclaration } from './validation';
 
-	let { busy, submit }: { busy: boolean; submit: (input: BuildInput) => Promise<void> } = $props();
+	let {
+		busy,
+		fixedDriverId,
+		submit
+	}: { busy: boolean; fixedDriverId?: string; submit: (input: BuildInput) => Promise<void> } =
+		$props();
 
 	const PLATFORMS = [
 		{ value: 'linux/amd64', label: 'linux/amd64' },
 		{ value: 'linux/arm64', label: 'linux/arm64' }
 	] as const;
 
-	let driverId = $state('');
+	let driverId = $derived(fixedDriverId ?? '');
 	let files = $state<FileList>();
 	let readError = $state(false);
 	let reading = $state(false);
@@ -26,7 +31,7 @@
 	const driverError = $derived(attempted ? driverIdProblem(driverId) : null);
 	const declarationError = $derived(attempted ? parseDeclaration(declaration).problem : null);
 
-	async function build(event: SubmitEvent) {
+	function build(event: SubmitEvent) {
 		event.preventDefault();
 		attempted = true;
 		const file = files?.[0];
@@ -49,9 +54,13 @@
 		};
 		reader.onload = async () => {
 			try {
+				if (typeof reader.result !== 'string') {
+					readError = true;
+					return;
+				}
 				await submit({
 					driverId: driverId.trim(),
-					sourceZip: String(reader.result).split(',')[1],
+					sourceZip: reader.result.split(',')[1],
 					platform,
 					...(parsed.declaration && { configuration: parsed.declaration })
 				});
@@ -72,6 +81,7 @@
 		<TextField
 			label={m.catalog_driver()}
 			bind:value={driverId}
+			readonly={fixedDriverId !== undefined}
 			placeholder="exampleco-meter"
 			autocomplete="off"
 			spellcheck={false}

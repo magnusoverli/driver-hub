@@ -53,7 +53,7 @@ export class ReleaseStore {
     return records;
   }
 
-  buildSoftwareVersion(record, path) {
+  buildSoftwareVersion(record, path = directory(this.root, record.driverId, record.version)) {
     if (record.origin === 'customer' && record.version.startsWith('0.0.0-local.')) {
       return softwareVersion(record.softwareVersion) ?? this.imageVersion(path, record.image);
     }

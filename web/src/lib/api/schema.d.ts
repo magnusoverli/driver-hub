@@ -1166,6 +1166,7 @@ export interface components {
                 driverId: string;
                 version: string;
                 digest: string;
+                softwareVersion?: string;
             };
             failure?: components["schemas"]["Error"] & {
                 status: number;

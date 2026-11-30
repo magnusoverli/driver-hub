@@ -22,12 +22,13 @@
 
 	let {
 		open = $bindable(),
+		fixedDriverId,
 		onImported
-	}: { open: boolean; onImported: (release: Identity) => void } = $props();
+	}: { open: boolean; fixedDriverId?: string; onImported: (release: Identity) => void } = $props();
 
 	const api = getApi();
 	const formId = $props.id();
-	let driverId = $state('');
+	let driverId = $derived(fixedDriverId ?? '');
 	let version = $state('');
 	let displayName = $state('');
 	let commit = $state('');
@@ -126,6 +127,7 @@
 					autocomplete="off"
 					spellcheck={false}
 					bind:value={driverId}
+					readonly={fixedDriverId !== undefined}
 					error={driverError}
 				/>
 				<TextField

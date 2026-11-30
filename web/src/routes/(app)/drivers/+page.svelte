@@ -1,26 +1,26 @@
 <script lang="ts">
 	import { DropdownMenu } from 'bits-ui';
-	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Download from '@lucide/svelte/icons/download';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Plus from '@lucide/svelte/icons/plus';
-	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import Upload from '@lucide/svelte/icons/upload';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { resolve } from '$app/paths';
 	import { getApi } from '#lib/api/context.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import { Acquisitions } from '#lib/catalog/acquisitions.svelte.js';
-	import BuildDialog from '#lib/catalog/BuildDialog.svelte';
-	import { catalogDrivers, matchesDriver, setupPath, type Driver } from '#lib/catalog/drivers.js';
-	import ImportDialog from '#lib/catalog/ImportDialog.svelte';
+	import AddVersionMenu from '#lib/catalog/AddVersionMenu.svelte';
+	import {
+		catalogDrivers,
+		matchesDriver,
+		setupPath,
+		versionLabel,
+		type Driver
+	} from '#lib/catalog/drivers.js';
 	import {
 		catalogKeys,
 		publishedQuery,
 		retainedQuery,
-		type BuildInput,
-		type Identity,
 		type RetainedRelease
 	} from '#lib/catalog/queries.js';
 	import { deploymentsQuery } from '#lib/deployments/queries.js';
@@ -51,8 +51,6 @@
 	let prerelease = $state(false);
 	let search = $state('');
 	let filter = $state<Filter>('all');
-	let importOpen = $state(false);
-	let buildOpen = $state(false);
 
 	const caps = createQuery(() => capabilitiesQuery(api));
 	const clusterReady = $derived(caps.data?.nomadConfigured === true);
@@ -120,54 +118,21 @@
 
 	const setUp = (release: RetainedRelease) => setupPath(resolve('/(app)/devices/new'), release);
 
-	function imported({ driverId, version }: Identity) {
+	function imported() {
 		search = '';
 		filter = 'all';
-		acquisitions.tell(m.catalog_import_done({ driver: driverId, version }));
-		void client.invalidateQueries({ queryKey: catalogKeys.retained() });
 	}
 </script>
 
 <PageHeader title={m.nav_drivers()}>
 	{#snippet actions()}
 		{#if session.isAdmin}
-			<DropdownMenu.Root>
-				<DropdownMenu.Trigger>
-					{#snippet child({ props })}
-						<Button {...props} variant="primary" icon={Plus}>
-							{m.catalog_add_custom()}
-							<ChevronDown size={15} aria-hidden="true" />
-						</Button>
-					{/snippet}
-				</DropdownMenu.Trigger>
-				<DropdownMenu.Portal>
-					<DropdownMenu.Content class="menu-content" align="end" sideOffset={6}>
-						<DropdownMenu.Item
-							class="menu-item"
-							onSelect={() => {
-								acquisitions.clear();
-								importOpen = true;
-							}}
-						>
-							<Upload size={15} aria-hidden="true" />
-							{m.catalog_import()}
-						</DropdownMenu.Item>
-						<DropdownMenu.Item
-							class="menu-item"
-							disabled={!caps.data?.buildsEnabled}
-							onSelect={() => (buildOpen = true)}
-						>
-							<GitBranch size={15} aria-hidden="true" />
-							<span class="menu-text">
-								{m.catalog_build_menu()}
-								{#if !caps.data?.buildsEnabled}
-									<small>{m.catalog_build_off_short()}</small>
-								{/if}
-							</span>
-						</DropdownMenu.Item>
-					</DropdownMenu.Content>
-				</DropdownMenu.Portal>
-			</DropdownMenu.Root>
+			<AddVersionMenu
+				{acquisitions}
+				buildsEnabled={caps.data?.buildsEnabled === true}
+				{building}
+				onImported={imported}
+			/>
 		{/if}
 	{/snippet}
 </PageHeader>
@@ -258,7 +223,7 @@
 							{/if}
 						</td>
 						<td>
-							<span class="mono">{latest.version}</span>
+							<span class="mono">{versionLabel(latest, driver.versions)}</span>
 							{#if driver.versions.length > 1}
 								<small>{m.catalog_version_count({ count: driver.versions.length })}</small>
 							{/if}
@@ -275,7 +240,9 @@
 								{#if driver.custom}<Badge>{m.catalog_custom()}</Badge>{/if}
 							</span>
 							{#if ready && ready !== latest}
-								<small>{m.catalog_other_downloaded({ version: ready.version })}</small>
+								<small>
+									{m.catalog_other_downloaded({ version: versionLabel(ready, driver.versions) })}
+								</small>
 							{/if}
 						</td>
 						<td class="numeric">
@@ -336,7 +303,9 @@
 															<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
 															<a {...props} href={setUp(release)}>
 																<Plus size={15} aria-hidden="true" />
-																{m.catalog_stage_version({ version: ready.version })}
+																{m.catalog_stage_version({
+																	version: versionLabel(ready, driver.versions)
+																})}
 															</a>
 														{/snippet}
 													</DropdownMenu.Item>
@@ -361,17 +330,6 @@
 		</p>
 	{/if}
 </Card>
-
-{#if importOpen && session.isAdmin}
-	<ImportDialog bind:open={importOpen} onImported={imported} />
-{/if}
-{#if buildOpen && session.isAdmin}
-	<BuildDialog
-		bind:open={buildOpen}
-		busy={acquisitions.submitting || building}
-		submit={(input: BuildInput) => acquisitions.start(input)}
-	/>
-{/if}
 
 <style>
 	.empty,
@@ -427,14 +385,5 @@
 		justify-content: flex-end;
 		align-items: center;
 		gap: var(--space-2);
-	}
-
-	.menu-text {
-		display: flex;
-		flex-direction: column;
-	}
-
-	.menu-text small {
-		font-size: var(--text-xs);
 	}
 </style>

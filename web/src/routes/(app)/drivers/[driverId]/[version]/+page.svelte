@@ -11,6 +11,7 @@
 	import { isApiError } from '#lib/api/errors.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import { acquire } from '#lib/catalog/acquire.js';
+	import { releaseVersionLabel } from '#lib/catalog/versions.js';
 	import { catalogKeys, releaseQuery } from '#lib/catalog/queries.js';
 	import ReleaseInputs from '#lib/catalog/ReleaseInputs.svelte';
 	import RemoveReleaseDialog from '#lib/catalog/RemoveReleaseDialog.svelte';
@@ -60,6 +61,7 @@
 	}));
 	const release = $derived(retained.data ?? published.data);
 	const record = $derived(release?.record);
+	const label = $derived(releaseVersionLabel(record ?? identity));
 	const declaration = $derived(release?.configuration);
 	const clusterReady = $derived(capabilities.data?.nomadConfigured === true);
 	const deployments = createQuery(() => ({
@@ -105,7 +107,7 @@
 	async function removed() {
 		notices.leave('/(app)/drivers/[driverId]', {
 			tone: 'info',
-			title: m.release_removed({ driver: identity.driverId, version: identity.version })
+			title: m.release_removed({ driver: identity.driverId, version: label })
 		});
 		queryClient.removeQueries({ queryKey: catalogKeys.all });
 		await goto(resolve('/(app)/drivers/[driverId]', { driverId: identity.driverId }));
@@ -133,7 +135,7 @@
 	<PageHeader title={m.release_title()} />
 	<Card><Loading label={m.catalog_loading()} /></Card>
 {:else}
-	<PageHeader title={`${record.displayName} ${record.version}`}>
+	<PageHeader title={`${record.displayName} ${label}`}>
 		{#snippet meta()}
 			<span class="mono">{record.driverId}</span>
 			{#if retained.data}
@@ -211,7 +213,7 @@
 						</a>
 					</dd>
 					<dt>{m.facts_version()}</dt>
-					<dd><span class="mono">{record.version}</span></dd>
+					<dd><span class="mono" title={record.version}>{label}</span></dd>
 					<dt>{m.release_monitoring_title()}</dt>
 					<dd>
 						{#if declaration.controlHealth}
@@ -281,6 +283,7 @@
 			<Loading label={m.deployments_loading()} />
 		{:else if running.length}
 			<DeploymentTable
+				releases={[record]}
 				rows={running}
 				updates={new Map()}
 				showInventory={running.some(
@@ -293,11 +296,7 @@
 	{/snippet}
 
 	{#if session.isAdmin && retained.data}
-		<RemoveReleaseDialog
-			bind:open={removeOpen}
-			release={{ ...identity, displayName: record.displayName, origin: record.origin }}
-			onRemoved={removed}
-		/>
+		<RemoveReleaseDialog bind:open={removeOpen} release={record} onRemoved={removed} />
 	{/if}
 {/if}
 

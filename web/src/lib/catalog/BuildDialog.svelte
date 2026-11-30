@@ -7,11 +7,12 @@
 	type Props = {
 		open: boolean;
 		busy: boolean;
+		fixedDriverId?: string;
 		/** Starts the build; the catalog page reports its progress. */
 		submit: (input: BuildInput) => Promise<void>;
 	};
 
-	let { open = $bindable(), busy, submit }: Props = $props();
+	let { open = $bindable(), busy, fixedDriverId, submit }: Props = $props();
 
 	async function build(input: BuildInput) {
 		open = false;
@@ -20,5 +21,5 @@
 </script>
 
 <Dialog bind:open title={m.catalog_build_title()} description={m.catalog_build_hint()} width="lg">
-	<BuildForm {busy} submit={build} />
+	<BuildForm {busy} {fixedDriverId} submit={build} />
 </Dialog>

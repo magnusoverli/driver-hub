@@ -134,9 +134,11 @@ export function catalogDrivers({
 export function matchesDriver(driver: Driver, query: string): boolean {
 	const needle = query.trim().toLocaleLowerCase();
 	if (!needle) return true;
-	return [driver.name, driver.driverId, ...driver.versions.map((v) => v.version)].some((value) =>
-		value.toLocaleLowerCase().includes(needle)
-	);
+	return [
+		driver.name,
+		driver.driverId,
+		...driver.versions.flatMap((v) => [v.version, v.retained?.softwareVersion ?? ''])
+	].some((value) => value.toLocaleLowerCase().includes(needle));
 }
 
 /** The page that sets up a device with a downloaded release. */

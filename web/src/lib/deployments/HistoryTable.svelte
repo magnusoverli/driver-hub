@@ -5,9 +5,13 @@
 	import type { HistoryEntry } from './queries';
 	import { imageDigest, shortDigest } from './view';
 
-	type Props = { history: HistoryEntry[]; currentRevision: number };
+	type Props = {
+		history: HistoryEntry[];
+		currentRevision: number;
+		labelVersion: (version: string) => string;
+	};
 
-	let { history, currentRevision }: Props = $props();
+	let { history, currentRevision, labelVersion }: Props = $props();
 </script>
 
 <Table label={m.history_table_label()}>
@@ -31,7 +35,7 @@
 						{/if}
 					</span>
 				</td>
-				<td><span class="mono">{entry.version}</span></td>
+				<td><span class="mono" title={entry.version}>{labelVersion(entry.version)}</span></td>
 				<td>{entry.requested === 'running' ? m.requested_running() : m.requested_stopped()}</td>
 				<td><code title={entry.image}>{shortDigest(imageDigest(entry.image))}</code></td>
 				<td><span class="mono">{entry.revision}</span></td>

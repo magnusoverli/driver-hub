@@ -485,7 +485,7 @@
 						{reason.time ? formatTimestamp(reason.time) : ''}
 						{#if latest?.jobVersion !== undefined}
 							· {m.device_failure_job_version({
-								version: deployment.version,
+								version: labelVersion(deployment.version),
 								job: latest.jobVersion
 							})}
 						{/if}
@@ -749,7 +749,7 @@
 	{#snippet historyPanel()}
 		{#if issue}<p class="panel-note">{m.runtime_diagnostics_unavailable()}</p>
 		{:else if history.data?.length}
-			<HistoryTable history={history.data} currentRevision={deployment.revision} />
+			<HistoryTable history={history.data} currentRevision={deployment.revision} {labelVersion} />
 		{:else if history.error}
 			<p class="panel-note">{m.deployment_panel_error({ detail: history.error.message })}</p>
 		{:else if history.data}

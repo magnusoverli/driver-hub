@@ -12,6 +12,8 @@
 	import { bulkTargets, type BulkAction, type BulkTarget } from './bulk';
 	import { actionProblem, applyAction, previewAction } from './lifecycle';
 	import type { DeploymentSummary } from './queries';
+	import { retainedVersionLabel } from '#lib/catalog/versions.js';
+	import type { RetainedRelease } from '#lib/catalog/queries.js';
 	import { deviceName, type UpdateHint } from './view';
 
 	type Props = {
@@ -19,12 +21,13 @@
 		action: BulkAction;
 		/** The devices the operator selected; ineligible ones are listed but left alone. */
 		rows: DeploymentSummary[];
+		releases: RetainedRelease[];
 		updates: ReadonlyMap<string, UpdateHint>;
 		/** Called after changes were submitted, so the list can reload. */
 		onApplied: () => void;
 	};
 
-	let { open = $bindable(false), action, rows, updates, onApplied }: Props = $props();
+	let { open = $bindable(false), action, rows, updates, releases, onApplied }: Props = $props();
 
 	const api = getApi();
 
@@ -154,7 +157,7 @@
 		? singleTitles[action]({ name: deviceName(rows[0]) })
 		: titles[action]({ count: rows.length })}
 	description={action === 'update' ? m.bulk_description() : undefined}
-	width="lg"
+	width={action === 'stop' ? 'fit' : 'lg'}
 	dismissible={phase !== 'apply'}
 >
 	<div class="stack">
@@ -175,12 +178,15 @@
 						<td class="device">{deviceName(entry.row)}</td>
 						<td class="change mono">
 							{#if entry.version && entry.version !== entry.row.version}
-								{entry.row.version}
+								{retainedVersionLabel(entry.row, releases)}
 								<ArrowRight size={13} aria-hidden="true" />
 								<span class="visually-hidden">{m.preview_changes_to()}</span>
-								{entry.version}
+								{retainedVersionLabel(
+									{ driverId: entry.row.driverId, version: entry.version },
+									releases
+								)}
 							{:else}
-								{entry.row.version}
+								{retainedVersionLabel(entry.row, releases)}
 							{/if}
 						</td>
 						<td>
@@ -231,8 +237,11 @@
 		font-weight: var(--weight-semibold);
 	}
 
-	.change {
-		white-space: nowrap;
+	td,
+	th,
+	td :global(.indicator) {
+		overflow-wrap: anywhere;
+		white-space: normal;
 	}
 
 	.change :global(svg) {

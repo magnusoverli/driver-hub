@@ -6,6 +6,7 @@
 	import { page } from '$app/state';
 	import { getApi } from '#lib/api/context.js';
 	import { retainedQuery } from '#lib/catalog/queries.js';
+	import { retainedVersionLabel } from '#lib/catalog/versions.js';
 	import { unwrap } from '#lib/api/client.js';
 	import { deviceName } from '#lib/deployments/view.js';
 	import { operationsQuery } from '#lib/operations/operations.js';
@@ -70,13 +71,14 @@
 		(deployments.data ?? []).map((deployment) => ({
 			nodeId: deployment.nodeId,
 			name: deviceName(deployment),
-			detail: `${deployment.driverId} ${deployment.version}`
+			detail: `${deployment.driverId} ${retainedVersionLabel(deployment, retained.data ?? [])}`
 		}))
 	);
 	const releases = $derived(
 		(retained.data ?? []).map((release) => ({
 			driverId: release.driverId,
 			version: release.version,
+			label: retainedVersionLabel(release, retained.data ?? []),
 			name: release.displayName
 		}))
 	);

@@ -51,6 +51,18 @@ describe('operations', () => {
 		expect(
 			operationOutcome({
 				...build,
+				state: 'succeeded',
+				release: {
+					driverId: 'videohub',
+					version: '0.0.0-local.36f3c48c-8e5f-4386-ac08-1febeb88eefe',
+					softwareVersion: '0.0.4',
+					digest: `sha256:${'b'.repeat(64)}`
+				}
+			}).title
+		).toBe('videohub 0.0.4 (build 36f3c48c) is built and ready to set up.');
+		expect(
+			operationOutcome({
+				...build,
 				state: 'failed',
 				failure: { error: 'Buildx failed', code: 'build_failed', status: 422 }
 			})

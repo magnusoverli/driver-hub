@@ -9,7 +9,7 @@ const configuredDrivers = `${driverConfig}*%20where%20config.driver.name='spec23
 // Same field projection as the VideoIPath Inventory summary. Never request a device's complete config.
 const deviceStatus = 'status/devices/*/state,stateName,connectivity,alarms,config/desc/label/**';
 const inspectNodes = 'status/collector/inspect/nodeStatus/*/';
-const topologyDevices = "config/network/nGraphElements/*%20where%20type='baseDevice'/_id,type,isVirtual/**";
+const topologyDevices = "config/network/nGraphElements/*%20where%20type='baseDevice'/_id,type,isVirtual,maps/**";
 const rolePath = 'config/security/users/roles/device_access/permissions/byResourceType/device/verbs/*';
 const refreshMs = 10_000;
 const expiryMs = 30_000;
@@ -84,7 +84,7 @@ export class InventoryReader {
         await ctx.pending;
       }
       if (ctx !== this.context || ctx.reader !== this.site.state.videoipath?.reader) return unknown('site_changed');
-      const { deviceIds, statuses, placement, reachability, reason, time } = ctx.snapshot;
+      const { deviceIds, statuses, sync, placement, reachability, reason, time } = ctx.snapshot;
       const observedAt = new Date(time).toISOString();
       if (reason) return approvalResult('unknown', reason, observedAt);
       if (this.now() < time || this.now() - time >= expiryMs) return approvalResult('unknown', 'stale_observation', observedAt);
@@ -92,7 +92,7 @@ export class InventoryReader {
       const id = deviceIds.get(nodeId);
       if (id === null) return approvalResult('unknown', 'duplicate_match', observedAt);
       const result = approvalResult('verified', 'inventory_match', observedAt);
-      result.approvalEvidence.device = { id, ...statuses?.get(id), ...placement?.get(id), ...reachability?.get(id) };
+      result.approvalEvidence.device = { id, ...statuses?.get(id), ...sync?.get(id), ...placement?.get(id), ...reachability?.get(id) };
       return result;
     } catch { return unknown('trust_unavailable'); }
   }
@@ -161,7 +161,7 @@ export class InventoryReader {
       requireEvidence(!expected.size);
       const time = this.now();
       const ids = new Set([...deviceIds.values()].filter(id => id !== null));
-      let statuses, placement, reachability;
+      let statuses, sync, placement, reachability;
       if (ids.size) {
         // An optional field may suppress a row in a projection. Read Inspect's sync
         // state independently of reachability, and never infer absence from either.
@@ -177,28 +177,23 @@ export class InventoryReader {
           }
           return matched;
         };
-        const [sync, reachable] = await Promise.allSettled([
+        const [severity, reachable, topology] = await Promise.allSettled([
           inspect('syncSeverity', value => [0, 1, 2, 3].includes(value)),
-          inspect('reachable', value => typeof value === 'boolean')
+          inspect('reachable', value => typeof value === 'boolean'),
+          read(`${dataPath}${topologyDevices}`)
         ]);
-        if (sync.status === 'fulfilled') placement = sync.value;
+        if (severity.status === 'fulfilled') sync = severity.value;
         if (reachable.status === 'fulfilled') reachability = reachable.value;
-        if ([...ids].some(id => !placement?.get(id))) {
-          // A real topology device with the verified inventory key is positive evidence even
-          // without Inspect sync data or map coordinates. Absence from this read proves nothing.
-          try {
-            const topology = await read(`${dataPath}${topologyDevices}`);
-            const rows = topology?.config?.network?.nGraphElements?._items;
-            requireEvidence(Array.isArray(rows));
-            placement ??= new Map();
-            for (const row of rows) {
-              if (row?.type === 'baseDevice' && row.isVirtual === false &&
-                ids.has(row._id) && !placement.get(row._id)) {
-                placement.set(row._id, { inTopology: true });
-              }
+        const rows = topology.status === 'fulfilled' && topology.value?.config?.network?.nGraphElements?._items;
+        if (Array.isArray(rows)) {
+          placement = new Map();
+          for (const row of rows) {
+            if (row?.type !== 'baseDevice' || row.isVirtual !== false || !ids.has(row._id)) continue;
+            // Integrated devices can already have a baseDevice before they are placed on the map.
+            const maps = Array.isArray(row.maps) ? row.maps : row.maps?._items;
+            if (Array.isArray(maps)) {
+              placement.set(row._id, { inTopology: maps.some(map => map?.cType === 'Topology' && map.visible === true) });
             }
-          } catch {
-            // Topology visibility is optional; keep the inventory and Inspect evidence.
           }
         }
         try {
@@ -234,7 +229,7 @@ export class InventoryReader {
         }
         requireEvidence(!revisions.size, 'site_changed');
       }
-      return { deviceIds, statuses, placement, reachability, time };
+      return { deviceIds, statuses, sync, placement, reachability, time };
     } catch (error) {
       ctx.cookie = ctx.xsrf = undefined;
       const reason = error instanceof ObservationError ? error.message :

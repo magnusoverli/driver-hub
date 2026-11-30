@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { shortDigest } from '#lib/deployments/view.js';
+	import { retainedVersionLabel } from '#lib/catalog/versions.js';
+	import type { RetainedRelease } from '#lib/catalog/queries.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { formatDuration, formatTimestamp } from '#lib/time/format.js';
 	import Badge from '#lib/ui/Badge.svelte';
@@ -14,9 +16,14 @@
 		type Operation
 	} from './operations';
 
-	type Props = { operations: Operation[]; asOf: number; label: string };
+	type Props = {
+		operations: Operation[];
+		asOf: number;
+		label: string;
+		retained: RetainedRelease[];
+	};
 
-	let { operations, asOf, label }: Props = $props();
+	let { operations, asOf, label, retained }: Props = $props();
 </script>
 
 <Table {label}>
@@ -39,7 +46,7 @@
 						<span><code>{subject.driver}</code> {subject.detail}</span>
 						{#if operation.kind === 'build' && operation.release}
 							<span class="secondary">
-								{m.operation_built({ version: operation.release.version })}
+								{m.operation_built({ version: retainedVersionLabel(operation.release, retained) })}
 							</span>
 						{/if}
 						{#if operation.release}

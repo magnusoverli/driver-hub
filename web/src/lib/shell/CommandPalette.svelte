@@ -18,7 +18,7 @@
 		/** Devices to jump to, loaded while the palette is open. */
 		devices?: { nodeId: string; name: string; detail: string }[];
 		/** Retained releases to jump to. */
-		releases?: { driverId: string; version: string; name: string }[];
+		releases?: { driverId: string; version: string; label: string; name: string }[];
 		canChangePassword: boolean;
 		onChangePassword: () => void;
 		onSignOut: () => void;
@@ -118,7 +118,7 @@
 										<Command.Item
 											class="menu-item"
 											value={`release ${release.driverId} ${release.version}`}
-											keywords={[release.name, release.driverId, release.version]}
+											keywords={[release.name, release.driverId, release.version, release.label]}
 											onSelect={() =>
 												run(() =>
 													goto(
@@ -131,7 +131,7 @@
 										>
 											<Package size={15} aria-hidden="true" />
 											<span class="item-text">{release.name}</span>
-											<span class="item-detail">{release.driverId} {release.version}</span>
+											<span class="item-detail">{release.driverId} {release.label}</span>
 										</Command.Item>
 									{/each}
 								</Command.GroupItems>

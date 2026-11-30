@@ -9,6 +9,8 @@
 	import { getApi } from '#lib/api/context.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import { Acquisitions } from '#lib/catalog/acquisitions.svelte.js';
+	import AddVersionMenu from '#lib/catalog/AddVersionMenu.svelte';
+	import { retainedVersionLabel } from '#lib/catalog/versions.js';
 	import {
 		catalogDrivers,
 		setupPath,
@@ -119,7 +121,12 @@
 
 	function removed() {
 		if (removing) {
-			acquisitions.tell(m.release_removed({ driver: driverId, version: removing.version }));
+			acquisitions.tell(
+				m.release_removed({
+					driver: driverId,
+					version: retainedVersionLabel(removing, retained.data ?? [])
+				})
+			);
 		}
 		void client.invalidateQueries({ queryKey: catalogKeys.all });
 	}
@@ -161,6 +168,16 @@
 		{/snippet}
 		{#snippet actions()}
 			{#if session.isAdmin}
+				{#key driverId}
+					<AddVersionMenu
+						{driverId}
+						{acquisitions}
+						buildsEnabled={caps.data?.buildsEnabled === true}
+						building={operations.data?.some(
+							(op) => op.kind === 'build' && op.state === 'running'
+						) === true}
+					/>
+				{/key}
 				{#if latest.state === 'available' && latest.published}
 					<Button
 						variant={ready ? 'secondary' : 'primary'}
@@ -175,7 +192,7 @@
 					<Button variant="primary" icon={Plus} href={setUp(ready.retained)}>
 						{ready === latest
 							? m.catalog_stage()
-							: m.catalog_stage_version({ version: ready.version })}
+							: m.catalog_stage_version({ version: versionLabel(ready, driver.versions) })}
 					</Button>
 				{/if}
 			{/if}
@@ -222,14 +239,14 @@
 						id: 'latest',
 						label: m.catalog_latest(),
 						tone: 'neutral',
-						state: latest.version,
+						state: versionLabel(latest, driver.versions),
 						sub: channel(latest)
 					},
 					{
 						id: 'retained',
 						label: m.driver_on_hub(),
 						tone: ready ? 'ok' : 'muted',
-						state: ready?.version ?? m.driver_on_hub_none(),
+						state: ready ? versionLabel(ready, driver.versions) : m.driver_on_hub_none(),
 						sub: driver.versions.some((version) => version.state === 'downloading')
 							? m.catalog_downloading()
 							: undefined
@@ -249,6 +266,7 @@
 				]}
 			/>
 			<DriverOverview
+				label={versionLabel(ready ?? latest, driver.versions)}
 				release={{ driverId, version: (ready ?? latest).version }}
 				downloaded={ready !== undefined}
 			/>
@@ -306,7 +324,7 @@
 											icon={Trash2}
 											label={m.release_remove_label({
 												name: release.displayName,
-												version: release.version
+												version: versionLabel(version, driver.versions)
 											})}
 											onclick={() => {
 												removing = release;
@@ -340,6 +358,7 @@
 			<Loading label={m.devices_loading()} />
 		{:else if devices.length}
 			<DeploymentTable
+				releases={retained.data ?? []}
 				rows={devices}
 				updates={new Map()}
 				showInventory={devices.some(

@@ -4,7 +4,7 @@
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { resolve } from '$app/paths';
 	import { getApi } from '#lib/api/context.js';
-	import { catalogKeys } from '#lib/catalog/queries.js';
+	import { catalogKeys, retainedQuery } from '#lib/catalog/queries.js';
 	import {
 		matchesOperationFilter,
 		OPERATION_FILTERS,
@@ -93,6 +93,12 @@
 	let search = $state('');
 	let filter = $state<OperationFilter>('all');
 	const all = $derived(operations.data ?? []);
+	const retained = createQuery(() => ({
+		...retainedQuery(api),
+		enabled:
+			tab === 'downloads' &&
+			all.some((op) => op.kind === 'build' && op.release && !op.release.softwareVersion)
+	}));
 	const matchesOperationSearch = (operation: (typeof all)[number]) => {
 		const needle = search.trim().toLocaleLowerCase();
 		if (!needle) return true;
@@ -252,6 +258,7 @@
 		</ListToolbar>
 		{#if visible.length}
 			<OperationsTable
+				retained={retained.data ?? []}
 				operations={visible}
 				asOf={operations.dataUpdatedAt}
 				label={m.activity_table_label()}

@@ -81,7 +81,7 @@ test('Inventory membership follows configuration across discovery, connection, s
   await check('unknown', 'not-added');
 });
 
-test('Inspect placement, reachability and addition are independent observations', async () => {
+test('Inspect sync severity, reachability and addition are independent observations', async () => {
   const { state, observe } = lab();
   state.rows = records;
   const deviceId = records[1]._id;
@@ -96,7 +96,7 @@ test('Inspect placement, reachability and addition are independent observations'
   assert.deepEqual((await observe()).approvalEvidence.device, { id: deviceId, reachable: false });
 });
 
-test('a configured topology device proves membership without Inspect placement or coordinates', async () => {
+test('an integrated and reachable device is only in topology after placement on the map', async () => {
   const { state, observe } = lab();
   const id = records[1]._id;
   state.rows = records;
@@ -104,16 +104,20 @@ test('a configured topology device proves membership without Inspect placement o
     state.time += 10000;
     return (await observe()).approvalEvidence.device;
   };
-  state.topology = [{ _id: 'other', type: 'baseDevice', isVirtual: false },
-    { _id: id, type: 'baseDevice', isVirtual: true }];
-  assert.deepEqual(await device(), { id });
-  state.topology = [{ _id: id, type: 'baseDevice', isVirtual: false }];
-  assert.deepEqual(await device(), { id, inTopology: true });
+  state.syncSeverity = [{ deviceId: id, syncSeverity: 1 }];
+  state.reachable = [{ deviceId: id, reachable: true }];
+  const integrated = { id, syncSeverity: 1, reachable: true };
+  const maps = [{ cType: 'Topology', visible: true, x: 0, y: 20 }];
+  state.topology = [{ _id: 'other', type: 'baseDevice', isVirtual: false, maps },
+    { _id: id, type: 'baseDevice', isVirtual: true, maps }];
+  assert.deepEqual(await device(), integrated);
+  state.topology = [{ _id: id, type: 'baseDevice', isVirtual: false, maps: [] }];
+  assert.deepEqual(await device(), { ...integrated, inTopology: false });
+  state.topology[0].maps = maps;
+  assert.deepEqual(await device(), { ...integrated, inTopology: true });
+  assert.ok(state.calls.some(url => url.pathname.endsWith('/_id,type,isVirtual,maps/**')));
   state.noTopologyAccess = true;
-  assert.deepEqual(await device(), { id });
-  state.noTopologyAccess = false;
-  state.syncSeverity = [{ deviceId: id, syncSeverity: 2 }];
-  assert.deepEqual(await device(), { id, syncSeverity: 2 });
+  assert.deepEqual(await device(), integrated);
   state.rows = [];
   assert.equal((await device()), undefined);
 });

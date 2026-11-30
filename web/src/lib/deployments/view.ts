@@ -120,26 +120,14 @@ export const inventoryStateLabel = (value: InventoryState) => inventoryLabels[va
 
 type IntegrationInput = Pick<DeploymentSummary, 'approval' | 'approvalEvidence'>;
 
-/** Inspect placement, or a positive match from the topology device collection. */
+/** Inventory membership and Inspect health do not establish map placement. */
 export function topologyMembership(row: IntegrationInput): boolean | undefined {
-	if (row.approval !== 'verified') return undefined;
-	switch (row.approvalEvidence.device?.syncSeverity) {
-		case 0:
-		case 1:
-		case 3:
-			return true;
-		case 2:
-			return false;
-		default:
-			return row.approvalEvidence.device?.inTopology;
-	}
+	return row.approval === 'verified' ? row.approvalEvidence.device?.inTopology : undefined;
 }
 
 export function integrationStage(row: IntegrationInput): string {
 	if (row.approval !== 'verified') return inventoryStateLabel(inventoryState(row));
-	const inTopology = topologyMembership(row);
-	if (inTopology === undefined) return m.integration_placement_unknown();
-	return inTopology ? m.integration_in_topology() : m.inventory_listed();
+	return topologyMembership(row) ? m.integration_in_topology() : m.inventory_listed();
 }
 
 /** Only Inspect's reachability observation for the matched device establishes connectivity here. */
@@ -147,7 +135,7 @@ export function videoIPathConnectivity(row: IntegrationInput): {
 	label: string;
 	tone: IndicatorTone;
 } {
-	if (row.approval === 'not-added') return { label: m.integration_not_applicable(), tone: 'muted' };
+	if (row.approval === 'not-added') return { label: m.inventory_missing(), tone: 'muted' };
 	const reachable =
 		row.approval === 'verified' ? row.approvalEvidence.device?.reachable : undefined;
 	if (reachable === true) return { label: m.integration_reachable(), tone: 'ok' };
