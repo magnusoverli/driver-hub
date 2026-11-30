@@ -1,6 +1,8 @@
 import type { RetainedRelease } from '#lib/catalog/queries.js';
 import { m } from '#lib/paraglide/messages.js';
 import { formatTimestamp } from '#lib/time/format.js';
+import type { IndicatorTone } from '#lib/ui/indicator.js';
+import { failureReason, failureText } from './failure';
 import type { CommunicationEvidence, DeploymentSummary, UpdateSuggestion } from './queries';
 import { statusPath, type Hop, type StatusInput } from './status-path';
 
@@ -35,11 +37,16 @@ export type RunState = 'running' | 'starting' | 'failed' | 'stopped' | 'unknown'
 export function runState(input: StatusInput): RunState {
 	if (input.runtimeState && input.runtimeState !== 'present') return 'unknown';
 	if (input.requested === null) return 'unknown';
-	const path = statusPath(input);
-	if (path.requested === 'inactive') return 'stopped';
-	if (path.allocation === 'failed') return 'failed';
-	if (path.allocation === 'pending') return 'starting';
-	return 'running';
+	const allocation = input.allocation;
+	if (allocation?.status === 'running') {
+		if (allocation.taskState === 'pending') return 'starting';
+		if (allocation.taskState === 'dead') return 'unknown';
+		return 'running';
+	}
+	if (input.requested === 'stopped') return 'stopped';
+	if (!allocation || allocation.status === 'pending') return 'starting';
+	if (allocation.status === 'failed' || allocation.status === 'lost') return 'failed';
+	return 'unknown';
 }
 
 /** The driver's own control check, separate from whether Nomad runs it. */
@@ -105,6 +112,153 @@ export function runtimeIssue(input: Pick<DeploymentSummary, 'runtimeState' | 'pe
 export const checkStateLabel = (value: CheckState) => checkLabels[value]();
 export const inventoryStateLabel = (value: InventoryState) => inventoryLabels[value]();
 
+type IntegrationInput = Pick<DeploymentSummary, 'approval' | 'approvalEvidence'>;
+
+/** Inspect's 2026.4 sync severity is a placement/sync status, independent of reachability. */
+export function integrationStage(row: IntegrationInput): string {
+	if (row.approval !== 'verified') return inventoryStateLabel(inventoryState(row));
+	switch (row.approvalEvidence.device?.syncSeverity) {
+		case 0:
+		case 1:
+		case 3:
+			return m.integration_in_topology();
+		case 2:
+			return m.integration_unpositioned();
+		default:
+			return m.integration_placement_unknown();
+	}
+}
+
+export function integrationHealth(row: IntegrationInput): { label: string; tone: IndicatorTone } {
+	const device = row.approval === 'verified' ? row.approvalEvidence.device : undefined;
+	const state = device?.stateName;
+	const reachable = device?.reachable;
+	const sync = device?.syncSeverity;
+	const syncIssue =
+		sync === 0 ? m.integration_no_driver() : sync === 3 ? m.integration_out_of_sync() : undefined;
+	const failed =
+		reachable === false ||
+		['nocontact', 'error'].includes(state?.toLowerCase().replace(/[-_ ]/g, '') ?? '');
+	const contact =
+		reachable === undefined
+			? undefined
+			: reachable
+				? m.integration_reachable()
+				: m.integration_unreachable();
+	const label = [syncIssue, state, contact].filter(Boolean).join(' · ');
+	return {
+		label: label || m.state_unknown(),
+		tone: failed
+			? 'fail'
+			: syncIssue
+				? 'warn'
+				: reachable || state?.toLowerCase() === 'normal'
+					? 'ok'
+					: 'neutral'
+	};
+}
+
+export function deviceContact(row: Pick<DeploymentSummary, 'deviceConnection'>): {
+	label: string;
+	tone: IndicatorTone;
+} {
+	switch (row.deviceConnection?.state) {
+		case 'connected':
+			return { label: m.contact_connected(), tone: 'ok' };
+		case 'disconnected':
+			return { label: m.contact_disconnected(), tone: 'fail' };
+		case 'unknown':
+			return { label: m.contact_no_result(), tone: 'neutral' };
+		default:
+			return { label: m.contact_not_reported(), tone: 'muted' };
+	}
+}
+
+/** The most actionable observation first. Missing runtime evidence ranks after reported faults. */
+export function deviceIssue(row: DeploymentSummary) {
+	const allocation = row.allocation;
+	const run = runState(row);
+	if (run === 'failed') {
+		const event = failureReason(allocation);
+		return {
+			source: 'Nomad',
+			reason: event
+				? failureText(event)
+				: allocation?.description || m.condition_allocation_failed(),
+			at: event?.time ?? row.runtimeObservedAt,
+			rank: 0,
+			tab: 'allocations'
+		};
+	}
+	const blocked = row.placementFailures?.[0];
+	if (run === 'starting' && blocked) {
+		const reason = [
+			m.placement_summary({
+				group: blocked.group,
+				evaluated: blocked.nodesEvaluated,
+				filtered: blocked.nodesFiltered,
+				exhausted: blocked.nodesExhausted
+			}),
+			...Object.keys(blocked.resources),
+			...Object.keys(blocked.constraints)
+		].join(' · ');
+		return { source: 'Nomad', reason, at: row.runtimeObservedAt, rank: 0, tab: 'evaluations' };
+	}
+	if (row.deviceConnection?.state === 'disconnected') {
+		return {
+			source: m.contact_source(),
+			reason: row.deviceConnection.detail || m.contact_disconnected(),
+			at: row.deviceConnection.observedAt,
+			rank: 0
+		};
+	}
+	const health = integrationHealth(row);
+	if (run !== 'stopped' && health.tone === 'fail') {
+		return {
+			source: 'VideoIPath',
+			reason: health.label,
+			at: row.approvalEvidence.observedAt,
+			rank: 0
+		};
+	}
+	if (checkState(row) === 'failing') {
+		return {
+			source: 'Nomad',
+			reason: m.condition_check_failed(),
+			at: row.communicationEvidence.observedAt,
+			rank: 0
+		};
+	}
+	const unplaced = row.approval === 'verified' && row.approvalEvidence.device?.syncSeverity === 2;
+	if (run === 'running' && (row.approval === 'not-added' || unplaced))
+		return {
+			source: 'VideoIPath',
+			reason: integrationStage(row),
+			at: row.approvalEvidence.observedAt,
+			rank: 1
+		};
+	if (
+		row.approval === 'verified' &&
+		[0, 3].includes(row.approvalEvidence.device?.syncSeverity ?? -1)
+	) {
+		return {
+			source: 'VideoIPath',
+			reason: health.label,
+			at: row.approvalEvidence.observedAt,
+			rank: 1
+		};
+	}
+	const issue = runtimeIssue(row);
+	if (run === 'unknown' || issue)
+		return {
+			source: 'Nomad',
+			reason: issue ?? m.condition_unavailable(),
+			at: row.runtimeObservedAt,
+			rank: 2
+		};
+	return null;
+}
+
 const attention = new Set<Condition>(['unavailable', 'allocation-failed', 'check-failed']);
 
 /** Conditions an operator should look at: Hub has evidence of a failure, or no status at all. */
@@ -160,7 +314,16 @@ export function sortByName<T extends Named>(rows: readonly T[]): T[] {
 	});
 }
 
-export const DEPLOYMENT_FILTERS = ['all', 'attention', 'running', 'stopped', 'updates'] as const;
+export const DEPLOYMENT_FILTERS = [
+	'all',
+	'attention',
+	'running',
+	'starting',
+	'failed',
+	'stopped',
+	'unknown',
+	'updates'
+] as const;
 export type DeploymentFilter = (typeof DEPLOYMENT_FILTERS)[number];
 
 /** Whether a device belongs in a filtered view; "updates" uses the device's update hints. */
@@ -173,11 +336,13 @@ export function matchesFilter(
 		case 'updates':
 			return updates.has(row.nodeId);
 		case 'attention':
-			return needsAttention(condition(row));
+			return deviceIssue(row) !== null;
 		case 'running':
-			return !runtimeIssue(row) && row.requested === 'running';
+		case 'starting':
+		case 'failed':
+		case 'unknown':
 		case 'stopped':
-			return !runtimeIssue(row) && row.requested === 'stopped';
+			return runState(row) === filter;
 		default:
 			return true;
 	}
@@ -319,9 +484,13 @@ export function hopExplanations(input: HopInput): Record<Hop, string> {
 					: input.approvalEvidence?.reason === 'reader_not_configured'
 						? m.hop_reader_missing()
 						: m.hop_approval({
-								reason: (input.approvalEvidence?.reason ?? 'unknown').replaceAll('_', ' ')
+								reason: readerReason(input.approvalEvidence?.reason ?? 'unknown')
 							})
 	};
+}
+
+export function readerReason(reason: string) {
+	return reason === 'inventory_unavailable' ? m.reader_unavailable() : reason.replaceAll('_', ' ');
 }
 
 export const MAX_LABEL_LENGTH = 80;

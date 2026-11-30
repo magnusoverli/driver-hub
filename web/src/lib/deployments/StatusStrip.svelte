@@ -1,17 +1,18 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import { clock } from '#lib/time/clock.svelte.js';
-	import { formatAge } from '#lib/time/format.js';
+	import { formatAge, formatTimestamp } from '#lib/time/format.js';
 	import Strip, { type StatusCell } from '#lib/ui/StatusStrip.svelte';
 	import type { Deployment } from './queries';
-	import { checkTone, inventoryTone, runTone } from './states';
+	import { checkTone, runTone } from './states';
 	import { detailStatusInput } from './status-path';
 	import {
 		checkState,
 		checkStateLabel,
 		hopExplanations,
-		inventoryState,
-		inventoryStateLabel,
+		integrationStage,
+		integrationHealth,
+		deviceContact,
 		runState,
 		runStateLabel
 	} from './view';
@@ -26,10 +27,10 @@
 		const explanations = hopExplanations(input);
 		const run = runState(input);
 		const check = checkState(input);
-		const inventory = inventoryState(input);
+		const health = integrationHealth(input);
+		const contact = deviceContact(deployment);
 		const allocation = input.allocation;
 		const started = run === 'running' ? allocation?.startedAt : undefined;
-		const vip = deployment.approvalEvidence?.device;
 		const readerMissing = deployment.approvalEvidence?.reason === 'reader_not_configured';
 		return [
 			{
@@ -63,6 +64,23 @@
 				explanation: explanations.allocation
 			},
 			{
+				id: 'device-connection',
+				label: m.contact_title(),
+				tone: contact.tone,
+				state: contact.label,
+				sub: [
+					deployment.deviceConnection?.detail,
+					deployment.deviceConnection?.lastExchangeAt
+						? m.contact_last_exchange({
+								time: formatTimestamp(deployment.deviceConnection.lastExchangeAt)
+							})
+						: undefined
+				]
+					.filter(Boolean)
+					.join(' · '),
+				at: deployment.deviceConnection?.observedAt
+			},
+			{
 				id: 'control',
 				label: m.conditions_control(),
 				tone: checkTone[check],
@@ -72,11 +90,10 @@
 			},
 			{
 				id: 'inventory',
-				label: m.nav_videoipath(),
-				tone: readerMissing && !vip?.stateName ? 'muted' : inventoryTone[inventory],
-				state:
-					vip?.stateName ?? (readerMissing ? m.status_not_read() : inventoryStateLabel(inventory)),
-				sub: vip?.stateName ? inventoryStateLabel(inventory) : undefined,
+				label: m.integration_title(),
+				tone: health.tone,
+				state: readerMissing ? m.status_not_read() : integrationStage(input),
+				sub: input.approval === 'verified' ? health.label : undefined,
 				at: deployment.approvalEvidence?.observedAt,
 				explanation: explanations.approval
 			}

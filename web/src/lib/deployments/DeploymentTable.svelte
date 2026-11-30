@@ -15,14 +15,15 @@
 	import Table from '#lib/ui/Table.svelte';
 	import type { BulkAction } from './bulk';
 	import type { DeploymentSummary } from './queries';
-	import { checkTone, inventoryTone, runTone } from './states';
+	import { checkTone, runTone } from './states';
 	import {
 		checkState,
 		checkStateLabel,
 		deviceName,
 		evidenceText,
-		inventoryState,
-		inventoryStateLabel,
+		deviceContact,
+		integrationStage,
+		integrationHealth,
 		runState,
 		runStateLabel,
 		runtimeIssue,
@@ -89,8 +90,9 @@
 			<th scope="col">{m.deployments_column_device()}</th>
 			<th scope="col">{m.deployments_column_driver()}</th>
 			<th scope="col">{m.deployments_column_state()}</th>
+			<th scope="col">{m.contact_title()}</th>
 			<th scope="col">{m.deployments_column_control()}</th>
-			{#if showInventory}<th scope="col">{m.deployments_column_inventory()}</th>{/if}
+			{#if showInventory}<th scope="col">{m.integration_title()}</th>{/if}
 			{#if !compact}<th scope="col">{m.deployments_column_client()}</th>{/if}
 			{#if selectable}<th scope="col">
 					<span class="visually-hidden">{m.common_actions()}</span>
@@ -102,7 +104,7 @@
 			{@const update = updates.get(row.nodeId)}
 			{@const run = runState(row)}
 			{@const check = checkState(row)}
-			{@const inventory = inventoryState(row)}
+			{@const health = integrationHealth(row)}
 			{@const started = run === 'running' ? row.allocation?.startedAt : undefined}
 			<tr
 				data-row-link
@@ -156,6 +158,9 @@
 						label={runtimeIssue(row) ?? runStateLabel(run)}
 					/>
 				</td>
+				<td data-column="device-connection">
+					<StateIndicator {...deviceContact(row)} title={row.deviceConnection?.detail} />
+				</td>
 				<td data-column="control">
 					<StateIndicator
 						tone={checkTone[check]}
@@ -166,12 +171,9 @@
 				{#if showInventory}
 					<td data-column="inventory">
 						<div class="stacked">
-							<StateIndicator
-								tone={inventoryTone[inventory]}
-								label={inventoryStateLabel(inventory)}
-							/>
-							{#if row.approvalEvidence?.device?.stateName}
-								<span class="sub">{row.approvalEvidence.device.stateName}</span>
+							<span>{integrationStage(row)}</span>
+							{#if row.approval === 'verified'}
+								<StateIndicator {...health} />
 							{/if}
 						</div>
 					</td>

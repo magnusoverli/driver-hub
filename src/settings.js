@@ -67,7 +67,7 @@ function valueErrors(field, value) {
   return reasons;
 }
 
-const v2Keys = new Set(['schemaVersion', 'inputs', 'controlHealth', 'nodeIdInput', 'videoIPathInputs']);
+const v2Keys = new Set(['schemaVersion', 'inputs', 'controlHealth', 'deviceHealth', 'nodeIdInput', 'videoIPathInputs']);
 const urlKeys = ['schemes', 'path', 'allowCredentials', 'allowQuery', 'allowFragment'];
 const schemePattern = /^[a-z][a-z0-9+.-]*$/;
 // An absolute path without dot segments (also not as %2E), percent-escapes in uppercase hex.
@@ -78,12 +78,16 @@ export function checkDeclaration(declaration) {
     'Unsupported configuration declaration');
   const v2 = declaration.schemaVersion === 2;
   requireRelease(!v2 || Object.keys(declaration).every(key => v2Keys.has(key)), 'Unsupported declaration property');
-  if (declaration.controlHealth !== undefined) {
-    const h = declaration.controlHealth;
+  for (const [key, label] of [['controlHealth', 'control'], ['deviceHealth', 'device']]) {
+    const h = declaration[key];
+    if (h === undefined) continue;
     requireRelease(isObject(h) && Number.isInteger(h.port) && h.port > 0 && h.port <= 65535 &&
       typeof h.path === 'string' && /^\/[A-Za-z0-9_/-]*$/.test(h.path) && !h.path.includes('//'),
-    'Invalid control-health endpoint');
+    `Invalid ${label}-health endpoint`);
   }
+  const { deviceHealth, controlHealth } = declaration;
+  requireRelease(!deviceHealth || !controlHealth || deviceHealth.port !== controlHealth.port ||
+    deviceHealth.path !== controlHealth.path, 'Device and combined checks must have distinct endpoints');
   const names = new Set();
   const bindings = new Set();
   for (const field of declaration.inputs) {

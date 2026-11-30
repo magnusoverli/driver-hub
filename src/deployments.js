@@ -92,10 +92,12 @@ function allocationView(a) {
 }
 
 // The allocation an operator means by "where it runs": the newest one Nomad still wants running.
-function currentAllocation(allocations) {
-  const wanted = allocations.filter(a => a.DesiredStatus === 'run')
+function currentAllocation(allocations, stopping) {
+  const wanted = allocations.filter(a => a.DesiredStatus === 'run' || (stopping && a.ClientStatus === 'running'))
     .sort((a, b) => (b.JobVersion ?? 0) - (a.JobVersion ?? 0) || (b.CreateIndex ?? 0) - (a.CreateIndex ?? 0));
-  return wanted.length ? allocationView(wanted[0]) : null;
+  if (!wanted.length) return null;
+  const current = wanted[0];
+  return { ...allocationView(current), ...(['failed', 'lost'].includes(current.ClientStatus) && { events: taskEvents(current) }) };
 }
 
 function jobId(nodeId) {
@@ -103,9 +105,44 @@ function jobId(nodeId) {
   return `driverhub-${nodeId}`;
 }
 
-async function controlEvidence(nomad, job, allocations) {
+function deviceReport(check, observedAt) {
+  // Nomad sets StatusCode only after an HTTP response. A refused connection,
+  // timeout, or generic 503 says nothing about the physical device.
+  if (check.Status === 'success' && check.StatusCode === 200) return { state: 'connected', observedAt };
+  if (typeof check.Output !== 'string' || check.Output.length > 2048) return { state: 'unknown', observedAt };
+  let body;
+  try { body = JSON.parse(check.Output); } catch { return { state: 'unknown', observedAt }; }
+  const connected = check.Status === 'success' && check.StatusCode === 203 && body?.state === 'connected';
+  const disconnected = check.Status === 'failure' && check.StatusCode === 503 && body?.state === 'disconnected';
+  if (!connected && !disconnected) return { state: 'unknown', observedAt };
+  const lastExchangeAt = isoTime(body.lastExchangeAt), detail = eventText(body.detail);
+  return { state: body.state, observedAt, ...(detail && { detail }),
+    ...(lastExchangeAt && Date.parse(lastExchangeAt) <= Date.parse(observedAt) + 999 && { lastExchangeAt }) };
+}
+
+// Fleet reads can spend several seconds waiting for other devices. Expire each
+// upstream observation against its own timestamp, not the HTTP response time.
+function freshObservation(row) {
+  const now = Date.now();
+  const expired = at => at && now - Date.parse(at) >= 30_000;
+  if (expired(row.approvalEvidence.observedAt))
+    Object.assign(row, approvalResult('unknown', 'stale_observation', row.approvalEvidence.observedAt));
+  if (expired(row.deviceConnection?.observedAt)) row.deviceConnection = { state: 'unknown' };
+  if (expired(row.communicationEvidence.observedAt)) {
+    row.communication = 'unknown';
+    row.communicationEvidence = { state: 'unknown', reason: 'stale_observation' };
+  }
+  return row;
+}
+
+async function checkEvidence(nomad, job, allocations) {
   const group = job.TaskGroups[0];
-  const unknown = reason => ({ state: 'unknown', reason });
+  const declared = group.Tasks[0].Services?.flatMap(service => service.Checks ?? []) ?? [];
+  const deviceCheck = declared.some(check => check.Name === 'device-connection');
+  const combined = !deviceCheck || declared.some(check => check.Name === 'driver-communication');
+  const unknown = reason => ({ communication: 'unknown', communicationEvidence: {
+    state: 'unknown', reason: combined ? reason : 'no_control_check'
+  }, ...(deviceCheck && { deviceConnection: { state: 'unknown' } }) });
   if (!running(job)) return unknown('stopped');
   if (!group.Tasks[0].Services?.length) return unknown('no_control_check');
   const active = allocations.filter(a => a.DesiredStatus === 'run' && a.ClientStatus === 'running');
@@ -118,13 +155,24 @@ async function controlEvidence(nomad, job, allocations) {
     if (error instanceof RequestError && error.status === 502) return unknown('check_unavailable');
     throw error;
   }
-  const observed = Object.values(checks ?? {}).find(c => c.Check === 'driver-communication' && c.Task === 'driver');
-  if (!Number.isFinite(observed?.Timestamp)) return unknown('no_observation');
-  const age = Date.now() / 1000 - observed.Timestamp;
-  if (age < 0 || age >= 30) return unknown('stale_observation');
-  if (!['success', 'failure'].includes(observed.Status)) return unknown('check_pending');
-  return { state: observed.Status === 'success' ? 'driver-reports-connected' : 'check-failed', reason: 'fresh_observation',
-    allocationId: active[0].ID, observedAt: new Date(observed.Timestamp * 1000).toISOString() };
+  const result = unknown('no_observation');
+  for (const observed of Object.values(checks ?? {})) {
+    if (observed?.Task !== 'driver' || !Number.isFinite(observed.Timestamp)) continue;
+    const age = Date.now() / 1000 - observed.Timestamp;
+    const reason = age < 0 || age >= 30 ? 'stale_observation' :
+      ['success', 'failure'].includes(observed.Status) ? 'fresh_observation' : 'check_pending';
+    if (reason !== 'fresh_observation') {
+      if (combined && observed.Check === 'driver-communication') result.communicationEvidence.reason = reason;
+      continue;
+    }
+    const observedAt = new Date(observed.Timestamp * 1000).toISOString();
+    if (deviceCheck && observed.Check === 'device-connection') result.deviceConnection = deviceReport(observed, observedAt);
+    if (combined && observed.Check === 'driver-communication') {
+      result.communication = observed.Status === 'success' ? 'driver-reports-connected' : 'check-failed';
+      result.communicationEvidence = { state: result.communication, reason, observedAt, allocationId: active[0].ID };
+    }
+  }
+  return result;
 }
 
 export class Deployments {
@@ -192,8 +240,17 @@ export class Deployments {
   }
 
   async savedView(record, detail) {
+    return freshObservation(await this.withIntegration(await this.savedRuntime(record, detail)));
+  }
+
+  async withIntegration({ view, profile }) {
+    const approval = await this.inventory?.observe(profile, view.nodeId) ??
+      approvalResult('unknown', `runtime_${view.runtimeState}`);
+    return { ...view, ...approval };
+  }
+
+  async savedRuntime(record, detail) {
     let state = 'unknown', job, allocations = [], evidence, backup;
-    const membership = this.inventory?.observe(record.device.spec.videoIPath, record.nodeId);
     try {
       if (!this.bound(record)) state = 'other_target';
       else {
@@ -204,7 +261,7 @@ export class Deployments {
           this.verifyRuntime(record, job);
           allocations = await this.nomad.allocations(job.ID);
           state = 'present';
-          evidence = await controlEvidence(this.nomad, job, allocations);
+          evidence = await checkEvidence(this.nomad, job, allocations);
           if (detail && running(job) && Number.isSafeInteger(job.Version)) {
             const live = allocations.filter(a => !terminal(a));
             if (live.length === 1 && live[0].ClientStatus === 'running' && live[0].DesiredStatus === 'run' &&
@@ -219,18 +276,37 @@ export class Deployments {
     }
     const { device, nodeId } = record, { spec } = device;
     const reason = `runtime_${state}`;
-    const approval = await membership ?? approvalResult('unknown', reason);
-    const base = { communication: evidence?.state ?? 'unknown',
-      communicationEvidence: evidence ?? { state: 'unknown', reason }, ...approval,
+    const base = { communication: 'unknown', communicationEvidence: { state: 'unknown', reason },
+      ...(evidence ?? { deviceConnection: { state: 'unknown' } }),
       nodeId, driverId: spec.driverId, version: spec.version, label: record.label ?? null,
       requested: device.running ? 'running' : 'stopped', requiresOriginalStopped: device.migrated,
       revision: record.runtimeRevision ?? 0, deviceRevision: record.deviceRevision, runtimeState: state,
       runtimeObservedAt: new Date().toISOString(),
       pendingDeletion: record.deleting !== undefined, status: state === 'present' ? job.Status : state };
-    if (!detail) return { ...base, allocation: currentAllocation(allocations) };
-    return { ...spec, ...base, binding: record.binding, image: device.image, inheritsSite: Boolean(spec.videoIPath),
+    const view = detail ? { ...spec, ...base, binding: record.binding, image: device.image, inheritsSite: Boolean(spec.videoIPath),
       previousVersion: device.previous?.version ?? null, ...(backup && { backupImageClient: backup }),
-      allocations: this.allocationDetails(allocations) };
+      allocations: this.allocationDetails(allocations) } :
+      { ...base, ...await this.summaryPlacement(state === 'present' ? job : null, allocations) };
+    return { view, profile: spec.videoIPath };
+  }
+
+  async summaryPlacement(job, allocations) {
+    const allocation = currentAllocation(allocations, job && !running(job));
+    if (job && running(job) && (!allocation || allocation.status === 'pending')) {
+      try {
+        const evaluations = await this.nomad.evaluations(job.ID);
+        const latest = evaluations.filter(e => e.JobModifyIndex === job.JobModifyIndex)
+          .sort((a, b) => b.CreateIndex - a.CreateIndex)[0];
+        if (latest?.Status === 'blocked') {
+          const failures = placementIssues(latest.FailedTGAllocs);
+          if (failures.length) return { allocation, placementFailures: failures };
+        }
+      } catch (error) {
+        // Evaluation access is optional. Preserve the allocation observation.
+        if (!(error instanceof RequestError)) throw error;
+      }
+    }
+    return { allocation };
   }
 
   identity(nodeId) {
@@ -251,26 +327,33 @@ export class Deployments {
   // Requested state and verifiable evidence, shared by the list overview and the detail view.
   async observe(job, allocations) {
     const { spec } = metadata(job);
-    const [evidence, approval] = await Promise.all([controlEvidence(this.nomad, job, allocations),
+    const [evidence, approval] = await Promise.all([checkEvidence(this.nomad, job, allocations),
       this.inventory?.observe(spec.videoIPath, spec.nodeId) ?? approvalResult('unknown', 'reader_not_configured')]);
     return {
       requested: running(job) ? 'running' : 'stopped',
       requiresOriginalStopped: job.Meta.migrated === 'true',
-      communication: evidence.state, communicationEvidence: evidence, ...approval
+      ...evidence, ...approval
     };
   }
 
   // One row per managed device with what a list needs for triage. A device whose state Nomad
   // cannot report right now stays listed with unknown evidence instead of failing the whole list.
   async overview() {
-    if (this.journal) return observationDeadline.run(AbortSignal.timeout(3000), () =>
-      mapLimited([...this.journal.records.values()].filter(r => r.device), 8, record => this.savedView(record, false)));
+    if (this.journal) {
+      // A slow status reader must not consume the Nomad observation budget for the next batch of devices.
+      const records = [...this.journal.records.values()].filter(r => r.device);
+      const runtimes = await observationDeadline.run(AbortSignal.timeout(3000), () =>
+        mapLimited(records, 8, record => this.savedRuntime(record, false)));
+      const rows = await mapLimited(runtimes, 8, runtime => this.withIntegration(runtime));
+      return rows.map(freshObservation);
+    }
     const jobs = (await this.nomad.list()).filter(managed);
     return mapLimited(jobs, 8, async stub => {
       const nodeId = typeof stub.ID === 'string' && stub.ID.startsWith('driverhub-') && stub.ID.slice('driverhub-'.length);
       if (!uuidPattern.test(nodeId)) return null;
       const row = { nodeId, driverId: 'unknown', version: 'unknown', label: this.label(nodeId), status: stub.Status, revision: stub.JobModifyIndex };
-      const unavailable = reason => ({ ...row, requested: null, requiresOriginalStopped: stub.Meta.migrated === 'true',
+      const unavailable = reason => ({ ...row, requested: null, runtimeState: 'unknown', runtimeObservedAt: new Date().toISOString(),
+        requiresOriginalStopped: stub.Meta.migrated === 'true', deviceConnection: { state: 'unknown' },
         communication: 'unknown', communicationEvidence: { state: 'unknown', reason },
         ...approvalResult('unknown', reason), allocation: null });
       try {
@@ -281,21 +364,13 @@ export class Deployments {
         const { spec: current } = this.validate(job);
         const allocations = await this.nomad.allocations(job.ID);
         return { ...row, driverId: current.driverId, version: current.version, status: job.Status, revision: job.JobModifyIndex, ...await this.observe(job, allocations),
-          allocation: currentAllocation(allocations) };
+          ...await this.summaryPlacement(job, allocations), runtimeState: 'present', runtimeObservedAt: new Date().toISOString() };
       } catch (error) {
         if (error.code === 'job_drift') return unavailable('job_drift');
         if (error instanceof RequestError && error.status === 502) return unavailable('status_unavailable');
         throw error;
       }
-    }).then(rows => rows.filter(Boolean).map(row => {
-      const approvalAt = row.approvalEvidence.observedAt;
-      if (approvalAt && Date.now() - Date.parse(approvalAt) >= 30000)
-        Object.assign(row, approvalResult('unknown', 'stale_observation', approvalAt));
-      const at = row.communicationEvidence.observedAt;
-      if (at && Date.now() - Date.parse(at) >= 30000)
-        return { ...row, communication: 'unknown', communicationEvidence: { state: 'unknown', reason: 'stale_observation' } };
-      return row;
-    }));
+    }).then(rows => rows.filter(Boolean).map(freshObservation));
   }
 
   async relabel(nodeId, label) {

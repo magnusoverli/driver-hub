@@ -46,8 +46,8 @@ describe('site readiness', () => {
 	it('is ready when everything required is configured', () => {
 		const items = siteReadiness(input());
 		expect(states(items)).toEqual({
-			nomad: 'ready',
-			videoipath: 'ready',
+			nomad: 'unverified',
+			videoipath: 'unverified',
 			images: 'ready'
 		});
 		expect(items[0].detail).toContain('driverhub');
@@ -73,7 +73,7 @@ describe('site readiness', () => {
 		const copying = siteReadiness(
 			input({ images: { ...ready, state: 'copying', upToDate: 2 } })
 		)[2];
-		expect(copying.state).toBe('attention');
+		expect(copying.state).toBe('progress');
 		expect(copying.detail).toBe('Copying images: 2 of 4 clients hold every image.');
 		const failing = siteReadiness(
 			input({

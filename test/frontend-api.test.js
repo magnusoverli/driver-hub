@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { get } from 'node:http';
+import { createServer, get } from 'node:http';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -79,7 +79,9 @@ test('deployment list reports labels, requested state, evidence and the current 
   assert.equal(response.status, 200);
   const rows = new Map((await response.json()).deployments.map(row => [row.nodeId, row]));
   assert.equal(rows.size, 3);
+  assert.ok(Number.isFinite(Date.parse(rows.get(ids[0]).runtimeObservedAt)));
   assert.deepEqual(rows.get(ids[0]), {
+    runtimeState: 'present', runtimeObservedAt: rows.get(ids[0]).runtimeObservedAt,
     nodeId: ids[0], driverId: 'meter', version: '1.0.0', label: 'Studio 3 meter', status: 'running', revision: 43,
     requested: 'running', requiresOriginalStopped: false, communication: 'check-failed', approval: 'unknown',
     approvalEvidence: { reason: 'reader_not_configured' },
@@ -113,6 +115,30 @@ test('deployment detail says whether the device takes its VideoIPath target from
   const detail = async nodeId => (await fetch(`${base}/api/v1/deployments/${nodeId}`)).json();
   assert.equal((await detail(ids[0])).inheritsSite, false);
   assert.equal((await detail(ids[1])).inheritsSite, true);
+});
+
+test('viewers see a recent VideoIPath endpoint check without triggering one or reading the target', async t => {
+  let probes = 0;
+  const upstream = await listen(t, createServer((_req, res) => { probes++; res.writeHead(401).end(); }));
+  const url = `${upstream.replace('http:', 'ws:')}/x-driver/v1`;
+  const site = { state: { videoipath: { url } } };
+  const admin = randomUUID(), viewer = randomUUID();
+  const base = await listen(t, createApi(null, null, { site, token: admin, apiTokens: viewerTokens(viewer) }));
+  const status = async () => (await fetch(`${base}/api/v1/integrations/videoipath`,
+    { headers: { Authorization: `Bearer ${viewer}` } })).json();
+  const probe = token => fetch(`${base}/api/v1/site/videoipath/check`,
+    { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+  assert.equal((await probe(viewer)).status, 403);
+  assert.deepEqual(await status(), { state: 'unverified', readerConfigured: false });
+  assert.equal(probes, 0);
+  assert.equal((await probe(admin)).status, 200);
+  const checked = await status();
+  assert.equal(checked.state, 'auth_required');
+  assert.ok(Number.isFinite(Date.parse(checked.observedAt)));
+  assert.equal(checked.endpoint, undefined);
+  assert.equal(probes, 1);
+  site.state.videoipath = { url: `${url}/different` };
+  assert.equal((await status()).state, 'unverified');
 });
 
 test('ten fleet readers share one 100-job hydration, with fresh monitoring independent of write preconditions', async t => {

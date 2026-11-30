@@ -8,6 +8,7 @@ const driverConfig = 'config/devman/driverConfig/';
 const configuredDrivers = `${driverConfig}*%20where%20config.driver.name='spec23'/config/customSettings/${identityKey}`;
 // Same field projection as the VideoIPath Inventory summary. Never request a device's complete config.
 const deviceStatus = 'status/devices/*/state,stateName,connectivity,alarms,config/desc/label/**';
+const inspectNodes = 'status/collector/inspect/nodeStatus/*/';
 const rolePath = 'config/security/users/roles/device_access/permissions/byResourceType/device/verbs/*';
 const refreshMs = 10_000;
 const expiryMs = 30_000;
@@ -82,7 +83,7 @@ export class InventoryReader {
         await ctx.pending;
       }
       if (ctx !== this.context || ctx.reader !== this.site.state.videoipath?.reader) return unknown('site_changed');
-      const { deviceIds, statuses, reason, time } = ctx.snapshot;
+      const { deviceIds, statuses, placement, reachability, reason, time } = ctx.snapshot;
       const observedAt = new Date(time).toISOString();
       if (reason) return approvalResult('unknown', reason, observedAt);
       if (this.now() < time || this.now() - time >= expiryMs) return approvalResult('unknown', 'stale_observation', observedAt);
@@ -90,7 +91,7 @@ export class InventoryReader {
       const id = deviceIds.get(nodeId);
       if (id === null) return approvalResult('unknown', 'duplicate_match', observedAt);
       const result = approvalResult('verified', 'inventory_match', observedAt);
-      result.approvalEvidence.device = { id, ...statuses?.get(id) };
+      result.approvalEvidence.device = { id, ...statuses?.get(id), ...placement?.get(id), ...reachability?.get(id) };
       return result;
     } catch { return unknown('trust_unavailable'); }
   }
@@ -158,9 +159,29 @@ export class InventoryReader {
       }
       requireEvidence(!expected.size);
       const time = this.now();
-      const ids = new Set(deviceIds.values());
-      let statuses;
+      const ids = new Set([...deviceIds.values()].filter(id => id !== null));
+      let statuses, placement, reachability;
       if (ids.size) {
+        // An optional field may suppress a row in a projection. Read Inspect's sync
+        // state independently of reachability, and never infer absence from either.
+        const inspect = async (field, valid) => {
+          const data = await read(`${dataPath}${inspectNodes}deviceId,${field}/**`);
+          const rows = data?.status?.collector?.inspect?.nodeStatus?._items;
+          requireEvidence(Array.isArray(rows));
+          const matched = new Map();
+          for (const row of rows) {
+            if (!ids.has(row?.deviceId)) continue;
+            const usable = !matched.has(row.deviceId) && valid(row[field]);
+            matched.set(row.deviceId, usable ? { [field]: row[field] } : null);
+          }
+          return matched;
+        };
+        const [sync, reachable] = await Promise.allSettled([
+          inspect('syncSeverity', value => [0, 1, 2, 3].includes(value)),
+          inspect('reachable', value => typeof value === 'boolean')
+        ]);
+        if (sync.status === 'fulfilled') placement = sync.value;
+        if (reachable.status === 'fulfilled') reachability = reachable.value;
         try {
           const data = await read(`${dataPath}${deviceStatus}`);
           const rows = data?.status?.devices?._items;
@@ -178,10 +199,23 @@ export class InventoryReader {
           statuses = matched;
         } catch {
           // Membership was independently verified. Missing status must not imply healthy or absent.
-          ctx.cookie = ctx.xsrf = undefined;
+          statuses = undefined;
         }
+        // A device may be removed and its key reused while these separate reads run.
+        let after;
+        try { after = inventoryRows(await read(`${dataPath}${configuredDrivers}`)); }
+        catch {
+          // The initial identity snapshot still stands; don't attach status from an unconfirmed join.
+          return { deviceIds, time };
+        }
+        const revisions = new Map(inventoryRows(identities).map(row => [row._id, row._rev]));
+        for (const row of after) {
+          requireEvidence(revisions.has(row._id) && revisions.get(row._id) === row._rev, 'site_changed');
+          revisions.delete(row._id);
+        }
+        requireEvidence(!revisions.size, 'site_changed');
       }
-      return { deviceIds, statuses, time };
+      return { deviceIds, statuses, placement, reachability, time };
     } catch (error) {
       ctx.cookie = ctx.xsrf = undefined;
       const reason = error instanceof ObservationError ? error.message :

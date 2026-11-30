@@ -82,6 +82,9 @@
 		all: m.devices_filter_all,
 		attention: m.devices_filter_attention,
 		running: m.devices_filter_running,
+		starting: m.state_starting,
+		failed: m.state_failed,
+		unknown: m.state_unknown,
 		stopped: m.devices_filter_stopped,
 		updates: m.devices_filter_updates
 	};
