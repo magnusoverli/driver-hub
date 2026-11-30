@@ -23,7 +23,7 @@
 		evidenceText,
 		deviceContact,
 		integrationStage,
-		integrationHealth,
+		videoIPathConnectivity,
 		runState,
 		runStateLabel,
 		runtimeIssue,
@@ -38,7 +38,7 @@
 		selected?: string[];
 		/** Runs a lifecycle action on the given devices. Omitted for viewers, who see no actions. */
 		onAction?: (action: BulkAction, rows: DeploymentSummary[]) => void;
-		/** The VideoIPath column, left out when Hub cannot read VideoIPath status at all. */
+		/** The VideoIPath columns, left out when no status reader is configured. */
 		showInventory?: boolean;
 		/** Leaves out the client column, for a list beside other content. */
 		compact?: boolean;
@@ -92,7 +92,10 @@
 			<th scope="col">{m.deployments_column_state()}</th>
 			<th scope="col">{m.contact_title()}</th>
 			<th scope="col">{m.deployments_column_control()}</th>
-			{#if showInventory}<th scope="col">{m.integration_title()}</th>{/if}
+			{#if showInventory}
+				<th scope="col">{m.integration_title()}</th>
+				<th scope="col">{m.integration_connectivity_title()}</th>
+			{/if}
 			{#if !compact}<th scope="col">{m.deployments_column_client()}</th>{/if}
 			{#if selectable}<th scope="col">
 					<span class="visually-hidden">{m.common_actions()}</span>
@@ -104,7 +107,6 @@
 			{@const update = updates.get(row.nodeId)}
 			{@const run = runState(row)}
 			{@const check = checkState(row)}
-			{@const health = integrationHealth(row)}
 			{@const started = run === 'running' ? row.allocation?.startedAt : undefined}
 			<tr
 				data-row-link
@@ -169,13 +171,9 @@
 					/>
 				</td>
 				{#if showInventory}
-					<td data-column="inventory">
-						<div class="stacked">
-							<span>{integrationStage(row)}</span>
-							{#if row.approval === 'verified'}
-								<StateIndicator {...health} />
-							{/if}
-						</div>
+					<td data-column="inventory">{integrationStage(row)}</td>
+					<td data-column="vip-connectivity">
+						<StateIndicator {...videoIPathConnectivity(row)} />
 					</td>
 				{/if}
 				{#if !compact}
@@ -320,8 +318,7 @@
 		white-space: nowrap;
 	}
 
-	.client,
-	.stacked {
+	.client {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
@@ -332,8 +329,6 @@
 		color: var(--text-2);
 	}
 
-	/* Facts under a state, such as uptime or VideoIPath's own state name, recede behind it. */
-	.sub,
 	.uptime {
 		color: var(--text-3);
 		font-size: var(--text-xs);

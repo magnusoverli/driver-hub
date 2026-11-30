@@ -109,7 +109,7 @@ function deviceReport(check, observedAt) {
   // Nomad sets StatusCode only after an HTTP response. A refused connection,
   // timeout, or generic 503 says nothing about the physical device.
   if (check.Status === 'success' && check.StatusCode === 200) return { state: 'connected', observedAt };
-  if (typeof check.Output !== 'string' || check.Output.length > 2048) return { state: 'unknown', observedAt };
+  if (typeof check.Output !== 'string' || Buffer.byteLength(check.Output) > 2048) return { state: 'unknown', observedAt };
   let body;
   try { body = JSON.parse(check.Output); } catch { return { state: 'unknown', observedAt }; }
   const connected = check.Status === 'success' && check.StatusCode === 203 && body?.state === 'connected';

@@ -11,7 +11,7 @@
 		checkStateLabel,
 		hopExplanations,
 		integrationStage,
-		integrationHealth,
+		videoIPathConnectivity,
 		deviceContact,
 		runState,
 		runStateLabel
@@ -27,12 +27,11 @@
 		const explanations = hopExplanations(input);
 		const run = runState(input);
 		const check = checkState(input);
-		const health = integrationHealth(input);
 		const contact = deviceContact(deployment);
 		const allocation = input.allocation;
 		const started = run === 'running' ? allocation?.startedAt : undefined;
 		const readerMissing = deployment.approvalEvidence?.reason === 'reader_not_configured';
-		return [
+		const result: StatusCell[] = [
 			{
 				id: 'desired',
 				label: m.status_requested(),
@@ -91,13 +90,23 @@
 			{
 				id: 'inventory',
 				label: m.integration_title(),
-				tone: health.tone,
+				tone: 'neutral',
 				state: readerMissing ? m.status_not_read() : integrationStage(input),
-				sub: input.approval === 'verified' ? health.label : undefined,
 				at: deployment.approvalEvidence?.observedAt,
 				explanation: explanations.approval
 			}
 		];
+		if (!readerMissing) {
+			const connectivity = videoIPathConnectivity(input);
+			result.push({
+				id: 'vip-connectivity',
+				label: m.integration_connectivity_title(),
+				tone: connectivity.tone,
+				state: connectivity.label,
+				at: deployment.approvalEvidence?.observedAt
+			});
+		}
+		return result;
 	});
 </script>
 

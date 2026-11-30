@@ -19,7 +19,7 @@ const nodeIdOf = (name) => `node-${name.split('-').at(-1)}`;
  *   JobModifyIndex: number,
  *   Status: string,
  *   Meta: Record<string, string>,
- *   TaskGroups: { Count: number, Tasks: { Services?: unknown[] }[] }[],
+ *   TaskGroups: { Count: number, Tasks: { Services?: { Checks: { Name: string }[] }[] }[] }[],
  *   [key: string]: unknown
  * }} Job
  * @typedef {{
@@ -209,19 +209,24 @@ export class FakeNomad {
 			const job = record.versions.at(-1);
 			if (!allocation || !job) continue;
 			const check = this.scenarios.get(jobId)?.check ?? 'success';
-			const declared = Boolean(job.TaskGroups[0].Tasks[0].Services?.length);
 			const current = record.allocations.at(-1)?.ID === allocationId;
-			if (!declared || check === 'none' || allocation.ClientStatus !== 'running' || !current) {
-				return {};
-			}
-			return {
-				[`${allocationId}-check`]: {
-					Check: 'driver-communication',
+			if (allocation.ClientStatus !== 'running' || !current) return {};
+			const declared =
+				job.TaskGroups[0].Tasks[0].Services?.flatMap((service) => service.Checks) ?? [];
+			/** @type {Record<string, { Check: string, Task: string, Status: string, Timestamp: number, StatusCode?: number, Output?: string }>} */
+			const results = {};
+			for (const { Name } of declared) {
+				const device = Name === 'device-connection';
+				if (!device && check === 'none') continue;
+				results[`${allocationId}-${Name}`] = {
+					Check: Name,
 					Task: 'driver',
-					Status: check,
+					Status: device ? 'success' : check,
+					...(device && { StatusCode: 200, Output: 'nomad: http ok' }),
 					Timestamp: Math.floor(Date.now() / 1000) - 2
-				}
-			};
+				};
+			}
+			return results;
 		}
 		return null;
 	}

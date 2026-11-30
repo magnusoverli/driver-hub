@@ -66,6 +66,10 @@
 		border-left: 1px solid var(--border);
 	}
 
+	.cell :global(.indicator) {
+		white-space: normal;
+	}
+
 	.label {
 		color: var(--text-3);
 		font-size: var(--text-xs);

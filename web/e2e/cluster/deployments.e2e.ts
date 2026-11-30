@@ -1,5 +1,6 @@
 import { accessibilityViolations } from '../accessibility';
 import { expect, test, type Page } from '@playwright/test';
+import type { ResponseBody } from '#lib/api/types.js';
 import { ADMIN, FAKE_NOMAD_URL } from '../environment.mjs';
 import { createAccount, signIn } from '../support';
 import { changeElsewhere, DEVICES, resetCluster, setScenario, stubUpdates } from './fixture';
@@ -49,10 +50,13 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	await expect(cell(/Studio 3 meter/, 'device-connection')).toHaveText(
 		'Not supported by this release'
 	);
-	await expect(page.getByRole('columnheader', { name: 'VideoIPath integration' })).toHaveCount(0);
+	await expect(
+		page.getByRole('columnheader', { name: /^VideoIPath (status|connectivity)$/ })
+	).toHaveCount(0);
 	await expect(row(/Studio 3 meter/)).toContainText('Update 1.4.0 ready');
 	await expect(row(/Studio 3 meter/)).toContainText(/nomad-client-\d/);
 	await expect(cell(/Control room meter/, 'state')).toHaveText('Running');
+	await expect(cell(/Control room meter/, 'device-connection')).toHaveText('Connected');
 	await expect(cell(/Control room meter/, 'control')).toHaveText('Failing');
 	await expect(row(/Control room meter/)).toContainText('1.5.0 published');
 	await expect(cell(/Rack B gateway/, 'state')).toHaveText('Starting');
@@ -75,6 +79,35 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	await page.getByRole('button', { name: 'Show all devices' }).click();
 	await expect(rows).toHaveCount(7);
 	await expect(page).toHaveURL('/devices');
+});
+
+test('VideoIPath placement stays separate from connectivity and the combined check', async ({
+	page
+}) => {
+	await page.route('**/api/v1/deployments', async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as ResponseBody<'/deployments', 'get'>;
+		const meter = body.deployments.find((row) => row.nodeId === studio.nodeId);
+		if (!meter) throw new Error('Expected the seeded Studio 3 meter');
+		meter.approval = 'verified';
+		meter.approvalEvidence = {
+			reason: 'inventory_match',
+			observedAt: new Date().toISOString(),
+			device: { id: 'device3', syncSeverity: 3, reachable: false, stateName: 'normal' }
+		};
+		await route.fulfill({ response, json: body });
+	});
+	await signIn(page, ADMIN, '/devices');
+	await expect(
+		page.getByRole('columnheader', { name: 'VideoIPath status', exact: true })
+	).toBeVisible();
+	await expect(
+		page.getByRole('columnheader', { name: 'VideoIPath connectivity', exact: true })
+	).toBeVisible();
+	const meter = page.getByRole('row', { name: /Studio 3 meter/ });
+	await expect(meter.locator('[data-column="inventory"]')).toHaveText('In topology');
+	await expect(meter.locator('[data-column="vip-connectivity"]')).toHaveText('Unreachable');
+	await expect(meter.locator('[data-column="control"]')).toHaveText('Passing');
 });
 
 test('Dashboard state counts open the same devices and attention links to the reported cause', async ({

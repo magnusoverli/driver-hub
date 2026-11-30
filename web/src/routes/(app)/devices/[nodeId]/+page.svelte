@@ -58,7 +58,9 @@
 		runStateLabel,
 		runtimeIssue,
 		shortId,
+		topologySyncIssue,
 		updateTargets,
+		videoIPathConnectivity,
 		type Condition
 	} from '#lib/deployments/view.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -630,13 +632,11 @@
 								<dt>{m.integration_title()}</dt>
 								<dd>{integrationStage(deployment)}</dd>
 								<dt>{m.integration_inspect_reachability()}</dt>
-								<dd>
-									{vip.reachable === undefined
-										? m.state_unknown()
-										: vip.reachable
-											? m.integration_reachable()
-											: m.integration_unreachable()}
-								</dd>
+								<dd>{videoIPathConnectivity(deployment).label}</dd>
+								{#if topologySyncIssue(vip.syncSeverity)}
+									<dt>{m.integration_sync_issue()}</dt>
+									<dd>{topologySyncIssue(vip.syncSeverity)}</dd>
+								{/if}
 								<dt>{m.vip_inventory_label()}</dt>
 								<dd>{displayStatus(vip.label)}</dd>
 								<dt>{m.vip_state_name()}</dt>

@@ -105,6 +105,8 @@ test('a failed probe is not a driver-reported disconnection', async () => {
   Object.assign(device, { StatusCode: 503, Output: '{"state":"disconnected","detail":"Device read timed out"}' });
   assert.equal((await observe()).deviceConnection.state, 'disconnected');
   assert.equal((await observe()).deviceConnection.detail, 'Device read timed out');
+  device.Output = JSON.stringify({ state: 'disconnected', detail: 'é'.repeat(1024) });
+  assert.equal((await observe()).deviceConnection.state, 'unknown');
   const lastExchangeAt = new Date(now * 1000).toISOString();
   Object.assign(device, { StatusCode: 203, Status: 'success', Output: JSON.stringify({ state: 'connected', lastExchangeAt }) });
   assert.equal((await observe()).deviceConnection.lastExchangeAt, lastExchangeAt);

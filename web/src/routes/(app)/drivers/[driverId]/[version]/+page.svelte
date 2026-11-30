@@ -16,6 +16,7 @@
 	import RemoveReleaseDialog from '#lib/catalog/RemoveReleaseDialog.svelte';
 	import { setupPath } from '#lib/catalog/drivers.js';
 	import { deploymentsQuery } from '#lib/deployments/queries.js';
+	import { freshObservations } from '#lib/deployments/observations.svelte.js';
 	import DeploymentTable from '#lib/deployments/DeploymentTable.svelte';
 	import { shortDigest } from '#lib/deployments/view.js';
 	import { operationKeys } from '#lib/operations/operations.js';
@@ -65,11 +66,12 @@
 		...deploymentsQuery(api),
 		enabled: retained.data !== undefined
 	}));
-	const running = $derived(
+	const readRunning = freshObservations(() =>
 		(deployments.data ?? []).filter(
 			(d) => d.driverId === identity.driverId && d.version === identity.version
 		)
 	);
+	const running = $derived(readRunning());
 	const notFound = $derived(
 		notRetained && isApiError(published.error) && published.error.status === 404
 	);

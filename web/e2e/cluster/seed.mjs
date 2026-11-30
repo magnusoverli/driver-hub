@@ -103,7 +103,7 @@ export const RELEASES = [
 		driverId: 'exampleco-meter',
 		displayName: 'ExampleCo Meter',
 		version: '1.4.0',
-		configuration: meter
+		configuration: { ...meter, deviceHealth: { port: 8080, path: '/device' } }
 	},
 	{
 		driverId: 'acme-gateway',

@@ -9,6 +9,7 @@ import {
 	inventoryState,
 	integrationStage,
 	integrationHealth,
+	videoIPathConnectivity,
 	deviceContact,
 	deviceIssue,
 	runState,
@@ -112,14 +113,23 @@ describe('run, check and inventory states', () => {
 			}
 		};
 		expect(integrationStage(row)).toBe('In topology');
+		expect(videoIPathConnectivity(row).label).toBe('Unreachable');
 		expect(deviceContact(row).label).toBe('Connected');
 		expect(integrationHealth(row).label).toContain('Out of sync');
 		expect(deviceIssue(row)?.reason).toContain('Unreachable');
-		row.approvalEvidence.device = { id: 'device3', syncSeverity: 2 };
-		expect(integrationStage(row)).toBe('Added · Not in topology');
-		row.approvalEvidence.device = { id: 'device3' };
+		row.approvalEvidence.device = { id: 'device3', syncSeverity: 2, stateName: 'normal' };
+		expect(integrationStage(row)).toBe('Added');
+		expect(deviceIssue(row)?.reason).toBe('Added · Not in topology');
+		expect(videoIPathConnectivity(row).label).toBe('Unknown');
+		row.approvalEvidence.device = { id: 'device3', reachable: true };
 		expect(integrationStage(row)).toBe('Added · Placement unknown');
-		expect(integrationHealth(row).label).toBe('Unknown');
+		expect(videoIPathConnectivity(row).label).toBe('Reachable');
+		row.approval = 'unknown';
+		expect(integrationStage(row)).toBe('Unknown');
+		expect(videoIPathConnectivity(row).label).toBe('Unknown');
+		row.approval = 'not-added';
+		expect(integrationStage(row)).toBe('Not integrated');
+		expect(videoIPathConnectivity(row).label).toBe('Not applicable');
 	});
 });
 

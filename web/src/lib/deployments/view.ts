@@ -123,28 +123,39 @@ export function integrationStage(row: IntegrationInput): string {
 		case 3:
 			return m.integration_in_topology();
 		case 2:
-			return m.integration_unpositioned();
+			return m.inventory_listed();
 		default:
 			return m.integration_placement_unknown();
 	}
+}
+
+/** Only Inspect's reachability observation for the matched device establishes connectivity here. */
+export function videoIPathConnectivity(row: IntegrationInput): {
+	label: string;
+	tone: IndicatorTone;
+} {
+	if (row.approval === 'not-added') return { label: m.integration_not_applicable(), tone: 'muted' };
+	const reachable =
+		row.approval === 'verified' ? row.approvalEvidence.device?.reachable : undefined;
+	if (reachable === true) return { label: m.integration_reachable(), tone: 'ok' };
+	if (reachable === false) return { label: m.integration_unreachable(), tone: 'fail' };
+	return { label: m.state_unknown(), tone: 'neutral' };
+}
+
+export function topologySyncIssue(sync?: number) {
+	if (sync === 0) return m.integration_no_driver();
+	if (sync === 3) return m.integration_out_of_sync();
 }
 
 export function integrationHealth(row: IntegrationInput): { label: string; tone: IndicatorTone } {
 	const device = row.approval === 'verified' ? row.approvalEvidence.device : undefined;
 	const state = device?.stateName;
 	const reachable = device?.reachable;
-	const sync = device?.syncSeverity;
-	const syncIssue =
-		sync === 0 ? m.integration_no_driver() : sync === 3 ? m.integration_out_of_sync() : undefined;
+	const syncIssue = topologySyncIssue(device?.syncSeverity);
 	const failed =
 		reachable === false ||
 		['nocontact', 'error'].includes(state?.toLowerCase().replace(/[-_ ]/g, '') ?? '');
-	const contact =
-		reachable === undefined
-			? undefined
-			: reachable
-				? m.integration_reachable()
-				: m.integration_unreachable();
+	const contact = reachable === undefined ? undefined : videoIPathConnectivity(row).label;
 	const label = [syncIssue, state, contact].filter(Boolean).join(' · ');
 	return {
 		label: label || m.state_unknown(),
@@ -233,7 +244,7 @@ export function deviceIssue(row: DeploymentSummary) {
 	if (run === 'running' && (row.approval === 'not-added' || unplaced))
 		return {
 			source: 'VideoIPath',
-			reason: integrationStage(row),
+			reason: unplaced ? m.integration_unpositioned() : integrationStage(row),
 			at: row.approvalEvidence.observedAt,
 			rank: 1
 		};
