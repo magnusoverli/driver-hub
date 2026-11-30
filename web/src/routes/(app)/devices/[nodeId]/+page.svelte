@@ -13,6 +13,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
+	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -44,7 +45,6 @@
 	import { eventKeys, eventsQuery } from '#lib/events/queries.js';
 	import StateIndicator from '#lib/ui/StateIndicator.svelte';
 	import { secretReferences } from '#lib/deployments/configuration-form.js';
-	import { failureReason } from '#lib/deployments/failure.js';
 	import { formatTimestamp } from '#lib/time/format.js';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import { detailStatusInput } from '#lib/deployments/status-path.js';
@@ -52,6 +52,8 @@
 	import {
 		compareVersions,
 		condition,
+		deviceIssues,
+		evidenceTab,
 		deviceName,
 		evidenceText,
 		integrationStage,
@@ -62,11 +64,12 @@
 		topologySyncIssue,
 		updateTargets,
 		videoIPathConnectivity,
-		type Condition
+		type Condition,
+		type IssueEvidence
 	} from '#lib/deployments/view.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
-	import { getNotices } from '#lib/shell/notices.js';
+	import { toast } from 'svelte-sonner';
 	import { siteKeys } from '#lib/site/settings.js';
 	import { imageDistributionSummary } from '#lib/system/image-distribution.js';
 	import { imageDistributionQuery } from '#lib/system/queries.js';
@@ -105,13 +108,13 @@
 				? value
 				: JSON.stringify(value, null, 2);
 	const issue = $derived(deployment && runtimeIssue(deployment));
+	const status = $derived(deployment && { ...deployment, ...detailStatusInput(deployment) });
+	const attention = $derived(status ? deviceIssues(status) : []);
 	let repairing = $state(false);
-	let repairError = $state('');
 	async function recreate() {
 		const deviceRevision = detail.data?.deviceRevision;
 		if (deviceRevision === undefined || repairing) return;
 		repairing = true;
-		repairError = '';
 		try {
 			await unwrap(
 				api.POST('/deployments/{nodeId}/recreate', {
@@ -121,13 +124,30 @@
 			);
 			await refresh();
 		} catch (error) {
-			repairError = errorMessage(error);
+			toast.error(errorMessage(error), { important: true });
 		} finally {
 			repairing = false;
 		}
 	}
 	// The open tab, kept in the address by the tabs, so a link can point at a device's events.
 	let tab = $state<string>();
+	const evidenceLabels = {
+		status: m.status_label,
+		videoipath: m.vip_device_status,
+		allocations: m.device_failure_events,
+		evaluations: m.deployment_tab_evaluations,
+		events: m.device_tab_events
+	};
+	async function showEvidence(evidence: IssueEvidence) {
+		tab = evidenceTab(evidence);
+		await tick();
+		const target =
+			tab === 'overview'
+				? document.getElementById(`device-${evidence}`)
+				: document.querySelector<HTMLElement>('[role="tabpanel"][data-state="active"]');
+		target?.focus();
+		target?.scrollIntoView({ block: 'nearest' });
+	}
 	const events = createQuery(() => ({
 		...eventsQuery(api, nodeId),
 		enabled: loaded && tab === 'events'
@@ -187,11 +207,6 @@
 	let actionOpen = $state(false);
 	let renameOpen = $state(false);
 	let deleteOpen = $state(false);
-	const notices = getNotices();
-	const setupNotice = $derived(notices.take(`/devices/${nodeId}`)[0]);
-	type Notice = { nodeId: string; title: string; body: string };
-	let notice = $state<Notice | null>(null);
-	const visibleNotice = $derived(notice?.nodeId === nodeId ? notice : null);
 
 	/** Update only: the version the dialog plans directly, without its version list. */
 	let fixedVersion = $state<string | undefined>();
@@ -226,16 +241,14 @@
 			openAction('update', { version: offered });
 		}
 	});
-	const current = $derived<Condition>(
-		deployment ? condition(detailStatusInput(deployment)) : 'unavailable'
-	);
+	const current = $derived<Condition>(status ? condition(status) : 'unavailable');
 	// A site problem shows here only when it can be why this driver does not run.
 	const imageProblem = $derived(
 		(current === 'starting' || current === 'allocation-failed') &&
 			images.data !== undefined &&
 			images.data.state !== 'ready'
 	);
-	const run = $derived(deployment ? runState(detailStatusInput(deployment)) : 'unknown');
+	const run = $derived(status ? runState(status) : 'unknown');
 	/** A one-line hint only where something needs looking at. */
 	const problemHint: Partial<Record<Condition, () => string>> = {
 		unavailable: m.device_next_unavailable,
@@ -243,14 +256,8 @@
 		'check-failed': m.device_next_check_failed
 	};
 	const hint = $derived(problemHint[current]);
-	/** The newest allocation: after a failed start or update, the one that failed. */
-	const latest = $derived(deployment?.allocations[0] ?? null);
-	/** What Nomad reported about the failure, if it explains one. */
-	const reason = $derived(failureReason(latest));
-	const failing = $derived(
-		current === 'allocation-failed' ||
-			(current === 'starting' && reason !== null && (latest?.restarts ?? 0) > 0)
-	);
+	const latest = $derived(status?.allocation ?? null);
+	const failing = $derived(attention.some((item) => item.evidence === 'allocations'));
 	/** The one problem the page leads with, most fundamental first. */
 	const banner = $derived(
 		issue
@@ -281,13 +288,10 @@
 			update: () => m.notice_updated({ version: labelVersion(version), revision }),
 			rollback: () => m.notice_rolled_back({ version: labelVersion(version), revision })
 		};
-		notice = submission.unchanged
-			? { nodeId, title: m.notice_unchanged_title(), body: m.notice_unchanged_body() }
-			: {
-					nodeId,
-					title: configure ? m.notice_configured({ revision }) : titles[action](),
-					body: m.notice_accepted_body()
-				};
+		const title = configure ? m.notice_configured({ revision }) : titles[action]();
+		toast.info(submission.unchanged ? m.notice_unchanged_title() : title, {
+			description: submission.unchanged ? m.notice_unchanged_body() : m.notice_accepted_body()
+		});
 		void refresh();
 	}
 
@@ -297,16 +301,17 @@
 
 	async function deleted({ registrationVariable }: Deletion) {
 		const name = deployment ? deviceName(deployment) : nodeId;
-		notices.leave('/(app)/devices', {
-			tone: registrationVariable === 'failed' ? 'warn' : 'info',
-			title: m.delete_done({ name }),
-			body:
-				registrationVariable === 'failed'
-					? m.delete_done_variable_failed({
-							variable: `nomad/jobs/driverhub-${nodeId}/device/driver`
-						})
-					: m.delete_done_body({ variable: `nomad/jobs/driverhub-${nodeId}` })
-		});
+		if (registrationVariable === 'failed') {
+			toast.warning(m.delete_done({ name }), {
+				description: m.delete_done_variable_failed({
+					variable: `nomad/jobs/driverhub-${nodeId}/device/driver`
+				})
+			});
+		} else {
+			toast.info(m.delete_done({ name }), {
+				description: m.delete_done_body({ variable: `nomad/jobs/driverhub-${nodeId}` })
+			});
+		}
 		queryClient.removeQueries({ queryKey: deploymentKeys.device(nodeId) });
 		void queryClient.invalidateQueries({ queryKey: deploymentKeys.list() });
 		void queryClient.invalidateQueries({ queryKey: siteKeys.all });
@@ -443,65 +448,72 @@
 		{/snippet}
 	</PageHeader>
 
-	<!-- Outcomes of the operator's own actions. -->
-	{#if setupNotice}
-		<Callout tone={setupNotice.tone} title={setupNotice.title} live>{setupNotice.body}</Callout>
-	{/if}
-	{#if visibleNotice}
-		<!-- Neutral, not "verified": Nomad accepting a change says nothing about the driver yet. -->
-		<Callout title={visibleNotice.title} live>{visibleNotice.body}</Callout>
-	{/if}
-	{#if repairError}<Callout tone="fail" live>{repairError}</Callout>{/if}
 	{#if detail.error}
 		<Callout tone="warn" title={m.deployment_stale_title()} live>
 			{m.deployments_stale_body({ detail: detail.error.message })}
 		</Callout>
 	{/if}
 
-	<!-- At most one problem: the one most likely to explain why the device is not in service. -->
-	{#if banner === 'issue'}
-		<Callout tone="warn" title={issue ?? ''}>
-			{deployment.runtimeState === 'missing'
-				? m.runtime_recreate_help()
-				: m.runtime_diagnostics_unavailable()}
-		</Callout>
-	{:else if banner === 'failure'}
-		<Callout
-			tone="fail"
-			title={current === 'allocation-failed'
-				? m.device_failure_title({ host: latest?.host ?? m.hop_unknown_host() })
-				: m.device_restarting_title({ count: latest?.restarts ?? 0 })}
-			live
-		>
-			<div class="failure" data-testid="failure-reason">
-				{#if reason}
-					<p class="reason">
-						<strong>{reason.type}</strong>{#if reason.message}: {reason.message}{/if}
-						{#if reason.exitCode !== undefined}
-							<span class="exit">{m.device_failure_exit({ code: reason.exitCode })}</span>
-						{/if}
-					</p>
-					<p class="when">
-						{reason.time ? formatTimestamp(reason.time) : ''}
-						{#if latest?.jobVersion !== undefined}
-							· {m.device_failure_job_version({
+	{#if attention.length}
+		<Callout tone={attention[0].rank === 0 ? 'fail' : 'warn'} title={m.devices_filter_attention()}>
+			<ul class="attention" aria-label={m.devices_filter_attention()}>
+				{#each attention as item (`${item.evidence}:${item.reason}`)}
+					<li>
+						<strong>{item.reason}</strong>
+						<span class="when">
+							{item.source}
+							{#if item.at}
+								· <time datetime={item.at}>{formatTimestamp(item.at)}</time>{/if}
+							·
+							<button
+								type="button"
+								class="inline-action"
+								onclick={() => showEvidence(item.evidence)}
+							>
+								{evidenceLabels[item.evidence]()}
+							</button>
+						</span>
+					</li>
+				{/each}
+			</ul>
+			{#if banner === 'issue'}
+				{deployment.runtimeState === 'missing'
+					? m.runtime_recreate_help()
+					: m.runtime_diagnostics_unavailable()}
+			{:else if banner === 'failure'}
+				<strong>
+					{current === 'allocation-failed'
+						? m.device_failure_title({ host: latest?.host ?? m.hop_unknown_host() })
+						: m.device_restarting_title({ count: latest?.restarts ?? 0 })}
+				</strong>
+				<div class="failure">
+					{#if latest?.jobVersion !== undefined}
+						<p class="when">
+							{m.device_failure_job_version({
 								version: labelVersion(deployment.version),
 								job: latest.jobVersion
 							})}
-						{/if}
-					</p>
-				{:else}
-					<p>{m.device_failure_no_reason()}</p>
-				{/if}
-				<div class="failure-actions">
-					{#if admin && deployment.previousVersion}
-						<Button size="sm" icon={Undo2} onclick={() => openAction('rollback')}>
-							{m.action_rollback({ version: labelVersion(deployment.previousVersion) })}
-						</Button>
+						</p>
 					{/if}
-					<Button size="sm" variant="ghost" onclick={() => (tab = 'allocations')}>
-						{m.device_failure_events()}
-					</Button>
+					<div class="failure-actions">
+						{#if admin && deployment.previousVersion}
+							<Button size="sm" icon={Undo2} onclick={() => openAction('rollback')}>
+								{m.action_rollback({ version: labelVersion(deployment.previousVersion) })}
+							</Button>
+						{/if}
+						{#if latest?.logsUrl}
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external operator-configured Nomad UI -->
+							<a class="logs" href={latest.logsUrl} rel="noreferrer" target="_blank">
+								{m.allocations_nomad_logs()}
+								<ExternalLink size={13} aria-hidden="true" />
+							</a>
+						{/if}
+					</div>
+				</div>
+			{:else if banner === 'hint' && hint}
+				<p>{hint()}</p>
+				{#if current === 'check-failed'}
+					<p class="when">{evidenceText(deployment.communicationEvidence)}</p>
 					{#if latest?.logsUrl}
 						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external operator-configured Nomad UI -->
 						<a class="logs" href={latest.logsUrl} rel="noreferrer" target="_blank">
@@ -509,23 +521,11 @@
 							<ExternalLink size={13} aria-hidden="true" />
 						</a>
 					{/if}
-				</div>
-			</div>
-		</Callout>
-	{:else if banner === 'hint' && hint}
-		<Callout tone={current === 'unavailable' ? 'warn' : 'fail'} title={hint()}>
-			{#if current === 'check-failed'}
-				<p class="when">{evidenceText(deployment.communicationEvidence)}</p>
-				{#if latest?.logsUrl}
-					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external operator-configured Nomad UI -->
-					<a class="logs" href={latest.logsUrl} rel="noreferrer" target="_blank">
-						{m.allocations_nomad_logs()}
-						<ExternalLink size={13} aria-hidden="true" />
-					</a>
 				{/if}
 			{/if}
 		</Callout>
-	{:else if banner === 'image' && images.data}
+	{/if}
+	{#if banner === 'image' && images.data}
 		<Callout tone="warn" title={m.device_image_problem_title()}>
 			<p>{imageDistributionSummary(images.data)}</p>
 			{#if admin}
@@ -605,7 +605,7 @@
 
 	{#snippet overviewPanel()}
 		<div class="overview">
-			<StatusStrip {deployment} />
+			<div id="device-status" tabindex="-1"><StatusStrip {deployment} /></div>
 			<div class="layout">
 				<div class="column">
 					<DetailSection title={m.deployment_configuration_title()}>
@@ -633,45 +633,47 @@
 							{/each}
 						{/if}
 					</DetailSection>
-					<DetailSection title={m.vip_device_status()}>
-						{#if vip}
-							<Facts>
-								<dt>{m.vip_inventory_id()}</dt>
-								<dd>{vip.id}</dd>
-								<dt>{m.integration_title()}</dt>
-								<dd>{integrationStage(deployment)}</dd>
-								<dt>{m.integration_inspect_reachability()}</dt>
-								<dd>{videoIPathConnectivity(deployment).label}</dd>
-								{#if topologySyncIssue(vip.syncSeverity)}
-									<dt>{m.integration_sync_issue()}</dt>
-									<dd>{topologySyncIssue(vip.syncSeverity)}</dd>
-								{/if}
-								<dt>{m.vip_inventory_label()}</dt>
-								<dd>{displayStatus(vip.label)}</dd>
-								<dt>{m.vip_state_name()}</dt>
-								<dd>{displayStatus(vip.stateName)}</dd>
-								<dt>{m.vip_state_detail()}</dt>
-								<dd class="vip-detail">{displayStatus(vip.state)}</dd>
-								<dt>{m.vip_connectivity()}</dt>
-								<dd class="vip-detail">{displayStatus(vip.connectivity)}</dd>
-								<dt>{m.vip_device_alarms()}</dt>
-								<dd class="vip-detail">{displayStatus(vip.alarms)}</dd>
-								{#if deployment.approvalEvidence.observedAt}
-									<dt>{m.vip_status_observed()}</dt>
-									<dd>{formatTimestamp(deployment.approvalEvidence.observedAt)}</dd>
-								{/if}
-							</Facts>
-						{:else}
-							<p class="muted">
-								{deployment.approvalEvidence.reason === 'reader_not_configured'
-									? m.vip_reader_missing()
-									: m.status_not_read()}
-								{#if admin && deployment.approvalEvidence.reason === 'reader_not_configured'}
-									<a href={resolve('/(app)/environment/videoipath')}>{m.vip_status_settings()}</a>
-								{/if}
-							</p>
-						{/if}
-					</DetailSection>
+					<div id="device-videoipath" tabindex="-1">
+						<DetailSection title={m.vip_device_status()}>
+							{#if vip}
+								<Facts>
+									<dt>{m.vip_inventory_id()}</dt>
+									<dd>{vip.id}</dd>
+									<dt>{m.integration_title()}</dt>
+									<dd>{integrationStage(deployment)}</dd>
+									<dt>{m.integration_inspect_reachability()}</dt>
+									<dd>{videoIPathConnectivity(deployment).label}</dd>
+									{#if topologySyncIssue(vip.syncSeverity)}
+										<dt>{m.integration_sync_issue()}</dt>
+										<dd>{topologySyncIssue(vip.syncSeverity)}</dd>
+									{/if}
+									<dt>{m.vip_inventory_label()}</dt>
+									<dd>{displayStatus(vip.label)}</dd>
+									<dt>{m.vip_state_name()}</dt>
+									<dd>{displayStatus(vip.stateName)}</dd>
+									<dt>{m.vip_state_detail()}</dt>
+									<dd class="vip-detail">{displayStatus(vip.state)}</dd>
+									<dt>{m.vip_connectivity()}</dt>
+									<dd class="vip-detail">{displayStatus(vip.connectivity)}</dd>
+									<dt>{m.vip_device_alarms()}</dt>
+									<dd class="vip-detail">{displayStatus(vip.alarms)}</dd>
+									{#if deployment.approvalEvidence.observedAt}
+										<dt>{m.vip_status_observed()}</dt>
+										<dd>{formatTimestamp(deployment.approvalEvidence.observedAt)}</dd>
+									{/if}
+								</Facts>
+							{:else}
+								<p class="muted">
+									{deployment.approvalEvidence.reason === 'reader_not_configured'
+										? m.vip_reader_missing()
+										: m.status_not_read()}
+									{#if admin && deployment.approvalEvidence.reason === 'reader_not_configured'}
+										<a href={resolve('/(app)/environment/videoipath')}>{m.vip_status_settings()}</a>
+									{/if}
+								</p>
+							{/if}
+						</DetailSection>
+					</div>
 				</div>
 				<DetailSection title={m.deployment_device_title()}>
 					<!-- The node ID gets the full width: it is what an operator looks for in VideoIPath. -->
@@ -785,6 +787,16 @@
 {/if}
 
 <style>
+	.attention {
+		display: grid;
+		gap: var(--space-2);
+		padding: 0;
+		list-style: none;
+		overflow-wrap: anywhere;
+	}
+	.attention .when {
+		display: block;
+	}
 	.vip-detail {
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
@@ -796,7 +808,7 @@
 		padding-bottom: var(--space-5);
 	}
 
-	.overview > :global(.strip) {
+	#device-status > :global(.strip) {
 		border-bottom: 1px solid var(--border);
 	}
 
@@ -864,16 +876,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
-	}
-
-	.reason {
-		color: var(--text);
-		overflow-wrap: anywhere;
-	}
-
-	.exit {
-		margin-left: var(--space-1);
-		color: var(--text-2);
 	}
 
 	.when {

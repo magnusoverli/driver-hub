@@ -13,9 +13,7 @@
 
 	type Props = {
 		operator: Operator;
-		/** The Nomad namespace Hub manages, once known. */
-		namespace?: string;
-		/** Site setup items that need attention; shown in place of the namespace while any do. */
+		/** Site setup items that need attention. */
 		siteIssues?: number;
 		shortcut: string;
 		canChangePassword: boolean;
@@ -28,7 +26,6 @@
 
 	let {
 		operator,
-		namespace,
 		siteIssues = 0,
 		shortcut,
 		canChangePassword,
@@ -52,15 +49,6 @@
 				<TriangleAlert size={13} aria-hidden="true" />
 				{m.topbar_site_issues({ count: siteIssues })}
 			</a>
-		{:else if namespace}
-			<a
-				class="scope mono healthy"
-				href={resolve('/(app)/environment/nomad')}
-				title={m.topbar_namespace_title()}
-			>
-				<span class="health-dot" aria-hidden="true"></span>
-				{m.topbar_namespace({ namespace })}
-			</a>
 		{/if}
 	</div>
 
@@ -77,20 +65,6 @@
 </header>
 
 <style>
-	.healthy {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-		text-decoration: none;
-	}
-
-	.health-dot {
-		width: 0.45rem;
-		height: 0.45rem;
-		border-radius: 50%;
-		background: var(--ok);
-	}
-
 	.top-bar {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 28rem) minmax(0, 1fr);

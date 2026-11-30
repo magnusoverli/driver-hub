@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
 	import { untrack } from 'svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { getApi } from '#lib/api/context.js';
@@ -40,7 +41,6 @@
 	let attempted = $state(false);
 	let busy = $state(false);
 	let problem = $state<SiteProblem | null>(null);
-	let saved = $state(false);
 
 	function fill(settings: Site) {
 		uiOrigin = settings.deployment.nomadUiOrigin ?? '';
@@ -62,7 +62,6 @@
 		event.preventDefault();
 		attempted = true;
 		problem = null;
-		saved = false;
 		if (customUi && !nomadUiOrigin(uiOrigin)) return;
 		if (!basis) return;
 		busy = true;
@@ -76,7 +75,7 @@
 			);
 			queryClient.setQueryData(siteKeys.settings(), result);
 			fill(result);
-			saved = true;
+			toast.success(m.nomad_jobs_saved());
 			void queryClient.invalidateQueries({ queryKey: systemKeys.all });
 			void queryClient.invalidateQueries({ queryKey: deploymentKeys.all });
 		} catch (error) {
@@ -93,7 +92,6 @@
 
 <DetailSection title={m.nomad_jobs_title()}>
 	<form class="form" onsubmit={submit} novalidate>
-		{#if saved}<Callout tone="ok" title={m.nomad_jobs_saved()} live />{/if}
 		{#if problem}
 			<Callout tone={problem.kind === 'conflict' ? 'warn' : 'fail'} live>
 				{problem.message}

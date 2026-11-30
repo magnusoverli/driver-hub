@@ -9,7 +9,7 @@
 	import { getApi } from '#lib/api/context.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import { Acquisitions } from '#lib/catalog/acquisitions.svelte.js';
-	import AcquisitionStatus from '#lib/catalog/AcquisitionStatus.svelte';
+	import { getOperationNotifier } from '#lib/catalog/operation-notifications.svelte.js';
 	import AddVersionMenu from '#lib/catalog/AddVersionMenu.svelte';
 	import {
 		catalogDrivers,
@@ -28,7 +28,6 @@
 	import { operationsQuery } from '#lib/operations/operations.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
-	import { getNotices } from '#lib/shell/notices.js';
 	import { capabilitiesQuery } from '#lib/system/queries.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -47,7 +46,6 @@
 	const api = getApi();
 	const session = getSession();
 	const client = useQueryClient();
-	const notices = getNotices().take('/(app)/drivers');
 
 	let prerelease = $state(false);
 	let search = $state('');
@@ -63,6 +61,7 @@
 		enabled: caps.data?.asyncAcquisition === true
 	}));
 	const acquisitions = new Acquisitions({
+		notifyOperation: getOperationNotifier(),
 		api,
 		client,
 		operations: () => operations.data,
@@ -138,9 +137,6 @@
 	{/snippet}
 </PageHeader>
 
-{#each notices as item, index (index)}
-	<Callout tone={item.tone} title={item.title} live>{item.body}</Callout>
-{/each}
 {#if caps.error}
 	<Callout tone="warn" title={errorMessage(caps.error)} live>
 		<Button size="sm" onclick={() => caps.refetch()}>{m.common_retry()}</Button>
@@ -151,7 +147,6 @@
 		<Button size="sm" onclick={() => operations.refetch()}>{m.common_retry()}</Button>
 	</Callout>
 {/if}
-<AcquisitionStatus {acquisitions} />
 {#if published.error}
 	<Callout tone="warn" title={m.catalog_published_error()} live>
 		<p>{errorMessage(published.error)}</p>

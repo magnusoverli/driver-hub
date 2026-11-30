@@ -1375,6 +1375,18 @@ export interface components {
                     failsTask?: boolean;
                 }[];
             }[];
+            placementFailures?: {
+                group: string;
+                nodesEvaluated: number;
+                nodesFiltered: number;
+                nodesExhausted: number;
+                constraints: {
+                    [key: string]: number;
+                };
+                resources: {
+                    [key: string]: number;
+                };
+            }[];
             backupImageClient?: string;
         };
         DeploymentSummary: {

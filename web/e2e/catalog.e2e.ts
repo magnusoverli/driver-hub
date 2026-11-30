@@ -75,7 +75,7 @@ test('published prereleases can be downloaded and only become local after comple
 	await page.getByLabel('Include prereleases').check();
 	const download = 'Download 1.4.0';
 	await (await rowMenu(page, release.driverId)).getByRole('menuitem', { name: download }).click();
-	await expect(page.getByRole('alert')).toBeVisible();
+	await expect(page.locator('[data-sonner-toast][aria-live="assertive"]')).toBeVisible();
 	expect(keys).toHaveLength(1);
 	await (await rowMenu(page, release.driverId)).getByRole('menuitem', { name: download }).click();
 	const row = page
@@ -315,12 +315,14 @@ test('source build progress and failure are shown without leaving Drivers', asyn
 	await page.getByLabel('Platform').selectOption(body.platform);
 	await page.getByRole('button', { name: 'Build driver' }).click();
 	await expect(
-		page.getByRole('status').filter({ hasText: 'Building the driver image' })
+		page.getByRole('region', { name: /Notifications/ }).getByText('Building the driver image')
 	).toBeVisible();
 	failed = true;
-	const result = page.getByRole('alert').filter({ hasText: 'Building exampleco-meter failed' });
+	const result = page
+		.locator('[data-sonner-toast][aria-live="assertive"]')
+		.filter({ hasText: 'Building exampleco-meter failed' });
 	await expect(result).toContainText('Buildx failed');
-	await expect(result.getByRole('link')).toHaveCount(0);
+	await expect(result.getByRole('button', { name: 'All activity', exact: false })).toBeVisible();
 	await expect(page).toHaveURL('/drivers');
 });
 
@@ -348,7 +350,19 @@ test('a removed customer release leaves the catalog, after typing its version', 
 	await dialog.getByLabel('Type 3.0.0 to confirm').fill('3.0.0');
 	await dialog.getByRole('button', { name: 'Remove release' }).click();
 	await expect(page).toHaveURL(`/drivers/${driverId}`);
-	await expect(page.getByText(`${driverId} 3.0.0 was removed from this Hub`)).toBeVisible();
+	const toast = page
+		.getByRole('region', { name: /Notifications/ })
+		.getByRole('listitem')
+		.filter({ hasText: `${driverId} 3.0.0 was removed from this Hub` });
+	await expect(toast).toBeInViewport();
+	await expect(toast.getByRole('button', { name: 'Dismiss notification' })).toBeVisible();
+	await toast.hover();
+	await page.clock.install();
+	await page.clock.runFor(5500);
+	await expect(toast).toBeVisible();
+	await page.mouse.move(0, 0);
+	await page.clock.runFor(5500);
+	await expect(toast).toHaveCount(0);
 	await page.goto('/drivers');
 	await expect(page.getByRole('link', { name: driverId })).toHaveCount(0);
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
 	import KeyRound from '@lucide/svelte/icons/key-round';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -65,7 +66,6 @@
 	);
 
 	let createOpen = $state(false);
-	let notice = $state<string | null>(null);
 
 	let deleting = $state<ApiToken | null>(null);
 	let deleteOpen = $state(false);
@@ -84,7 +84,7 @@
 		deleteProblem = null;
 		try {
 			await deleteApiToken(api, deleting.id);
-			notice = m.api_tokens_notice_deleted({ name: deleting.name });
+			toast.success(m.api_tokens_notice_deleted({ name: deleting.name }));
 			deleteOpen = false;
 			void queryClient.invalidateQueries({ queryKey: apiTokenKeys.all });
 		} catch (error) {
@@ -95,7 +95,7 @@
 	}
 
 	function created(token: ApiToken) {
-		notice = m.api_tokens_notice_created({ name: token.name });
+		toast.success(m.api_tokens_notice_created({ name: token.name }));
 		void queryClient.invalidateQueries({ queryKey: apiTokenKeys.all });
 	}
 </script>
@@ -108,7 +108,6 @@
 	{/snippet}
 </PageHeader>
 
-{#if notice}<Callout title={notice} live />{/if}
 {#if emergencyToken}
 	<Callout tone="warn" title={m.api_tokens_emergency_title()}>
 		{m.api_tokens_emergency_body()}

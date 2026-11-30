@@ -56,7 +56,8 @@
 		"@lucide/svelte": "^1.81.0",
 		"@tanstack/svelte-query": "^6.4.7",
 		"bits-ui": "^2.22.0",
-		"openapi-fetch": "^0.17.0"
+		"openapi-fetch": "^0.17.0",
+		"svelte-sonner": "^1.2.3"
 	},
 	"description": "Driver Hub web frontend (SvelteKit, served by the manager)",
 	"engines": {

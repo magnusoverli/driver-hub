@@ -72,7 +72,8 @@ Driver Hub is a management and monitoring console for VideoIPath external driver
 Every page is either a list or one resource's page, and they all work the same way:
 
 - **Lists** have one toolbar (search, filters with counts, then options, the count shown and when it was updated), a dense table whose rows open the resource, and a row menu with the actions an operator can take. Filters and search live in the address.
-- **A resource's page** has a header with its name, its state and its actions, at most one problem banner (the one most likely to explain why it is not in service), a status strip of what Hub observes, and tabs: **Overview** first, details and history after it. Configuration is shown read-only; **Edit** opens it.
+- **Needs attention** counts affected devices once. The Dashboard and Devices list show the primary reason and how many others apply. Open the device to see every current reason, who reported it, when it was observed (if known), and where to inspect the evidence. A driver can be **Running** while its VideoIPath topology is out of sync.
+- **A resource's page** has a header with its name, state and actions, a status strip of what Hub observes, and tabs: **Overview** first, details and history after it. Configuration is shown read-only; **Edit** opens it.
 - **Actions match their risk.** Start, stop and restart ask for a one-line confirmation. A change to what runs (an update, a rollback or a configuration change) first shows Nomad's plan: the version, requested state and pinned image before and after, and whether Nomad can place it. Deleting asks you to type the name.
 - **Viewers see everything an administrator sees**, including the environment's health, without the actions and configuration.
 

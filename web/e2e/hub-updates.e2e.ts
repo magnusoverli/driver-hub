@@ -43,6 +43,11 @@ test('target notes render in Hub; ignore is reversible from About; start require
 	});
 	await signIn(page, ADMIN, '/');
 	await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeHidden();
+	await page
+		.getByRole('region', { name: /Notifications/ })
+		.getByRole('button', { name: 'About' })
+		.click();
+	await expect(page).toHaveURL('/about');
 	await page.getByRole('button', { name: 'Enable one-click updates' }).click();
 	await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
 	expect(starts).toBe(0);
@@ -50,7 +55,10 @@ test('target notes render in Hub; ignore is reversible from About; start require
 	await expect(page.getByRole('heading', { name: 'Changes', exact: true })).toBeVisible();
 	await expect(page.getByText('existing mounts', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Ignore this version' }).click();
-	await expect(page.getByText('Driver Hub v0.0.19 is available')).toBeHidden();
+	await page.goto('/');
+	await expect(
+		page.getByRole('region', { name: /Notifications/ }).getByText('Driver Hub v0.0.19 is available')
+	).toBeHidden();
 	await page.goto('/about');
 	await page.getByRole('button', { name: 'Update', exact: true }).click();
 	expect(starts).toBe(0);

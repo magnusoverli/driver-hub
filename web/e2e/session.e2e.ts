@@ -29,7 +29,7 @@ test('a first-login session can only change the default password or sign out', a
 	await dialog.getByLabel('Confirm new password').fill(newPassword);
 	await dialog.getByRole('button', { name: 'Change password' }).click();
 	await expect(
-		page.getByRole('status').filter({ hasText: 'Your password was changed.' })
+		page.getByRole('region', { name: /Notifications/ }).getByText(/Your password was changed\./)
 	).toBeVisible();
 	await expect(page).toHaveURL('/settings/users');
 	await page.reload();

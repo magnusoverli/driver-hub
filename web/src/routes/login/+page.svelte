@@ -3,7 +3,6 @@
 	import { getSession } from '#lib/session/session.svelte.js';
 	import SignInForm from '#lib/session/SignInForm.svelte';
 	import ThemeMenu from '#lib/shell/ThemeMenu.svelte';
-	import Callout from '#lib/ui/Callout.svelte';
 	import Logo from '#lib/ui/Logo.svelte';
 
 	const session = getSession();
@@ -23,11 +22,6 @@
 				<h1>{m.signin_title()}</h1>
 				<p>{m.signin_subtitle()}</p>
 			</div>
-			{#if session.lastSignOut === 'password-changed'}
-				<Callout tone="ok" live>{m.signin_notice_password_changed()}</Callout>
-			{:else if session.lastSignOut === 'signed-out'}
-				<Callout live>{m.signin_notice_signed_out()}</Callout>
-			{/if}
 			<SignInForm />
 			<p class="help">{m.signin_help()}</p>
 		</div>

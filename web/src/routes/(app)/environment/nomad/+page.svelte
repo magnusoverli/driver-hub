@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
 	import { untrack } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { getApi } from '#lib/api/context.js';
@@ -84,7 +85,6 @@
 	let attempted = $state(false);
 	let busy = $state(false);
 	let problem = $state<SiteProblem | null>(null);
-	let saved = $state(false);
 
 	function fill(settings: Site) {
 		address = settings.nomad.address ?? '';
@@ -274,7 +274,6 @@
 		event.preventDefault();
 		attempted = true;
 		problem = null;
-		saved = false;
 		if (!origin || namespaceProblem(namespace) || datacentersProblem(datacenters)) return;
 		if (tokenChoice === 'replace' && !token.trim()) return;
 		if (remotePlain && sendsToken && !plainHttp) return;
@@ -295,7 +294,7 @@
 			);
 			queryClient.setQueryData(siteKeys.settings(), result);
 			fill(result);
-			saved = true;
+			toast.success(m.nomad_saved());
 			void queryClient.invalidateQueries({ queryKey: systemKeys.all });
 			void queryClient.invalidateQueries({ queryKey: deploymentKeys.all });
 		} catch (error) {
@@ -503,7 +502,6 @@
 			<form class="form" onsubmit={submit} novalidate>
 				<DetailSection title={m.nomad_connection_title()}>
 					<div class="fields">
-						{#if saved}<Callout tone="ok" title={m.nomad_saved()} live />{/if}
 						{#if problem}
 							<Callout tone={problem.kind === 'conflict' ? 'warn' : 'fail'} live>
 								{problem.message}

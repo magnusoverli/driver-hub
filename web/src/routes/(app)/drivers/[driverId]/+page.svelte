@@ -9,7 +9,7 @@
 	import { getApi } from '#lib/api/context.js';
 	import { errorMessage } from '#lib/api/messages.js';
 	import { Acquisitions } from '#lib/catalog/acquisitions.svelte.js';
-	import AcquisitionStatus from '#lib/catalog/AcquisitionStatus.svelte';
+	import { getOperationNotifier } from '#lib/catalog/operation-notifications.svelte.js';
 	import AddVersionMenu from '#lib/catalog/AddVersionMenu.svelte';
 	import { retainedVersionLabel } from '#lib/catalog/versions.js';
 	import {
@@ -33,7 +33,7 @@
 	import { operationsQuery } from '#lib/operations/operations.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
-	import { getNotices } from '#lib/shell/notices.js';
+	import { toast } from 'svelte-sonner';
 	import { capabilitiesQuery } from '#lib/system/queries.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -52,8 +52,6 @@
 	const api = getApi();
 	const session = getSession();
 	const client = useQueryClient();
-	// Outcomes of actions that led here, such as removing a version on its own page.
-	const notices = getNotices().take('/(app)/drivers/[driverId]');
 
 	const driverId = $derived(page.params.driverId ?? '');
 	let prerelease = $state(false);
@@ -70,6 +68,7 @@
 		enabled: caps.data?.asyncAcquisition === true
 	}));
 	const acquisitions = new Acquisitions({
+		notifyOperation: getOperationNotifier(),
 		api,
 		client,
 		operations: () => operations.data,
@@ -122,7 +121,7 @@
 
 	function removed() {
 		if (removing) {
-			acquisitions.tell(
+			toast.info(
 				m.release_removed({
 					driver: driverId,
 					version: retainedVersionLabel(removing, retained.data ?? [])
@@ -134,10 +133,6 @@
 </script>
 
 <BackLink href={resolve('/(app)/drivers')} label={m.nav_drivers()} />
-
-{#each notices as item, index (index)}
-	<Callout tone={item.tone} title={item.title} live>{item.body}</Callout>
-{/each}
 
 {#if retained.error}
 	<PageHeader title={driverId} />
@@ -200,9 +195,6 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if !acquisitions.buildDriver || acquisitions.buildDriver === driverId}
-		<AcquisitionStatus {acquisitions} />
-	{/if}
 	{#if published.error}
 		<Callout tone="warn" title={m.catalog_published_error()} live>
 			{errorMessage(published.error)}

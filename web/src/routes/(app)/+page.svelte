@@ -9,7 +9,8 @@
 	import { deploymentsQuery, updatesQuery } from '#lib/deployments/queries.js';
 	import {
 		deviceName,
-		deviceIssue,
+		deviceIssues,
+		evidenceTab,
 		filterQuery,
 		matchesFilter,
 		readerReason,
@@ -98,8 +99,8 @@
 	const attention = $derived(
 		rows
 			.flatMap((row) => {
-				const issue = deviceIssue(row);
-				return issue ? [{ row, issue }] : [];
+				const [issue, ...additional] = deviceIssues(row);
+				return issue ? [{ row, issue, more: additional.length }] : [];
 			})
 			.sort((a, b) => a.issue.rank - b.issue.rank)
 	);
@@ -111,9 +112,7 @@
 	);
 	const running = $derived(rows.filter((row) => runState(row) === 'running'));
 	const added = $derived(rows.filter((row) => row.approval === 'verified'));
-	const unplaced = $derived(
-		added.filter((row) => topologyMembership(row) === false).length
-	);
+	const unplaced = $derived(added.filter((row) => topologyMembership(row) === false).length);
 	const unknownPlacement = $derived(
 		added.filter((row) => topologyMembership(row) === undefined).length
 	);
@@ -225,12 +224,15 @@
 			<Loading label={m.devices_loading()} />
 		{:else if visibleIssues.length}
 			<ul class="issues">
-				{#each visibleIssues as { row, issue } (row.nodeId)}
+				{#each visibleIssues as { row, issue, more } (row.nodeId)}
+					{@const tab = evidenceTab(issue.evidence)}
 					<li>
-						<strong>{issue.reason}</strong>
+						<strong>
+							{more ? m.attention_more({ reason: issue.reason, count: more }) : issue.reason}
+						</strong>
 						<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved device path plus detail tab -->
 						<a
-							href={`${resolve('/(app)/devices/[nodeId]', { nodeId: row.nodeId })}${issue.tab ? `?tab=${issue.tab}` : ''}`}
+							href={`${resolve('/(app)/devices/[nodeId]', { nodeId: row.nodeId })}${tab === 'overview' ? '' : `?tab=${tab}`}`}
 						>
 							{deviceName(row)}
 						</a>

@@ -158,6 +158,69 @@ test('stop confirmation fits the full version and result without a horizontal sc
 	}
 });
 
+test('one affected device carries its reasons from the dashboard through the list to the evidence', async ({
+	page
+}) => {
+	let reachable = false;
+	let syncSeverity = 3;
+	const evidence = () => ({
+		approval: 'verified',
+		approvalEvidence: {
+			reason: 'inventory_match',
+			observedAt: new Date().toISOString(),
+			device: { id: 'device3', inTopology: true, syncSeverity, reachable, stateName: 'normal' }
+		}
+	});
+	await page.route('**/api/v1/deployments', async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as ResponseBody<'/deployments', 'get'>;
+		Object.assign(
+			body.deployments.find((row) => row.nodeId === studio.nodeId)!,
+			evidence()
+		);
+		await route.fulfill({ response, json: body });
+	});
+	await page.route(`**/api/v1/deployments/${studio.nodeId}`, async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as ResponseBody<'/deployments/{nodeId}', 'get'>;
+		await route.fulfill({ response, json: { ...body, ...evidence() } });
+	});
+	await signIn(page, ADMIN, '/');
+	const card = page.getByRole('region', { name: 'Needs attention' });
+	const item = card.getByRole('listitem').filter({ hasText: 'Studio 3 meter' });
+	await expect(item).toContainText('VideoIPath cannot reach the device · +1 more');
+	const tile = page.locator('a.tile[href="/devices?show=attention"]');
+	// The count is of devices, even though Studio 3 has two independent issues.
+	const affected = parseInt(await tile.innerText(), 10);
+	await tile.click();
+	await expect(page.locator('tr[data-node-id]')).toHaveCount(affected);
+	const row = page.getByRole('row', { name: /Studio 3 meter/ });
+	await expect(row).toContainText('VideoIPath cannot reach the device');
+	await row.getByRole('link', { name: 'Studio 3 meter' }).click();
+	const issues = page.getByRole('list', { name: 'Needs attention' });
+	await expect(issues.getByRole('listitem')).toHaveCount(2);
+	const sync = issues
+		.getByRole('listitem')
+		.filter({ hasText: 'VideoIPath topology is out of sync' });
+	await expect(sync.locator('time')).toHaveAttribute('datetime', /T/);
+	await page.getByRole('tab', { name: /Allocations/ }).click();
+	await sync.getByRole('button', { name: 'VideoIPath device status' }).click();
+	await expect(page.locator('#device-videoipath')).toBeFocused();
+	reachable = true;
+	await page.reload();
+	await expect(issues.getByRole('listitem')).toHaveCount(1);
+	await expect(sync).toBeVisible();
+	await page.goto('/devices');
+	await expect(row).toContainText('VideoIPath topology is out of sync');
+	await expect(row.locator('[data-column="state"]')).toHaveText('Running');
+	await expect(row.locator('[data-column="vip-connectivity"]')).toHaveText('OK');
+	syncSeverity = 1;
+	await page.goto('/devices?show=attention');
+	await page.reload();
+	await expect(page.locator('tr[data-node-id]')).toHaveCount(affected - 1);
+	await expect(row).toHaveCount(0);
+});
+
 test('Dashboard state counts open the same devices and attention links to the reported cause', async ({
 	page
 }) => {
@@ -189,6 +252,9 @@ test('a device shows its status at a glance and its Nomad history in tabs', asyn
 	await expect(page.getByRole('heading', { level: 1, name: 'Rack B gateway' })).toBeVisible();
 
 	await expect(page.getByTestId('device-state')).toHaveText('Starting');
+	await expect(page.getByRole('list', { name: 'Needs attention' })).toContainText(
+		'Nomad cannot place the driver'
+	);
 	const status = statusOf(page);
 	await expect(status).toContainText(/Placed on nomad-client-\d, but not running yet \(pending\)/);
 	await expect(cellOf(page, 'control')).toContainText('No check');
@@ -207,7 +273,10 @@ test('a device shows its status at a glance and its Nomad history in tabs', asyn
 		`${FAKE_NOMAD_URL}/ui/allocations/${allocationId}/driver/logs?namespace=default`
 	);
 
-	await page.getByRole('tab', { name: /Scheduler evaluations/ }).click();
+	await page
+		.getByRole('list', { name: 'Needs attention' })
+		.getByRole('button', { name: 'Scheduler evaluations' })
+		.click();
 	const evaluations = page.getByRole('table', { name: 'Scheduler evaluations' });
 	await expect(evaluations.getByRole('row', { name: /blocked/ })).toContainText(
 		'3 clients evaluated, 2 filtered out, 1 without capacity'
@@ -226,11 +295,11 @@ test('a failed driver says what Nomad reported, with its events and logs one cli
 	await setScenario(studio.nodeId, { allocation: 'failed' });
 	await signIn(page, ADMIN, detail(studio.nodeId));
 	await expect(page.getByTestId('device-state')).toHaveText('Failed');
-	const failure = page.getByTestId('failure-reason');
+	const failure = page.getByRole('list', { name: 'Needs attention' });
 	await expect(failure).toContainText(
 		'Driver Failure: Failed to start container: exec: "/usr/local/bin/driver": no such file or directory'
 	);
-	await expect(failure.getByRole('link', { name: 'Nomad logs' })).toHaveAttribute(
+	await expect(page.getByRole('link', { name: 'Nomad logs', exact: true })).toHaveAttribute(
 		'href',
 		/\/ui\/allocations\/.+\/driver\/logs/
 	);

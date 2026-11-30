@@ -19,7 +19,9 @@
 	import { Session, setSession } from '#lib/session/session.svelte.js';
 	import { documentTarget, setTheme, ThemePreference } from '#lib/theme/theme.svelte.js';
 	import StartupScreen from '#lib/shell/StartupScreen.svelte';
-	import { Notices, setNotices } from '#lib/shell/notices.js';
+	import { toast } from 'svelte-sonner';
+	import Notifications from '#lib/ui/Notifications.svelte';
+	import { m } from '#lib/paraglide/messages.js';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -28,12 +30,14 @@
 	const queryClient = createQueryClient();
 	const api = createApiClient({ onSessionEnded: () => session.expire() });
 	const session = new Session(httpAuthService(api), {
-		onOperatorChanged: () => queryClient.clear()
+		onOperatorChanged: () => {
+			queryClient.clear();
+			toast.dismiss();
+		}
 	});
 
 	setApi(api);
 	setSession(session);
-	setNotices(new Notices());
 	setTheme(new ThemePreference(documentTarget(), browserStorage()));
 
 	function browserStorage(): Storage | undefined {
@@ -50,6 +54,11 @@
 	});
 
 	// Signed-out operators go to the sign-in page and return to where they were afterwards.
+	$effect(() => {
+		if (session.lastSignOut === 'password-changed')
+			toast.success(m.signin_notice_password_changed());
+		else if (session.lastSignOut === 'signed-out') toast.info(m.signin_notice_signed_out());
+	});
 	$effect(() => {
 		const url = page.url;
 		const onSignIn = url.pathname === '/login';
@@ -73,3 +82,4 @@
 		{@render children()}
 	{/if}
 </QueryClientProvider>
+<Notifications />

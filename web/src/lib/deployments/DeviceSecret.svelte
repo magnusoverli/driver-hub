@@ -4,6 +4,7 @@
 	import { errorMessage } from '#lib/api/messages.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import Button from '#lib/ui/Button.svelte';
+	import { toast } from 'svelte-sonner';
 
 	let {
 		nodeId,
@@ -27,7 +28,7 @@
 					body: { deviceRevision, key: secretKey, value }
 				})
 			);
-			message = m.device_secret_saved();
+			toast.success(m.device_secret_saved());
 		} catch (error) {
 			message = errorMessage(error);
 		} finally {
@@ -43,5 +44,5 @@
 		<input type="password" autocomplete="new-password" bind:value disabled={busy} />
 	</label>
 	<Button type="submit" size="sm" disabled={!value || busy}>{m.device_save_secret()}</Button>
-	<span role="status">{message}</span>
+	{#if message}<span role="alert">{message}</span>{/if}
 </form>

@@ -8,6 +8,7 @@ import {
 	type OperationOutcome
 } from '#lib/operations/operations.js';
 import { m } from '#lib/paraglide/messages.js';
+import { toast } from 'svelte-sonner';
 import { acquire } from './acquire';
 import { releaseVersionLabel } from './versions';
 import { catalogKeys, type BuildInput, type Identity } from './queries';
@@ -19,6 +20,8 @@ type Options = {
 	operations: () => readonly Operation[] | undefined;
 	/** Whether the manager runs downloads and builds in the background. */
 	background: () => boolean;
+	/** Catalog actions notify across pages; the lifecycle dialog shows progress in its form. */
+	notifyOperation?: (operation: Operation) => void;
 };
 
 /**
@@ -28,8 +31,6 @@ type Options = {
 export class Acquisitions {
 	submitting = $state(false);
 	problem = $state<string | null>(null);
-	notice = $state<string | null>(null);
-	buildDriver = $state<string | null>(null);
 	#started = $state<Operation | null>(null);
 	#options: Options;
 
@@ -46,37 +47,34 @@ export class Acquisitions {
 	}
 
 	clear() {
-		this.problem = this.notice = this.buildDriver = this.#started = null;
-	}
-
-	/** Shows a message instead of the last operation's outcome. */
-	tell(message: string) {
-		this.clear();
-		this.notice = message;
+		this.problem = this.#started = null;
 	}
 
 	async start(input: Identity | BuildInput) {
 		if (this.submitting) return;
-		const { api, client, background } = this.#options;
+		const { api, client, background, notifyOperation } = this.#options;
 		this.submitting = true;
 		this.clear();
-		if ('sourceZip' in input) this.buildDriver = input.driverId;
 		try {
 			const result = await acquire(api, input, background());
 			if (result.kind === 'operation') {
 				this.#started = result.operation;
+				notifyOperation?.(result.operation);
 				await client.invalidateQueries({ queryKey: operationKeys.all });
 			} else {
 				const { driverId: driver } = result.release.record;
 				const version = releaseVersionLabel(result.release.record);
-				this.notice =
-					'sourceZip' in input
-						? m.catalog_build_done({ driver, version })
-						: m.catalog_download_done({ driver, version });
+				if (notifyOperation)
+					toast.success(
+						'sourceZip' in input
+							? m.catalog_build_done({ driver, version })
+							: m.catalog_download_done({ driver, version })
+					);
 				await client.invalidateQueries({ queryKey: catalogKeys.retained() });
 			}
 		} catch (error) {
 			this.problem = errorMessage(error);
+			if (notifyOperation) toast.error(this.problem, { important: true });
 		} finally {
 			this.submitting = false;
 		}

@@ -6,6 +6,10 @@
 	import { page } from '$app/state';
 	import { getApi } from '#lib/api/context.js';
 	import { retainedQuery } from '#lib/catalog/queries.js';
+	import {
+		followOperations,
+		setOperationNotifier
+	} from '#lib/catalog/operation-notifications.svelte.js';
 	import { retainedVersionLabel } from '#lib/catalog/versions.js';
 	import { unwrap } from '#lib/api/client.js';
 	import { deviceName } from '#lib/deployments/view.js';
@@ -59,6 +63,7 @@
 	const running = $derived(
 		(operations.data ?? []).filter((operation) => operation.state === 'running').length
 	);
+	setOperationNotifier(followOperations(() => operations.data));
 
 	// Devices and releases to jump to, loaded only while the palette is open.
 	const deployments = createQuery(() => ({
@@ -103,7 +108,6 @@
 <div class="shell">
 	<TopBar
 		{operator}
-		namespace={nomad.data?.state === 'connected' ? nomad.data.namespace : undefined}
 		{siteIssues}
 		{shortcut}
 		canChangePassword={session.managesOwnPassword}

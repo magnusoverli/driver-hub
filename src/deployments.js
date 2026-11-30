@@ -97,7 +97,10 @@ function currentAllocation(allocations, stopping) {
     .sort((a, b) => (b.JobVersion ?? 0) - (a.JobVersion ?? 0) || (b.CreateIndex ?? 0) - (a.CreateIndex ?? 0));
   if (!wanted.length) return null;
   const current = wanted[0];
-  return { ...allocationView(current), ...(['failed', 'lost'].includes(current.ClientStatus) && { events: taskEvents(current) }) };
+  const view = allocationView(current);
+  const needsEvents = ['failed', 'lost'].includes(view.status) ||
+    ((view.status === 'pending' || view.taskState === 'pending') && view.restarts > 0);
+  return { ...view, ...(needsEvents && { events: taskEvents(current) }) };
 }
 
 function jobId(nodeId) {
@@ -283,10 +286,11 @@ export class Deployments {
       revision: record.runtimeRevision ?? 0, deviceRevision: record.deviceRevision, runtimeState: state,
       runtimeObservedAt: new Date().toISOString(),
       pendingDeletion: record.deleting !== undefined, status: state === 'present' ? job.Status : state };
-    const view = detail ? { ...spec, ...base, binding: record.binding, image: device.image, inheritsSite: Boolean(spec.videoIPath),
+    const { allocation, ...placement } = await this.summaryPlacement(state === 'present' ? job : null, allocations);
+    const view = detail ? { ...spec, ...base, ...placement, binding: record.binding, image: device.image, inheritsSite: Boolean(spec.videoIPath),
       previousVersion: device.previous?.version ?? null, ...(backup && { backupImageClient: backup }),
       allocations: this.allocationDetails(allocations) } :
-      { ...base, ...await this.summaryPlacement(state === 'present' ? job : null, allocations) };
+      { ...base, ...placement, allocation };
     return { view, profile: spec.videoIPath };
   }
 
@@ -435,7 +439,8 @@ export class Deployments {
     const active = running(job) && live.length === 1 && live[0].DesiredStatus === 'run' &&
       live[0].ClientStatus === 'running' && live[0].TaskStates?.driver?.State === 'running' &&
       Number.isSafeInteger(job.Version) && live[0].JobVersion === job.Version && live[0];
-    const [observation, backup] = await Promise.all([this.observe(job, allocations),
+    const [observation, { placementFailures }, backup] = await Promise.all([this.observe(job, allocations),
+      this.summaryPlacement(job, allocations),
       active ? backupImageClient(this.nomad, job, active).catch(() => null) : null]);
     return {
       ...spec, label: this.label(nodeId), revision: job.JobModifyIndex,
@@ -443,7 +448,7 @@ export class Deployments {
       inheritsSite: Boolean(spec.videoIPath),
       image: job.TaskGroups[0].Tasks[0].Config.image,
       previousVersion: JSON.parse(job.Meta.previous ?? 'null')?.version ?? null,
-      ...observation, ...(backup && { backupImageClient: backup }),
+      ...observation, ...(placementFailures && { placementFailures }), ...(backup && { backupImageClient: backup }),
       allocations: this.allocationDetails(allocations)
     };
   }

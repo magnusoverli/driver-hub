@@ -172,7 +172,7 @@ const schemas = {
       description: 'Whether the deployment takes its VideoIPath target and token from the site, as saved at staging.' },
     previousVersion: { type: ['string', 'null'] }, binding: object({ address: str, namespace: str }),
     ...observation, ...deviceState, requested: values('stopped', 'running'),
-    allocations: array(allocation), backupImageClient: str
+    allocations: array(allocation), placementFailures, backupImageClient: str
   }, [...Object.keys(identity), 'nodeId', 'label', 'settings', 'revision', 'image', 'requiresOriginalStopped',
     'inheritsSite', 'previousVersion', ...Object.keys(observation), 'requested', 'allocations']),
   DeploymentSummary: object({

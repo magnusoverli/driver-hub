@@ -21,6 +21,7 @@
 		checkState,
 		checkStateLabel,
 		deviceName,
+		deviceIssues,
 		evidenceText,
 		deviceContact,
 		integrationStage,
@@ -110,6 +111,7 @@
 			{@const update = updates.get(row.nodeId)}
 			{@const run = runState(row)}
 			{@const check = checkState(row)}
+			{@const issues = deviceIssues(row)}
 			{@const started = run === 'running' ? row.allocation?.startedAt : undefined}
 			<tr
 				data-row-link
@@ -134,6 +136,13 @@
 						>
 							{deviceName(row)}
 						</a>
+						{#if issues.length}
+							<span class="issue-reason">
+								{issues.length > 1
+									? m.attention_more({ reason: issues[0].reason, count: issues.length - 1 })
+									: issues[0].reason}
+							</span>
+						{/if}
 						<span class="meta">
 							<span class="mono" title={row.nodeId}>{shortId(row.nodeId)}</span>
 							{#if row.requiresOriginalStopped}
@@ -296,6 +305,14 @@
 
 	.name:hover {
 		text-decoration: underline;
+	}
+
+	.issue-reason {
+		max-width: 34ch;
+		white-space: normal;
+		overflow-wrap: anywhere;
+		font-size: var(--text-sm);
+		color: var(--text-2);
 	}
 
 	.unnamed {

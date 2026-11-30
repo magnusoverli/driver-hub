@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
 	import { untrack } from 'svelte';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
@@ -74,7 +75,6 @@
 	let attempted = $state(false);
 	let busy = $state(false);
 	let problem = $state<SiteProblem | null>(null);
-	let saved = $state<string | null>(null);
 	/** Shows the field for more tokens; a new target or an empty pool always shows it. */
 	let addingTokens = $state(false);
 	type Check = ResponseBody<'/site/videoipath/check', 'post'>;
@@ -110,7 +110,6 @@
 	let removeOpen = $state(false);
 	let removeBusy = $state(false);
 	let removeProblem = $state<string | null>(null);
-	let removedNotice = $state<string | null>(null);
 
 	async function confirmRemove() {
 		if (!removing || !site.data) return;
@@ -121,9 +120,12 @@
 			queryClient.setQueryData(siteKeys.settings(), result);
 			// The form keeps what the operator typed; only the revision moves on.
 			revision = result.revision;
-			removedNotice = m.videoipath_token_removed({
-				fingerprint: removing.tokenFingerprint.slice(0, 16)
-			});
+			toast.info(
+				m.videoipath_token_removed({
+					fingerprint: removing.tokenFingerprint.slice(0, 16)
+				}),
+				{ description: m.videoipath_token_revoke() }
+			);
 			removeOpen = false;
 		} catch (error) {
 			removeProblem = siteProblem(error).message;
@@ -336,7 +338,7 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		attempted = true;
-		problem = saved = null;
+		problem = null;
 		if (!endpoint || tokensError || sharedError || readerError || revision === null) return;
 		if (mode === 'per-device' && !samePool && newTokens.length === 0) return;
 		busy = true;
@@ -346,7 +348,7 @@
 			queryClient.setQueryData(siteKeys.settings(), result);
 			fill(result);
 			const added = result.videoipath.pool.length - previousCount;
-			saved = added > 0 ? m.videoipath_saved_tokens({ count: added }) : m.videoipath_saved();
+			toast.success(added > 0 ? m.videoipath_saved_tokens({ count: added }) : m.videoipath_saved());
 			void queryClient.invalidateQueries({ queryKey: systemKeys.all });
 			void queryClient.invalidateQueries({ queryKey: deploymentKeys.all });
 			if (result.videoipath.url) await checkSavedTarget(result.videoipath.url);
@@ -394,9 +396,6 @@
 	<Callout tone="warn" title={m.videoipath_pool_empty_title()}>
 		{m.videoipath_pool_empty_body()}
 	</Callout>
-{/if}
-{#if removedNotice}
-	<Callout title={removedNotice} live>{m.videoipath_token_revoke()}</Callout>
 {/if}
 
 <DetailTabs
@@ -644,9 +643,6 @@
 				</Button>
 				<span class="note">{m.videoipath_submit_note()}</span>
 			</div>
-			{#if saved}
-				<Callout tone="ok" title={saved} live />
-			{/if}
 		</form>
 	{/if}
 {/snippet}

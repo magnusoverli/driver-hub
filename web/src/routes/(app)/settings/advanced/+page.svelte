@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
 	import { untrack } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { getApi } from '#lib/api/context.js';
@@ -43,7 +44,6 @@
 	let basis = $state<Site | null>(null);
 	let busy = $state(false);
 	let problem = $state<SiteProblem | null>(null);
-	let saved = $state(false);
 
 	function fill(settings: Site) {
 		buildsEnabled = settings.manager.buildsEnabled;
@@ -64,7 +64,6 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		problem = null;
-		saved = false;
 		if (!basis || !site.data) return;
 		busy = true;
 		try {
@@ -75,7 +74,7 @@
 			});
 			queryClient.setQueryData(siteKeys.settings(), result);
 			fill(result);
-			saved = true;
+			toast.success(m.manager_saved());
 			void queryClient.invalidateQueries({ queryKey: systemKeys.all });
 		} catch (error) {
 			problem =
@@ -193,7 +192,6 @@
 		<div class="panel">
 			<DetailSection title={m.manager_features_title()}>
 				<form class="form" onsubmit={submit} novalidate>
-					{#if saved}<Callout tone="ok" title={m.manager_saved()} live />{/if}
 					{#if problem}
 						<Callout tone={problem.kind === 'conflict' ? 'warn' : 'fail'} live>
 							{problem.message}

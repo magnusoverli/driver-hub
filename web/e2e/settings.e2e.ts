@@ -35,7 +35,9 @@ test('Nomad settings distinguish the Hub download address from the optional Noma
 	const ui = jobs.getByLabel('Nomad web interface', { exact: true });
 	await expect(ui).toHaveCount(0);
 	await override.check();
-	const saved = jobs.getByText('Saved. New jobs and device pages use these values.');
+	const saved = page
+		.getByRole('region', { name: /Notifications/ })
+		.getByText('Saved. New jobs and device pages use these values.');
 	await ui.fill('http://nomad.site.example/ui');
 	await jobs.getByRole('button', { name: 'Save' }).click();
 	await expect(jobs.getByText('Enter an HTTP or HTTPS address without a path')).toBeVisible();
@@ -160,10 +162,13 @@ test('Advanced lists the startup settings and where each comes from, without sec
 	const timings = features.getByLabel('Request timings');
 	await timings.check();
 	await features.getByRole('button', { name: 'Save' }).click();
-	await expect(features.getByText('Saved.')).toBeVisible();
+	const saved = page
+		.getByRole('region', { name: /Notifications/ })
+		.getByText('Saved.', { exact: true });
+	await expect(saved).toBeVisible();
 	await page.reload();
 	await expect(timings).toBeChecked();
 	await timings.uncheck();
 	await features.getByRole('button', { name: 'Save' }).click();
-	await expect(features.getByText('Saved.')).toBeVisible();
+	await expect(saved).toBeVisible();
 });

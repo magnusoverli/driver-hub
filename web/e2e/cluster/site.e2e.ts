@@ -41,14 +41,17 @@ test('the Nomad page reports the connection and saves only after reaching the le
 	await form.getByLabel('Hub download address').fill('hub.site.example');
 	await form.getByLabel('Datacenters').fill('dc1, dc2');
 	await form.getByRole('button', { name: 'Check and save' }).click();
-	await expect(form.getByText('Saved. Hub reached the Nomad leader.')).toBeVisible();
+	const saved = page
+		.getByRole('region', { name: /Notifications/ })
+		.getByText('Saved. Hub reached the Nomad leader.');
+	await expect(saved).toBeVisible();
 	await page.reload();
 	await expect(form.getByLabel('Datacenters')).toHaveValue('dc1, dc2');
 	await expect(form.getByLabel('Hub download address')).toHaveValue('hub.site.example');
 
 	await form.getByLabel('Datacenters').fill('dc1');
 	await form.getByRole('button', { name: 'Check and save' }).click();
-	await expect(form.getByText('Saved. Hub reached the Nomad leader.')).toBeVisible();
+	await expect(saved).toBeVisible();
 	await expect(form.getByLabel('Datacenters')).toHaveValue('dc1');
 });
 
@@ -85,7 +88,11 @@ test('per-device tokens are added to a pool, and assignments show which device h
 		})
 	);
 	await form.getByRole('button', { name: 'Save', exact: true }).click();
-	await expect(form.getByText('VideoIPath settings saved. Tokens added: 3.')).toBeVisible();
+	await expect(
+		page
+			.getByRole('region', { name: /Notifications/ })
+			.getByText('VideoIPath settings saved. Tokens added: 3.')
+	).toBeVisible();
 	await expect(page.getByText(/could not reach|timed out/)).toBeVisible();
 	await expect(form.getByLabel('Reader username')).toHaveValue('test-reader');
 	await expect(form.getByLabel('Reader password')).toHaveValue('');

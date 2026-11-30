@@ -8,10 +8,9 @@ import {
 	evidenceText,
 	inventoryState,
 	integrationStage,
-	integrationHealth,
 	videoIPathConnectivity,
 	deviceContact,
-	deviceIssue,
+	deviceIssues,
 	runState,
 	filterQuery,
 	hopExplanations,
@@ -19,7 +18,6 @@ import {
 	labelProblem,
 	matchesFilter,
 	matchesSearch,
-	needsAttention,
 	shortDigest,
 	sortByName,
 	updateHints,
@@ -61,15 +59,6 @@ describe('condition', () => {
 		);
 		expect(condition({ ...running, requested: 'stopped', allocation: null })).toBe('stopped');
 		expect(condition({ ...running, requested: null })).toBe('unavailable');
-	});
-
-	it('asks for attention only on evidence of failure or missing status', () => {
-		expect(needsAttention('check-failed')).toBe(true);
-		expect(needsAttention('allocation-failed')).toBe(true);
-		expect(needsAttention('unavailable')).toBe(true);
-		expect(needsAttention('starting')).toBe(false);
-		expect(needsAttention('running')).toBe(false);
-		expect(needsAttention('stopped')).toBe(false);
 	});
 });
 
@@ -121,11 +110,13 @@ describe('run, check and inventory states', () => {
 		expect(integrationStage(row)).toBe('In topology');
 		expect(videoIPathConnectivity(row).label).toBe('Unreachable');
 		expect(deviceContact(row).label).toBe('Connected');
-		expect(integrationHealth(row).label).toContain('Out of sync');
-		expect(deviceIssue(row)?.reason).toContain('Unreachable');
+		expect(deviceIssues(row).map((issue) => issue.reason)).toEqual([
+			'VideoIPath cannot reach the device',
+			'VideoIPath topology is out of sync'
+		]);
 		row.approvalEvidence.device = { id: 'device3', syncSeverity: 2, stateName: 'normal' };
 		expect(integrationStage(row)).toBe('Integrated');
-		expect(deviceIssue(row)).toBeNull();
+		expect(deviceIssues(row)).toEqual([]);
 		expect(videoIPathConnectivity(row).label).toBe('Unknown');
 		row.approvalEvidence.device = { id: 'device3', syncSeverity: 1, reachable: true };
 		expect(integrationStage(row)).toBe('Integrated');
@@ -142,6 +133,115 @@ describe('run, check and inventory states', () => {
 		expect(videoIPathConnectivity(row)).toEqual({ label: 'Not added', tone: 'muted' });
 		expect(matchesFilter(row, 'attention')).toBe(false);
 		expect(matchesFilter({ ...row, communication: 'check-failed' }, 'attention')).toBe(true);
+	});
+});
+
+describe('attention reasons', () => {
+	const observedAt = '2026-11-30T18:25:46Z';
+	it.each([
+		[
+			{ allocation: { ...running.allocation!, status: 'lost' } },
+			'Allocation failed',
+			'allocations'
+		],
+		[
+			{
+				allocation: null,
+				placementFailures: [
+					{
+						group: 'driver',
+						nodesEvaluated: 2,
+						nodesFiltered: 1,
+						nodesExhausted: 1,
+						resources: { memory: 1 },
+						constraints: {}
+					}
+				]
+			},
+			'Nomad cannot place the driver',
+			'evaluations'
+		],
+		[
+			{ deviceConnection: { state: 'disconnected', detail: 'TCP connection closed' } },
+			'device is disconnected: TCP connection closed',
+			'status'
+		],
+		[{ communication: 'check-failed' }, 'Combined driver check failed', 'status'],
+		[{ runtimeState: 'unknown' }, 'Nomad could not report', 'status'],
+		[{ runtimeState: 'other_target' }, 'Different Nomad target', 'status'],
+		[{ runtimeState: 'conflict' }, 'Job changed outside Hub', 'status'],
+		[{ runtimeState: 'missing' }, 'Job missing', 'status'],
+		[{ pendingDeletion: true }, 'Deletion needs cleanup', 'events']
+	] satisfies [Partial<DeploymentSummary>, string, string][])(
+		'explains %j',
+		(fields, reason, evidence) => {
+			const row = { ...running, ...fields };
+			expect(matchesFilter(row, 'attention')).toBe(true);
+			const issues = deviceIssues(row);
+			expect(issues).toHaveLength(1);
+			expect(issues[0].reason).toContain(reason);
+			expect(issues[0].evidence).toBe(evidence);
+		}
+	);
+
+	it('preserves independent observations and their timestamps as each recovers', () => {
+		const row: DeploymentSummary = {
+			...running,
+			approval: 'verified',
+			approvalEvidence: {
+				reason: 'inventory_match',
+				observedAt,
+				device: { id: 'device3', syncSeverity: 0, stateName: 'No_Contact' }
+			}
+		};
+		expect(deviceIssues(row)).toMatchObject([
+			{
+				reason: 'VideoIPath reports device state: No_Contact',
+				source: 'VideoIPath',
+				at: observedAt
+			},
+			{
+				reason: 'VideoIPath reports no driver for this topology device',
+				evidence: 'videoipath',
+				at: observedAt
+			}
+		]);
+		row.approvalEvidence.device!.stateName = 'normal';
+		expect(deviceIssues(row)).toHaveLength(1);
+		row.approvalEvidence.device!.syncSeverity = 1;
+		expect(matchesFilter(row, 'attention')).toBe(false);
+	});
+
+	it('shows the failure behind a retrying start, but drops it once the allocation runs', () => {
+		const allocation = {
+			...running.allocation!,
+			status: 'pending',
+			restarts: 1,
+			events: [
+				{ type: 'Driver Failure', failsTask: true, message: 'Container exited', time: observedAt }
+			]
+		};
+		expect(deviceIssues({ ...running, allocation })).toMatchObject([
+			{
+				reason: 'Driver Failure: Container exited',
+				source: 'Nomad',
+				at: observedAt,
+				evidence: 'allocations'
+			}
+		]);
+		expect(deviceIssues({ ...running, allocation: { ...allocation, status: 'running' } })).toEqual(
+			[]
+		);
+	});
+
+	it('does not flag an ordinary start, intentional stop, unsupported check or missing inventory entry', () => {
+		for (const row of [
+			running,
+			{ ...running, allocation: null },
+			{ ...running, requested: 'stopped' as const, allocation: null },
+			{ ...running, approval: 'not-added' as const }
+		])
+			expect(deviceIssues(row)).toEqual([]);
 	});
 });
 

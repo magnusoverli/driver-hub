@@ -23,7 +23,8 @@
 	import { operationKeys } from '#lib/operations/operations.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
-	import { getNotices } from '#lib/shell/notices.js';
+	import { toast } from 'svelte-sonner';
+	import { getOperationNotifier } from '#lib/catalog/operation-notifications.svelte.js';
 	import { capabilitiesQuery } from '#lib/system/queries.js';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -42,7 +43,7 @@
 	const api = getApi();
 	const session = getSession();
 	const queryClient = useQueryClient();
-	const notices = getNotices();
+	const notifyOperation = getOperationNotifier();
 
 	const identity = $derived({
 		driverId: page.params.driverId ?? '',
@@ -83,32 +84,27 @@
 
 	let removeOpen = $state(false);
 	let downloading = $state(false);
-	let notice = $state<string | null>(null);
-	let problem = $state<string | null>(null);
 
 	async function download() {
 		downloading = true;
-		problem = notice = null;
 		try {
 			const result = await acquire(api, identity, capabilities.data?.asyncAcquisition === true);
 			if (result.kind === 'operation') {
-				notice = m.release_download_started();
+				notifyOperation(result.operation);
 				void queryClient.invalidateQueries({ queryKey: operationKeys.all });
 			} else {
+				toast.success(m.catalog_download_done({ driver: identity.driverId, version: label }));
 				void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
 			}
 		} catch (error) {
-			problem = errorMessage(error);
+			toast.error(errorMessage(error), { important: true });
 		} finally {
 			downloading = false;
 		}
 	}
 
 	async function removed() {
-		notices.leave('/(app)/drivers/[driverId]', {
-			tone: 'info',
-			title: m.release_removed({ driver: identity.driverId, version: label })
-		});
+		toast.info(m.release_removed({ driver: identity.driverId, version: label }));
 		queryClient.removeQueries({ queryKey: catalogKeys.all });
 		await goto(resolve('/(app)/drivers/[driverId]', { driverId: identity.driverId }));
 	}
@@ -170,14 +166,6 @@
 			{/if}
 		{/snippet}
 	</PageHeader>
-
-	{#if notice}
-		<Callout title={notice} live>
-			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d path plus query -->
-			<a href={`${resolve('/(app)/activity')}?tab=downloads`}>{m.catalog_all_activity()}</a>
-		</Callout>
-	{/if}
-	{#if problem}<Callout tone="fail" title={problem} live />{/if}
 
 	<DetailTabs
 		label={m.release_tabs_label()}

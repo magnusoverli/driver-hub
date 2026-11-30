@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
@@ -66,7 +67,6 @@
 	let createOpen = $state(false);
 	let editOpen = $state(false);
 	let editing = $state<Account | null>(null);
-	let notice = $state<string | null>(null);
 
 	function edit(account: Account) {
 		editing = account;
@@ -93,7 +93,7 @@
 		deleteProblem = null;
 		try {
 			await deleteAccount(api, deleting.username);
-			notice = m.users_notice_deleted({ username: deleting.username });
+			toast.success(m.users_notice_deleted({ username: deleting.username }));
 			deleteOpen = false;
 			void queryClient.invalidateQueries({ queryKey: userKeys.all });
 		} catch (error) {
@@ -107,12 +107,12 @@
 	}
 
 	function created(account: Account) {
-		notice = m.users_notice_created({ username: account.username });
+		toast.success(m.users_notice_created({ username: account.username }));
 		void queryClient.invalidateQueries({ queryKey: userKeys.all });
 	}
 
 	function saved(account: Account) {
-		notice = m.users_notice_saved({ username: account.username });
+		toast.success(m.users_notice_saved({ username: account.username }));
 		void queryClient.invalidateQueries({ queryKey: userKeys.all });
 	}
 </script>
@@ -124,8 +124,6 @@
 		</Button>
 	{/snippet}
 </PageHeader>
-
-{#if notice}<Callout title={notice} live />{/if}
 
 {#if users.error}
 	<Callout tone="fail" title={m.users_error_title()} live>{users.error.message}</Callout>

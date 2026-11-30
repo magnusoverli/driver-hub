@@ -67,7 +67,11 @@ test('with shared writers on, deletion is explained and refused before anything 
 	const jobs = page.getByRole('region', { name: 'Nomad jobs', exact: true });
 	await jobs.getByLabel("Other tools also change Hub's jobs").check();
 	await jobs.getByRole('button', { name: 'Save' }).click();
-	await expect(jobs.getByText('Saved. New jobs and device pages use these values.')).toBeVisible();
+	await expect(
+		page
+			.getByRole('region', { name: /Notifications/ })
+			.getByText('Saved. New jobs and device pages use these values.')
+	).toBeVisible();
 
 	await page.goto(`/devices/${spare.nodeId}`);
 	await page.getByRole('button', { name: 'More actions' }).click();

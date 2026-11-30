@@ -6,6 +6,7 @@
 	import Upload from '@lucide/svelte/icons/upload';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { m } from '#lib/paraglide/messages.js';
+	import { toast } from 'svelte-sonner';
 	import Button from '#lib/ui/Button.svelte';
 	import type { Acquisitions } from './acquisitions.svelte.js';
 	import BuildDialog from './BuildDialog.svelte';
@@ -32,9 +33,7 @@
 
 	function imported(release: Identity) {
 		onImported?.();
-		acquisitions.tell(
-			m.catalog_import_done({ driver: release.driverId, version: release.version })
-		);
+		toast.success(m.catalog_import_done({ driver: release.driverId, version: release.version }));
 		void client.invalidateQueries({ queryKey: catalogKeys.retained() });
 	}
 </script>

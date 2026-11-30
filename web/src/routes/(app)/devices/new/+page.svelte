@@ -32,7 +32,7 @@
 	import { deviceName, imageDigest, labelProblem } from '#lib/deployments/view.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
-	import { getNotices } from '#lib/shell/notices.js';
+	import { toast } from 'svelte-sonner';
 	import { capabilitiesQuery, systemKeys } from '#lib/system/queries.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
@@ -50,7 +50,6 @@
 
 	const api = getApi();
 	const session = getSession();
-	const notices = getNotices();
 	const client = useQueryClient();
 	const formId = $props.id();
 	const capabilities = createQuery(() => capabilitiesQuery(api));
@@ -281,10 +280,8 @@
 				try {
 					await applyAction(api, 'start', target);
 				} catch (error) {
-					notices.leave(`/devices/${submission.nodeId}`, {
-						tone: 'warn',
-						title: m.stage_start_attention(),
-						body: actionProblem(error, 'apply').message
+					toast.warning(m.stage_start_attention(), {
+						description: actionProblem(error, 'apply').message
 					});
 				}
 			}

@@ -27,7 +27,6 @@
 	} from '#lib/deployments/view.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
-	import { getNotices } from '#lib/shell/notices.js';
 	import { capabilitiesQuery } from '#lib/system/queries.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
@@ -45,7 +44,6 @@
 	const api = getApi();
 	const session = getSession();
 	// Outcomes of actions that led here, such as deleting a device.
-	const notices = getNotices().take('/(app)/devices');
 	const capabilities = createQuery(() => capabilitiesQuery(api));
 	const cluster = $derived(capabilities.data?.nomadConfigured === true);
 	const deployments = createQuery(() => deploymentsQuery(api));
@@ -142,10 +140,6 @@
 		{/if}
 	{/snippet}
 </PageHeader>
-
-{#each notices as notice, index (index)}
-	<Callout tone={notice.tone} title={notice.title} live>{notice.body}</Callout>
-{/each}
 
 {#if capabilities.error}
 	<Callout tone="fail" title={m.devices_error_title()} live>

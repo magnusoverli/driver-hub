@@ -144,30 +144,8 @@ export function videoIPathConnectivity(row: IntegrationInput): {
 }
 
 export function topologySyncIssue(sync?: number) {
-	if (sync === 0) return m.integration_no_driver();
-	if (sync === 3) return m.integration_out_of_sync();
-}
-
-export function integrationHealth(row: IntegrationInput): { label: string; tone: IndicatorTone } {
-	const device = row.approval === 'verified' ? row.approvalEvidence.device : undefined;
-	const state = device?.stateName;
-	const reachable = device?.reachable;
-	const syncIssue = topologySyncIssue(device?.syncSeverity);
-	const failed =
-		reachable === false ||
-		['nocontact', 'error'].includes(state?.toLowerCase().replace(/[-_ ]/g, '') ?? '');
-	const contact = reachable === undefined ? undefined : videoIPathConnectivity(row).label;
-	const label = [syncIssue, state, contact].filter(Boolean).join(' · ');
-	return {
-		label: label || m.state_unknown(),
-		tone: failed
-			? 'fail'
-			: syncIssue
-				? 'warn'
-				: reachable || state?.toLowerCase() === 'normal'
-					? 'ok'
-					: 'neutral'
-	};
+	if (sync === 0) return m.attention_no_driver();
+	if (sync === 3) return m.attention_out_of_sync();
 }
 
 export function deviceContact(row: Pick<DeploymentSummary, 'deviceConnection'>): {
@@ -186,24 +164,45 @@ export function deviceContact(row: Pick<DeploymentSummary, 'deviceConnection'>):
 	}
 }
 
-/** The most actionable observation first. Missing runtime evidence ranks after reported faults. */
-export function deviceIssue(row: DeploymentSummary) {
+type IssueInput = StatusInput &
+	Pick<
+		DeploymentSummary,
+		| 'placementFailures'
+		| 'deviceConnection'
+		| 'communicationEvidence'
+		| 'runtimeObservedAt'
+		| 'pendingDeletion'
+	>;
+export type IssueEvidence = 'allocations' | 'evaluations' | 'status' | 'videoipath' | 'events';
+export function evidenceTab(evidence: IssueEvidence) {
+	return evidence === 'status' || evidence === 'videoipath' ? 'overview' : evidence;
+}
+type DeviceIssue = {
+	reason: string;
+	source: string;
+	at?: string;
+	rank: 0 | 1 | 2;
+	evidence: IssueEvidence;
+};
+
+/** Ordered by operator priority. A device is counted once, however many observations explain it. */
+export function deviceIssues(row: IssueInput): DeviceIssue[] {
+	const issues: DeviceIssue[] = [];
 	const allocation = row.allocation;
 	const run = runState(row);
-	if (run === 'failed') {
-		const event = failureReason(allocation);
-		return {
+	const event = failureReason(allocation);
+	if (run === 'failed' || (run === 'starting' && event && (allocation?.restarts ?? 0) > 0)) {
+		issues.push({
 			source: 'Nomad',
 			reason: event
 				? failureText(event)
 				: allocation?.description || m.condition_allocation_failed(),
 			at: event?.time ?? row.runtimeObservedAt,
 			rank: 0,
-			tab: 'allocations'
-		};
+			evidence: 'allocations'
+		});
 	}
-	const blocked = row.placementFailures?.[0];
-	if (run === 'starting' && blocked) {
+	for (const blocked of run === 'starting' ? (row.placementFailures ?? []) : []) {
 		const reason = [
 			m.placement_summary({
 				group: blocked.group,
@@ -214,60 +213,66 @@ export function deviceIssue(row: DeploymentSummary) {
 			...Object.keys(blocked.resources),
 			...Object.keys(blocked.constraints)
 		].join(' · ');
-		return { source: 'Nomad', reason, at: row.runtimeObservedAt, rank: 0, tab: 'evaluations' };
+		issues.push({
+			source: 'Nomad',
+			reason: m.attention_blocked({ detail: reason }),
+			at: row.runtimeObservedAt,
+			rank: 0,
+			evidence: 'evaluations'
+		});
 	}
 	if (row.deviceConnection?.state === 'disconnected') {
-		return {
+		issues.push({
 			source: m.contact_source(),
-			reason: row.deviceConnection.detail || m.contact_disconnected(),
+			reason: [m.attention_device_disconnected(), row.deviceConnection.detail]
+				.filter(Boolean)
+				.join(': '),
 			at: row.deviceConnection.observedAt,
-			rank: 0
-		};
+			rank: 0,
+			evidence: 'status'
+		});
 	}
-	const health = integrationHealth(row);
-	if (run !== 'stopped' && health.tone === 'fail') {
-		return {
-			source: 'VideoIPath',
-			reason: health.label,
-			at: row.approvalEvidence.observedAt,
-			rank: 0
-		};
+	const device = row.approval === 'verified' ? row.approvalEvidence.device : undefined;
+	const vip = {
+		source: 'VideoIPath',
+		at: row.approvalEvidence.observedAt,
+		evidence: 'videoipath'
+	} as const;
+	if (run !== 'stopped' && device) {
+		if (device.reachable === false)
+			issues.push({ ...vip, reason: m.attention_unreachable(), rank: 0 });
+		const state = device.stateName;
+		if (state && ['nocontact', 'error'].includes(state.toLowerCase().replace(/[-_ ]/g, '')))
+			issues.push({ ...vip, reason: m.attention_device_state({ state }), rank: 0 });
 	}
 	if (checkState(row) === 'failing') {
-		return {
+		issues.push({
 			source: 'Nomad',
 			reason: m.condition_check_failed(),
 			at: row.communicationEvidence.observedAt,
-			rank: 0
-		};
+			rank: 0,
+			evidence: 'status'
+		});
 	}
-	if (
-		row.approval === 'verified' &&
-		[0, 3].includes(row.approvalEvidence.device?.syncSeverity ?? -1)
-	) {
-		return {
-			source: 'VideoIPath',
-			reason: health.label,
-			at: row.approvalEvidence.observedAt,
-			rank: 1
-		};
-	}
-	const issue = runtimeIssue(row);
+	const sync = topologySyncIssue(device?.syncSeverity);
+	if (sync) issues.push({ ...vip, reason: sync, rank: 1 });
+	if (row.pendingDeletion)
+		issues.push({
+			source: 'Driver Hub',
+			reason: m.runtime_pending_delete(),
+			rank: 2,
+			evidence: 'events'
+		});
+	const issue = runtimeIssue({ runtimeState: row.runtimeState });
 	if (run === 'unknown' || issue)
-		return {
+		issues.push({
 			source: 'Nomad',
-			reason: issue ?? m.condition_unavailable(),
+			reason: row.runtimeState === 'unknown' || !issue ? m.attention_runtime_unknown() : issue,
 			at: row.runtimeObservedAt,
-			rank: 2
-		};
-	return null;
-}
-
-const attention = new Set<Condition>(['unavailable', 'allocation-failed', 'check-failed']);
-
-/** Conditions an operator should look at: Hub has evidence of a failure, or no status at all. */
-export function needsAttention(value: Condition): boolean {
-	return attention.has(value);
+			rank: 2,
+			evidence: 'status'
+		});
+	return issues;
 }
 
 const conditionLabels: Record<Condition, () => string> = {
@@ -340,7 +345,7 @@ export function matchesFilter(
 		case 'updates':
 			return updates.has(row.nodeId);
 		case 'attention':
-			return deviceIssue(row) !== null;
+			return deviceIssues(row).length > 0;
 		case 'running':
 		case 'starting':
 		case 'failed':
