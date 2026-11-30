@@ -9,6 +9,7 @@ const configuredDrivers = `${driverConfig}*%20where%20config.driver.name='spec23
 // Same field projection as the VideoIPath Inventory summary. Never request a device's complete config.
 const deviceStatus = 'status/devices/*/state,stateName,connectivity,alarms,config/desc/label/**';
 const inspectNodes = 'status/collector/inspect/nodeStatus/*/';
+const topologyDevices = "config/network/nGraphElements/*%20where%20type='baseDevice'/_id,type,isVirtual/**";
 const rolePath = 'config/security/users/roles/device_access/permissions/byResourceType/device/verbs/*';
 const refreshMs = 10_000;
 const expiryMs = 30_000;
@@ -182,6 +183,24 @@ export class InventoryReader {
         ]);
         if (sync.status === 'fulfilled') placement = sync.value;
         if (reachable.status === 'fulfilled') reachability = reachable.value;
+        if ([...ids].some(id => !placement?.get(id))) {
+          // A real topology device with the verified inventory key is positive evidence even
+          // without Inspect sync data or map coordinates. Absence from this read proves nothing.
+          try {
+            const topology = await read(`${dataPath}${topologyDevices}`);
+            const rows = topology?.config?.network?.nGraphElements?._items;
+            requireEvidence(Array.isArray(rows));
+            placement ??= new Map();
+            for (const row of rows) {
+              if (row?.type === 'baseDevice' && row.isVirtual === false &&
+                ids.has(row._id) && !placement.get(row._id)) {
+                placement.set(row._id, { inTopology: true });
+              }
+            }
+          } catch {
+            // Topology visibility is optional; keep the inventory and Inspect evidence.
+          }
+        }
         try {
           const data = await read(`${dataPath}${deviceStatus}`);
           const rows = data?.status?.devices?._items;

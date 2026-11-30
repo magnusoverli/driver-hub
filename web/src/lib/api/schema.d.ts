@@ -1312,6 +1312,7 @@ export interface components {
                     alarms?: unknown;
                     syncSeverity?: number;
                     reachable?: boolean;
+                    inTopology?: boolean;
                 };
             };
             communicationEvidence: {
@@ -1400,6 +1401,7 @@ export interface components {
                     alarms?: unknown;
                     syncSeverity?: number;
                     reachable?: boolean;
+                    inTopology?: boolean;
                 };
             };
             communicationEvidence: {

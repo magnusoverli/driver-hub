@@ -15,6 +15,7 @@
 		readerReason,
 		runState,
 		sortByName,
+		topologyMembership,
 		updateHints,
 		type DeploymentFilter
 	} from '#lib/deployments/view.js';
@@ -111,10 +112,10 @@
 	const running = $derived(rows.filter((row) => runState(row) === 'running'));
 	const added = $derived(rows.filter((row) => row.approval === 'verified'));
 	const unplaced = $derived(
-		added.filter((row) => row.approvalEvidence.device?.syncSeverity === 2).length
+		added.filter((row) => topologyMembership(row) === false).length
 	);
 	const unknownPlacement = $derived(
-		added.filter((row) => row.approvalEvidence.device?.syncSeverity === undefined).length
+		added.filter((row) => topologyMembership(row) === undefined).length
 	);
 
 	const devices = resolve('/(app)/devices');

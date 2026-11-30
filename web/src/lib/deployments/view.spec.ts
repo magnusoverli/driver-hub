@@ -124,6 +124,8 @@ describe('run, check and inventory states', () => {
 		row.approvalEvidence.device = { id: 'device3', reachable: true };
 		expect(integrationStage(row)).toBe('Integrated · Placement unknown');
 		expect(videoIPathConnectivity(row).label).toBe('Reachable');
+		row.approvalEvidence.device.inTopology = true;
+		expect(integrationStage(row)).toBe('In topology');
 		row.approval = 'unknown';
 		expect(integrationStage(row)).toBe('Unknown');
 		expect(videoIPathConnectivity(row).label).toBe('Unknown');

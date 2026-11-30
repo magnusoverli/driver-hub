@@ -36,6 +36,10 @@ function lab() {
       const field = url.pathname.includes('syncSeverity') ? 'syncSeverity' : 'reachable';
       return wrap({ status: { collector: { inspect: { nodeStatus: { _items: state[field] ?? [] } } } } });
     }
+    if (url.pathname.includes('/network/nGraphElements/')) {
+      if (state.noTopologyAccess) throw new Error('Denied');
+      return wrap({ config: { network: { nGraphElements: { _items: state.topology ?? [] } } } });
+    }
     if (url.pathname.endsWith('/status/devices/*/state,stateName,connectivity,alarms,config/desc/label/**')) {
       return wrap({ status: { devices: { _items: state.statusRows ?? [] } } });
     }
@@ -90,6 +94,28 @@ test('Inspect placement, reachability and addition are independent observations'
   state.time += 10000;
   state.syncSeverity = [{ deviceId, syncSeverity: 42 }];
   assert.deepEqual((await observe()).approvalEvidence.device, { id: deviceId, reachable: false });
+});
+
+test('a configured topology device proves membership without Inspect placement or coordinates', async () => {
+  const { state, observe } = lab();
+  const id = records[1]._id;
+  state.rows = records;
+  const device = async () => {
+    state.time += 10000;
+    return (await observe()).approvalEvidence.device;
+  };
+  state.topology = [{ _id: 'other', type: 'baseDevice', isVirtual: false },
+    { _id: id, type: 'baseDevice', isVirtual: true }];
+  assert.deepEqual(await device(), { id });
+  state.topology = [{ _id: id, type: 'baseDevice', isVirtual: false }];
+  assert.deepEqual(await device(), { id, inTopology: true });
+  state.noTopologyAccess = true;
+  assert.deepEqual(await device(), { id });
+  state.noTopologyAccess = false;
+  state.syncSeverity = [{ deviceId: id, syncSeverity: 2 }];
+  assert.deepEqual(await device(), { id, syncSeverity: 2 });
+  state.rows = [];
+  assert.equal((await device()), undefined);
 });
 
 test('a failed probe is not a driver-reported disconnection', async () => {

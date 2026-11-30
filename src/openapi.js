@@ -38,7 +38,7 @@ const observation = {
   communication: values('unknown', 'driver-reports-connected', 'check-failed'), approval: values('verified', 'not-added', 'unknown'),
   approvalEvidence: object({ reason: str, observedAt: date, device: object({
     id: str, label: str, stateName: str, state: {}, connectivity: {}, alarms: {},
-    syncSeverity: { type: 'integer', minimum: 0, maximum: 3 }, reachable: bool
+    syncSeverity: { type: 'integer', minimum: 0, maximum: 3 }, reachable: bool, inTopology: bool
   }, ['id']) }, ['reason']),
   communicationEvidence: object({ state: str, reason: str, allocationId: str, observedAt: date }, ['state', 'reason'])
 };
