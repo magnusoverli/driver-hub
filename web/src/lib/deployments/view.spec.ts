@@ -7,6 +7,10 @@ import {
 	checkState,
 	evidenceText,
 	inventoryState,
+	integrationStage,
+	integrationHealth,
+	deviceContact,
+	deviceIssue,
 	runState,
 	filterQuery,
 	hopExplanations,
@@ -75,7 +79,8 @@ describe('run, check and inventory states', () => {
 		expect(runState({ ...running, allocation: { ...running.allocation!, status: 'failed' } })).toBe(
 			'failed'
 		);
-		expect(runState({ ...running, requested: 'stopped' })).toBe('stopped');
+		expect(runState({ ...running, requested: 'stopped' })).toBe('running');
+		expect(runState({ ...running, requested: 'stopped', allocation: null })).toBe('stopped');
 		expect(runState({ ...running, requested: null })).toBe('unknown');
 		// A failing check does not change the run state.
 		expect(runState({ ...running, communication: 'check-failed' })).toBe('running');
@@ -94,6 +99,27 @@ describe('run, check and inventory states', () => {
 		expect(inventoryState(running)).toBe('unknown');
 		expect(inventoryState({ ...running, approval: 'verified' })).toBe('listed');
 		expect(inventoryState({ ...running, approval: 'not-added' })).toBe('missing');
+	});
+
+	it('keeps physical contact, topology placement and VideoIPath health independent', () => {
+		const row: DeploymentSummary = {
+			...running,
+			deviceConnection: { state: 'connected' },
+			approval: 'verified',
+			approvalEvidence: {
+				reason: 'inventory_match',
+				device: { id: 'device3', syncSeverity: 3, reachable: false, stateName: 'Enabled' }
+			}
+		};
+		expect(integrationStage(row)).toBe('In topology');
+		expect(deviceContact(row).label).toBe('Connected');
+		expect(integrationHealth(row).label).toContain('Out of sync');
+		expect(deviceIssue(row)?.reason).toContain('Unreachable');
+		row.approvalEvidence.device = { id: 'device3', syncSeverity: 2 };
+		expect(integrationStage(row)).toBe('Added · Not in topology');
+		row.approvalEvidence.device = { id: 'device3' };
+		expect(integrationStage(row)).toBe('Added · Placement unknown');
+		expect(integrationHealth(row).label).toBe('Unknown');
 	});
 });
 
@@ -118,7 +144,9 @@ describe('list filters', () => {
 		expect(matchesSearch({ ...running, label: null, allocation: null }, 'studio')).toBe(false);
 	});
 
-	it('groups by requested state, and by attention across states', () => {
+	it('groups by observed run state, and by attention across states', () => {
+		expect(matchesFilter({ ...running, allocation: null }, 'running')).toBe(false);
+		expect(matchesFilter({ ...running, allocation: null }, 'starting')).toBe(true);
 		const unavailable = { ...running, requested: null };
 		expect(matchesFilter(running, 'running')).toBe(true);
 		expect(matchesFilter(running, 'stopped')).toBe(false);

@@ -1,7 +1,13 @@
 import { ApiError } from '#lib/api/errors.js';
 import { m } from '#lib/paraglide/messages.js';
 import { imageDistributionSummary } from './image-distribution';
-import type { Capabilities, ImageDistribution, NomadConnection } from './queries';
+import type {
+	Capabilities,
+	ImageDistribution,
+	NomadConnection,
+	NomadClients,
+	VideoIPathStatus
+} from './queries';
 
 export type ReadinessState =
 	/** Configured and, where Hub can check it, working. */
@@ -10,6 +16,8 @@ export type ReadinessState =
 	| 'attention'
 	/** Optional and switched off. */
 	| 'optional'
+	| 'unverified'
+	| 'progress'
 	/** Not known yet. */
 	| 'checking';
 
@@ -18,6 +26,7 @@ export interface ReadinessItem {
 	label: string;
 	state: ReadinessState;
 	detail: string;
+	observedAt?: string;
 	/** Where an administrator changes it in Hub. */
 	settingsRoute?: '/(app)/environment/nomad' | '/(app)/environment/videoipath';
 }
@@ -28,6 +37,11 @@ export interface ReadinessInput {
 	nomadError: unknown;
 	images: ImageDistribution | undefined;
 	imagesError: unknown;
+	clients?: NomadClients;
+	clientsError?: unknown;
+	videoipath?: VideoIPathStatus;
+	videoipathError?: unknown;
+	readerProblem?: string;
 }
 
 function imagesItem({ images, imagesError }: ReadinessInput): ReadinessItem {
@@ -43,12 +57,17 @@ function imagesItem({ images, imagesError }: ReadinessInput): ReadinessItem {
 	if (!images) return { ...base, state: 'checking', detail: m.readiness_checking() };
 	return {
 		...base,
-		state: images.state === 'ready' ? 'ready' : 'attention',
+		state:
+			images.state === 'ready'
+				? 'ready'
+				: ['copying', 'starting'].includes(images.state)
+					? 'progress'
+					: 'attention',
 		detail: imageDistributionSummary(images)
 	};
 }
 
-function nomadItem({ nomad, nomadError }: ReadinessInput): ReadinessItem {
+function nomadItem({ nomad, nomadError, clients, clientsError }: ReadinessInput): ReadinessItem {
 	const base = {
 		id: 'nomad',
 		label: m.readiness_nomad(),
@@ -59,12 +78,25 @@ function nomadItem({ nomad, nomadError }: ReadinessInput): ReadinessItem {
 		return { ...base, state: 'attention', detail: m.readiness_nomad_unreachable({ detail }) };
 	}
 	switch (nomad?.state) {
-		case 'connected':
+		case 'connected': {
+			const target = clients?.clients.filter((client) => client.inDatacenters);
+			const usable = target?.filter(
+				(client) => client.status === 'ready' && client.eligible && !client.draining
+			);
+			const canRead = !clientsError && !clients?.reason && target && usable;
+			const capacity = canRead
+				? m.nomad_clients_ready({ ready: usable.length, total: target.length })
+				: clientsError || clients?.reason
+					? m.readiness_clients_unknown()
+					: '';
 			return {
 				...base,
-				state: 'ready',
-				detail: m.readiness_nomad_connected({ namespace: nomad.namespace })
+				state: !canRead ? 'unverified' : usable.length ? 'ready' : 'attention',
+				detail: [m.readiness_nomad_connected({ namespace: nomad.namespace }), capacity]
+					.filter(Boolean)
+					.join(' · ')
 			};
+		}
 		case 'no_leader':
 			return { ...base, state: 'attention', detail: m.readiness_nomad_no_leader() };
 		case 'not_configured':
@@ -81,19 +113,51 @@ function nomadItem({ nomad, nomadError }: ReadinessInput): ReadinessItem {
  * Optional features such as source builds are not readiness; they are listed under Advanced.
  */
 export function siteReadiness(input: ReadinessInput): ReadinessItem[] {
-	const { capabilities } = input;
+	const { capabilities, videoipath, videoipathError } = input;
 	const checking = { state: 'checking' as const, detail: m.readiness_checking() };
+	let target: Pick<ReadinessItem, 'state' | 'detail' | 'observedAt'> = checking;
+	if (capabilities && !capabilities.videoIPathConfigured) {
+		target = { state: 'optional', detail: m.readiness_videoipath_missing() };
+	} else if (capabilities) {
+		target = { state: 'unverified', detail: m.readiness_videoipath_configured() };
+		if (videoipath && !videoipathError && videoipath.state !== 'not_configured') {
+			const answered = ['auth_required', 'upgrade_required'].includes(videoipath.state);
+			const unverified = videoipath.state === 'unverified';
+			target = {
+				state: input.readerProblem
+					? 'attention'
+					: unverified
+						? 'unverified'
+						: answered
+							? 'ready'
+							: 'attention',
+				observedAt: videoipath.observedAt,
+				detail: [
+					unverified
+						? m.readiness_videoipath_configured()
+						: answered
+							? m.readiness_endpoint_answered()
+							: m.readiness_endpoint_problem({
+									state: [videoipath.state.replaceAll('_', ' '), videoipath.httpStatus]
+										.filter(Boolean)
+										.join(' · ')
+								}),
+					input.readerProblem
+						? m.readiness_reader_problem({ reason: input.readerProblem })
+						: videoipath.readerConfigured
+							? m.readiness_reader_configured()
+							: m.readiness_reader_missing()
+				].join(' ')
+			};
+		}
+	}
 	return [
 		nomadItem(input),
 		{
 			id: 'videoipath',
 			label: m.readiness_videoipath(),
 			settingsRoute: '/(app)/environment/videoipath',
-			...(!capabilities
-				? checking
-				: capabilities.videoIPathConfigured
-					? { state: 'ready', detail: m.readiness_videoipath_configured() }
-					: { state: 'optional', detail: m.readiness_videoipath_missing() })
+			...target
 		},
 		imagesItem(input)
 	];

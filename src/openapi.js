@@ -23,21 +23,28 @@ const settings = { type: 'object', additionalProperties: {
 } };
 const deviceLabel = { type: ['string', 'null'], maxLength: 80,
   description: 'Operator-facing device name kept by Hub, not by Nomad. Null when unnamed.' };
+const placementFailures = array(object({
+  group: str, nodesEvaluated: integer, nodesFiltered: integer, nodesExhausted: integer,
+  constraints: { type: 'object', additionalProperties: integer }, resources: { type: 'object', additionalProperties: integer }
+}));
 const allocation = object({ id: str, host: str, desired: str, status: str, jobVersion: integer, taskState: str, restarts: integer, lastEvent: str, logsUrl: str,
   startedAt: { ...date, description: 'When the driver task last started in this allocation.' },
   finishedAt: { ...date, description: 'When the driver task last stopped or failed in this allocation.' },
   description: { type: 'string', description: 'Nomad\'s summary of the allocation, such as "Failed tasks".' },
   events: { ...array(object({ type: str, message: str, time: date, exitCode: integer, failsTask: bool }, ['type'])),
-    description: 'Detail only: the driver task\'s newest events from Nomad, oldest first, such as a failed image pull.' } },
+    description: 'Recent driver task events from Nomad, oldest first.' } },
   ['id', 'desired', 'status']);
 const observation = {
   communication: values('unknown', 'driver-reports-connected', 'check-failed'), approval: values('verified', 'not-added', 'unknown'),
   approvalEvidence: object({ reason: str, observedAt: date, device: object({
-    id: str, label: str, stateName: str, state: {}, connectivity: {}, alarms: {}
+    id: str, label: str, stateName: str, state: {}, connectivity: {}, alarms: {},
+    syncSeverity: { type: 'integer', minimum: 0, maximum: 3 }, reachable: bool
   }, ['id']) }, ['reason']),
   communicationEvidence: object({ state: str, reason: str, allocationId: str, observedAt: date }, ['state', 'reason'])
 };
 const deviceState = {
+  deviceConnection: object({ state: values('connected', 'disconnected', 'unknown'), observedAt: date,
+    lastExchangeAt: date, detail: str }, ['state']),
   runtimeState: values('present', 'missing', 'unknown', 'conflict', 'other_target'),
   runtimeObservedAt: date,
   deviceRevision: { ...integer, description: 'Hub device revision, independent of the Nomad job modify index.' },
@@ -111,6 +118,7 @@ const schemas = {
   Validation: object({ valid: bool, errors: fieldErrors }),
   Declaration: object({
     schemaVersion: { type: 'integer', enum: [1, 2] }, nodeIdInput: str, videoIPathInputs: object({ url: str, token: str }, []), controlHealth: object({ port: integer, path: str }),
+    deviceHealth: object({ port: integer, path: str }),
     inputs: array(object(fieldProperties, ['name', 'type', 'required']))
   }, ['schemaVersion', 'inputs']),
   DeployForm: object({ inheritsSite: bool, fields: array(object({
@@ -153,10 +161,7 @@ const schemas = {
     saveOnly: { ...bool, description: 'Save the device bound to the configured target without submitting a job.' } }, ['driverId', 'version']),
   Preview: object({
     preview: { const: true }, requested: values('stopped', 'running'), image: str, currentRevision: integer,
-    schedulable: bool, placementFailures: array(object({
-      group: str, nodesEvaluated: integer, nodesFiltered: integer, nodesExhausted: integer,
-      constraints: { type: 'object', additionalProperties: integer }, resources: { type: 'object', additionalProperties: integer }
-    }))
+    schedulable: bool, placementFailures
   }),
   Submission: object({ nodeId: uuid, revision: integer, deviceRevision: integer, evaluationId: str, image: str, replayed: bool, unchanged: bool }, ['nodeId', 'revision']),
   Deployment: object({
@@ -172,7 +177,7 @@ const schemas = {
     ...identity, nodeId: uuid, label: deviceLabel, status: str, revision: integer, requiresOriginalStopped: bool, ...observation, ...deviceState,
     requested: { type: ['string', 'null'], enum: ['stopped', 'running', null],
       description: 'Null when Nomad could not report this deployment; see communicationEvidence.reason.' },
-    allocation: { oneOf: [allocation, { type: 'null' }], description: 'Newest allocation Nomad wants running, if any.' }
+    placementFailures, allocation: { oneOf: [allocation, { type: 'null' }], description: 'Newest allocation Nomad wants running, if any.' }
   }, [...Object.keys(identity), 'nodeId', 'label', 'status', 'revision', 'requiresOriginalStopped', ...Object.keys(observation), 'requested', 'allocation'])
 };
 const submitted = { oneOf: [ref('Submission'), ref('Preview')] };
@@ -243,6 +248,10 @@ const paths = {
   })) },
   '/integrations/images': { get: { ...endpoint('getImageDistribution', ref('ImageDistribution')),
     description: 'The image service Hub runs on every eligible Nomad client, from which drivers pull their images.' } },
+  '/integrations/videoipath': { get: endpoint('getVideoIPathStatus', object({
+    state: values('not_configured', 'unverified', 'auth_required', 'upgrade_required', 'not_found', 'unexpected', 'unreachable', 'tls_failed', 'timeout'),
+    readerConfigured: bool, observedAt: date, httpStatus: { type: ['integer', 'null'] }
+  }, ['state', 'readerConfigured'])) },
   '/integrations/nomad/clients': { get: { ...endpoint('listNomadClients', object({
     clients: array(ref('NomadClient')),
     reason: { ...values('access_denied'), description: 'Hub\'s Nomad token cannot read nodes, so no clients are listed.' }

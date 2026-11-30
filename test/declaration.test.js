@@ -106,3 +106,22 @@ test('driver jobs stop with SIGTERM and give the driver 5 seconds', () => {
   assert.equal(task.KillTimeout, 5e9);
   assert.deepEqual(task.Services[0].Checks[0].Path, '/control');
 });
+
+test('the optional device probe binds its own path on a shared or separate port', () => {
+  const config = declaration();
+  assert.throws(() => checkDeclaration({ ...config, deviceHealth: config.controlHealth }), /distinct endpoints/);
+  for (const port of [8080, 8081]) {
+    const configuration = checkDeclaration({ ...config, deviceHealth: { path: '/device', port } });
+    const job = createJob({ spec: { nodeId, settings: { deviceHost: 'meter.site.example' }, videoIPath: site },
+      release: { configuration, record: { image: { platforms: ['linux/amd64'] } } },
+      namespace: 'default', datacenters: ['dc1'], running: true });
+    const group = job.TaskGroups[0], service = group.Tasks[0].Services[0];
+    const [combined, device] = service.Checks;
+    assert.equal(combined.Path, '/control');
+    assert.equal(device.Name, 'device-connection');
+    assert.equal(device.Path, '/device');
+    const ports = group.Networks[0].DynamicPorts;
+    assert.equal(ports.length, port === 8080 ? 1 : 2);
+    assert.equal(ports.find(p => p.Label === (device.PortLabel ?? service.PortLabel)).To, port);
+  }
+});

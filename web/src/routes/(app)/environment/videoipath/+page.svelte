@@ -8,6 +8,7 @@
 	import type { ResponseBody } from '#lib/api/types.js';
 	import { ApiError } from '#lib/api/errors.js';
 	import { deploymentKeys, deploymentsQuery } from '#lib/deployments/queries.js';
+	import { freshObservations } from '#lib/deployments/observations.svelte.js';
 	import { deviceName, shortId } from '#lib/deployments/view.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { siteProblem, type SiteProblem } from '#lib/site/problems.js';
@@ -23,7 +24,7 @@
 		type VideoIPathInput
 	} from '#lib/site/settings.js';
 	import { getSession } from '#lib/session/session.svelte.js';
-	import { capabilitiesQuery, systemKeys } from '#lib/system/queries.js';
+	import { capabilitiesQuery, systemKeys, videoIPathStatusQuery } from '#lib/system/queries.js';
 	import DetailSection from '#lib/ui/DetailSection.svelte';
 	import DetailTabs from '#lib/ui/DetailTabs.svelte';
 	import Facts from '#lib/ui/Facts.svelte';
@@ -54,6 +55,10 @@
 	const site = createQuery(() => ({ ...siteQuery(api), enabled: admin }));
 	const capabilities = createQuery(() => capabilitiesQuery(api));
 	const deployments = createQuery(() => deploymentsQuery(api));
+	const viewerStatus = createQuery(() => ({
+		...videoIPathStatusQuery(api),
+		enabled: !admin && capabilities.data?.videoIPathConfigured === true
+	}));
 	let tab = $state<string>();
 	const devices = $derived(new Map((deployments.data ?? []).map((d) => [d.nodeId, d])));
 
@@ -237,18 +242,30 @@
 	const configured = $derived(
 		capabilities.data?.videoIPathConfigured === true || Boolean(current?.url)
 	);
-	const rows = $derived(deployments.data ?? []);
+	const readRows = freshObservations(() => deployments.data ?? []);
+	const rows = $derived(readRows());
 	// Whether Hub reads device status: every device says so, so viewers can see it too.
 	const readerConfigured = $derived(
-		current
-			? current.inventoryReaderUsername !== null
-			: rows.some((row) => row.approvalEvidence?.reason !== 'reader_not_configured')
+		current ? current.inventoryReaderUsername !== null : viewerStatus.data?.readerConfigured
 	);
 	const listed = $derived(rows.filter((row) => row.approval === 'verified').length);
 	const targetState = $derived.by((): { tone: IndicatorTone; label: string } => {
 		if (!configured) return { tone: 'muted', label: m.videoipath_state_not_configured() };
-		if (!current?.url || !check || check.endpoint !== current.url)
-			return { tone: 'ok', label: m.videoipath_state_configured() };
+		if (!current?.url || !check || check.endpoint !== current.url) {
+			if (
+				!admin &&
+				viewerStatus.data &&
+				!viewerStatus.error &&
+				viewerStatus.data.state !== 'unverified'
+			) {
+				const answered = ['auth_required', 'upgrade_required'].includes(viewerStatus.data.state);
+				return {
+					tone: answered ? 'ok' : 'warn',
+					label: answered ? m.videoipath_status_reachable() : m.videoipath_status_problem()
+				};
+			}
+			return { tone: 'neutral', label: m.videoipath_state_configured() };
+		}
 		if (check.state === 'checking')
 			return { tone: 'progress', label: m.videoipath_status_checking() };
 		return endpointResponded
@@ -290,14 +307,22 @@
 				id: 'reader',
 				label: m.inventory_reader_title(),
 				tone: readerConfigured ? 'ok' : 'muted',
-				state: readerConfigured ? m.environment_saved() : m.status_not_read(),
+				state:
+					readerConfigured === undefined
+						? m.state_unknown()
+						: readerConfigured
+							? m.environment_saved()
+							: m.status_not_read(),
 				sub: current?.inventoryReaderUsername ?? undefined
 			},
 			{
 				id: 'inventory',
 				label: m.videoipath_in_inventory(),
-				tone: !readerConfigured ? 'muted' : listed === rows.length ? 'ok' : 'warn',
-				state: readerConfigured ? m.list_count({ shown: listed, total: rows.length }) : '—'
+				tone: 'neutral',
+				state:
+					readerConfigured && deployments.data && !deployments.error
+						? m.list_count({ shown: listed, total: rows.length })
+						: '—'
 			}
 		);
 		return result;

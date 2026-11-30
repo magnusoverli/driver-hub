@@ -70,7 +70,11 @@
 			<dd>
 				{#if declaration.controlHealth}
 					<Badge tone="ok">{m.driver_overview_monitored()}</Badge>
-				{:else}
+				{/if}
+				{#if declaration.deviceHealth}
+					<Badge tone="ok">{m.contact_title()}</Badge>
+				{/if}
+				{#if !declaration.controlHealth && !declaration.deviceHealth}
 					<Badge tone="warn">{m.driver_overview_not_monitored()}</Badge>
 				{/if}
 			</dd>

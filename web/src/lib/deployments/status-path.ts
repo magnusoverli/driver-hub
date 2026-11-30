@@ -29,6 +29,7 @@ export type Observations = Pick<
 	| 'approvalEvidence'
 	| 'runtimeState'
 	| 'runtimeObservedAt'
+	| 'deviceConnection'
 >;
 export function freshStatus<T extends Observations>(input: T, now: number): T {
 	const fresh = (at?: string) => {
@@ -36,12 +37,15 @@ export function freshStatus<T extends Observations>(input: T, now: number): T {
 		return age >= 0 && age < OBSERVATION_TTL_MS;
 	};
 	let result = input;
+	if (input.deviceConnection?.observedAt && !fresh(input.deviceConnection.observedAt)) {
+		result = { ...result, deviceConnection: { state: 'unknown' } };
+	}
 	if (
 		input.runtimeState &&
 		input.runtimeState !== 'other_target' &&
 		!fresh(input.runtimeObservedAt)
 	)
-		result = { ...input, runtimeState: 'unknown' };
+		result = { ...result, runtimeState: 'unknown' };
 	if (input.approval !== 'unknown' && !fresh(input.approvalEvidence?.observedAt)) {
 		result = {
 			...result,
@@ -114,10 +118,13 @@ export function statusPath({
  * The allocation an operator means by "where it runs", chosen as the manager does for the list:
  * the one Nomad wants running for the newest job version.
  */
-export function currentAllocation(allocations: readonly Allocation[]): Allocation | null {
+export function currentAllocation(
+	allocations: readonly Allocation[],
+	stopping = false
+): Allocation | null {
 	let current: Allocation | null = null;
 	for (const allocation of allocations) {
-		if (allocation.desired !== 'run') continue;
+		if (allocation.desired !== 'run' && !(stopping && allocation.status === 'running')) continue;
 		if (!current || (allocation.jobVersion ?? 0) > (current.jobVersion ?? 0)) current = allocation;
 	}
 	return current;
@@ -131,6 +138,6 @@ export function detailStatusInput(deployment: Deployment): StatusInput {
 		communication: deployment.communication,
 		approval: deployment.approval,
 		approvalEvidence: deployment.approvalEvidence,
-		allocation: currentAllocation(deployment.allocations)
+		allocation: currentAllocation(deployment.allocations, deployment.requested === 'stopped')
 	};
 }

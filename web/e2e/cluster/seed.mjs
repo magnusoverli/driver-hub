@@ -308,7 +308,7 @@ export async function seedCluster({ managerUrl, nomadUrl, token }) {
 		deviceHost: 'gw-rack-b.site.example',
 		port: 9001
 	});
-	await act(gateway.nodeId, 'start', { revision });
+	const gatewayRevision = await act(gateway.nodeId, 'start', { revision });
 	await scenario(gateway.nodeId, {
 		allocation: 'pending',
 		evaluations: [
@@ -316,7 +316,7 @@ export async function seedCluster({ managerUrl, nomadUrl, token }) {
 				ID: '9a1d2c3b-0000-4000-8000-00000000b10c',
 				Status: 'blocked',
 				TriggeredBy: 'queued-allocs',
-				JobModifyIndex: 0,
+				JobModifyIndex: gatewayRevision,
 				CreateIndex: 99_999,
 				FailedTGAllocs: {
 					device: {

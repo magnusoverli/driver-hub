@@ -412,6 +412,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/integrations/videoipath": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getVideoIPathStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/integrations/nomad/clients": {
         parameters: {
             query?: never;
@@ -1043,6 +1059,10 @@ export interface components {
                 port: number;
                 path: string;
             };
+            deviceHealth?: {
+                port: number;
+                path: string;
+            };
             inputs: {
                 name: string;
                 /** @enum {string} */
@@ -1289,6 +1309,8 @@ export interface components {
                     state?: unknown;
                     connectivity?: unknown;
                     alarms?: unknown;
+                    syncSeverity?: number;
+                    reachable?: boolean;
                 };
             };
             communicationEvidence: {
@@ -1297,6 +1319,15 @@ export interface components {
                 allocationId?: string;
                 /** Format: date-time */
                 observedAt?: string;
+            };
+            deviceConnection?: {
+                /** @enum {string} */
+                state: "connected" | "disconnected" | "unknown";
+                /** Format: date-time */
+                observedAt?: string;
+                /** Format: date-time */
+                lastExchangeAt?: string;
+                detail?: string;
             };
             /** @enum {string} */
             runtimeState?: "present" | "missing" | "unknown" | "conflict" | "other_target";
@@ -1329,7 +1360,7 @@ export interface components {
                 finishedAt?: string;
                 /** @description Nomad's summary of the allocation, such as "Failed tasks". */
                 description?: string;
-                /** @description Detail only: the driver task's newest events from Nomad, oldest first, such as a failed image pull. */
+                /** @description Recent driver task events from Nomad, oldest first. */
                 events?: {
                     type: string;
                     message?: string;
@@ -1366,6 +1397,8 @@ export interface components {
                     state?: unknown;
                     connectivity?: unknown;
                     alarms?: unknown;
+                    syncSeverity?: number;
+                    reachable?: boolean;
                 };
             };
             communicationEvidence: {
@@ -1374,6 +1407,15 @@ export interface components {
                 allocationId?: string;
                 /** Format: date-time */
                 observedAt?: string;
+            };
+            deviceConnection?: {
+                /** @enum {string} */
+                state: "connected" | "disconnected" | "unknown";
+                /** Format: date-time */
+                observedAt?: string;
+                /** Format: date-time */
+                lastExchangeAt?: string;
+                detail?: string;
             };
             /** @enum {string} */
             runtimeState?: "present" | "missing" | "unknown" | "conflict" | "other_target";
@@ -1387,6 +1429,18 @@ export interface components {
              * @enum {string|null}
              */
             requested: "stopped" | "running" | null;
+            placementFailures?: {
+                group: string;
+                nodesEvaluated: number;
+                nodesFiltered: number;
+                nodesExhausted: number;
+                constraints: {
+                    [key: string]: number;
+                };
+                resources: {
+                    [key: string]: number;
+                };
+            }[];
             /** @description Newest allocation Nomad wants running, if any. */
             allocation: {
                 id: string;
@@ -1410,7 +1464,7 @@ export interface components {
                 finishedAt?: string;
                 /** @description Nomad's summary of the allocation, such as "Failed tasks". */
                 description?: string;
-                /** @description Detail only: the driver task's newest events from Nomad, oldest first, such as a failed image pull. */
+                /** @description Recent driver task events from Nomad, oldest first. */
                 events?: {
                     type: string;
                     message?: string;
@@ -2488,6 +2542,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImageDistribution"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getVideoIPathStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        state: "not_configured" | "unverified" | "auth_required" | "upgrade_required" | "not_found" | "unexpected" | "unreachable" | "tls_failed" | "timeout";
+                        readerConfigured: boolean;
+                        /** Format: date-time */
+                        observedAt?: string;
+                        httpStatus?: number | null;
+                    };
                 };
             };
             /** @description Request failed */

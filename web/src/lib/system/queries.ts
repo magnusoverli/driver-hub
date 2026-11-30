@@ -5,6 +5,18 @@ import { POLL_INTERVAL_MS } from '#lib/query/client.js';
 
 export type Capabilities = ResponseBody<'/capabilities', 'get'>;
 export type NomadConnection = ResponseBody<'/integrations/nomad', 'get'>;
+export type VideoIPathStatus = ResponseBody<'/integrations/videoipath', 'get'>;
+
+export function videoIPathStatusQuery(api: ApiClient, checkEndpoint = false) {
+	return queryOptions({
+		queryKey: ['system', 'videoipath-status', checkEndpoint] as const,
+		queryFn: async () => {
+			if (checkEndpoint) await unwrap(api.POST('/site/videoipath/check'));
+			return unwrap(api.GET('/integrations/videoipath'));
+		},
+		refetchInterval: POLL_INTERVAL_MS
+	});
+}
 
 export const systemKeys = {
 	all: ['system'] as const,

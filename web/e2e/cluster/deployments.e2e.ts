@@ -46,8 +46,10 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	const cell = (name: RegExp, column: string) => row(name).locator(`[data-column="${column}"]`);
 	await expect(cell(/Studio 3 meter/, 'state')).toHaveText('Running');
 	await expect(cell(/Studio 3 meter/, 'control')).toHaveText('Passing');
-	// Without an Inventory reader there is nothing to show about VideoIPath, so no column.
-	await expect(page.getByRole('columnheader', { name: 'VideoIPath' })).toHaveCount(0);
+	await expect(cell(/Studio 3 meter/, 'device-connection')).toHaveText(
+		'Not supported by this release'
+	);
+	await expect(page.getByRole('columnheader', { name: 'VideoIPath integration' })).toHaveCount(0);
 	await expect(row(/Studio 3 meter/)).toContainText('Update 1.4.0 ready');
 	await expect(row(/Studio 3 meter/)).toContainText(/nomad-client-\d/);
 	await expect(cell(/Control room meter/, 'state')).toHaveText('Running');
@@ -60,7 +62,7 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	await expect(cell(/Unnamed device/, 'state')).toHaveText('Stopped');
 
 	await page.getByRole('radio', { name: /Needs attention/ }).click();
-	await expect(rows).toHaveCount(3);
+	await expect(rows).toHaveCount(4);
 	await expect(page).toHaveURL('/devices?show=attention');
 	await page.getByLabel('Filter devices').fill('truck');
 	await expect(rows).toHaveCount(2);
@@ -73,6 +75,30 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	await page.getByRole('button', { name: 'Show all devices' }).click();
 	await expect(rows).toHaveCount(7);
 	await expect(page).toHaveURL('/devices');
+});
+
+test('Dashboard state counts open the same devices and attention links to the reported cause', async ({
+	page
+}) => {
+	await setScenario(studio.nodeId, { allocation: 'failed' });
+	await signIn(page, ADMIN, '/');
+	await expect(page.getByRole('heading', { name: 'Recent changes' })).toHaveCount(0);
+	const issues = page.getByRole('region', { name: 'Needs attention' });
+	await expect(issues).toContainText('Failed to start container');
+	await expect(issues).toContainText('memory');
+	await expect(issues.getByRole('link', { name: 'Studio 3 meter' })).toHaveAttribute(
+		'href',
+		`${detail(studio.nodeId)}?tab=allocations`
+	);
+	for (const state of ['Running', 'Starting', 'Failed', 'Unknown', 'Stopped']) {
+		const tile = page.locator(`a[href="/devices?show=${state.toLowerCase()}"]`);
+		await expect(tile).toHaveText(new RegExp(`^\\d+\\s*${state}$`));
+		const count = parseInt(await tile.innerText(), 10);
+		await tile.click();
+		await expect(page.getByRole('radio', { name: new RegExp(state) })).toBeChecked();
+		await expect(page.locator('tr[data-node-id]')).toHaveCount(count);
+		await page.goto('/');
+	}
 });
 
 test('a device shows its status at a glance and its Nomad history in tabs', async ({ page }) => {

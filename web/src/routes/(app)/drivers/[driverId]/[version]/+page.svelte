@@ -217,7 +217,14 @@
 							<span class="secondary mono">
 								{declaration.controlHealth.path} · {declaration.controlHealth.port}
 							</span>
-						{:else}
+						{/if}
+						{#if declaration.deviceHealth}
+							<Badge tone="ok">{m.contact_title()}</Badge>
+							<span class="secondary mono">
+								{declaration.deviceHealth.path} · {declaration.deviceHealth.port}
+							</span>
+						{/if}
+						{#if !declaration.controlHealth && !declaration.deviceHealth}
 							<span class="with-help">
 								<Badge tone="warn">{m.driver_overview_not_monitored()}</Badge>
 								<HelpTip

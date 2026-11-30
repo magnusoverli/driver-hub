@@ -32,6 +32,10 @@ function lab() {
       _items: [{ _id: 'device_access', permissions: { byResourceType: { device: { verbs: ['read'] } } } }]
     } } } } });
     const collection = _items => wrap({ config: { devman: { driverConfig: { _items } } } });
+    if (url.pathname.includes('/collector/inspect/nodeStatus/')) {
+      const field = url.pathname.includes('syncSeverity') ? 'syncSeverity' : 'reachable';
+      return wrap({ status: { collector: { inspect: { nodeStatus: { _items: state[field] ?? [] } } } } });
+    }
     if (url.pathname.endsWith('/status/devices/*/state,stateName,connectivity,alarms,config/desc/label/**')) {
       return wrap({ status: { devices: { _items: state.statusRows ?? [] } } });
     }
@@ -71,6 +75,45 @@ test('Inventory membership follows configuration across discovery, connection, s
   await check('unknown', 'verified');
   state.rows = [];
   await check('unknown', 'not-added');
+});
+
+test('Inspect placement, reachability and addition are independent observations', async () => {
+  const { state, observe } = lab();
+  state.rows = records;
+  const deviceId = records[1]._id;
+  for (const syncSeverity of [2, 1, 3, 0]) {
+    state.time += 10000;
+    state.syncSeverity = [{ deviceId, syncSeverity }];
+    state.reachable = [{ deviceId, reachable: false }];
+    assert.deepEqual((await observe()).approvalEvidence.device, { id: deviceId, syncSeverity, reachable: false });
+  }
+  state.time += 10000;
+  state.syncSeverity = [{ deviceId, syncSeverity: 42 }];
+  assert.deepEqual((await observe()).approvalEvidence.device, { id: deviceId, reachable: false });
+});
+
+test('a failed probe is not a driver-reported disconnection', async () => {
+  const job = { ID: `driverhub-${nodeId}`, Version: 2, Meta: { spec: JSON.stringify({ nodeId, driverId: 'meter', version: '1.0.0' }) },
+    TaskGroups: [{ Count: 1, Tasks: [{ Services: [{ Checks: [{ Name: 'device-connection' }, { Name: 'driver-communication' }] }] }] }] };
+  const now = Math.floor(Date.now() / 1000);
+  const device = { Check: 'device-connection', Task: 'driver', Status: 'failure', Timestamp: now, Output: 'nomad: timeout' };
+  const combined = { Check: 'driver-communication', Task: 'driver', Status: 'failure', Timestamp: now };
+  const deployments = new Deployments({ nomad: { checks: async () => ({ device, combined }) } });
+  const allocations = [{ ID: 'current', JobVersion: 2, DesiredStatus: 'run', ClientStatus: 'running' }];
+  const observe = () => deployments.observe(job, allocations);
+  assert.equal((await observe()).deviceConnection.state, 'unknown');
+  Object.assign(device, { StatusCode: 503, Output: '{"state":"disconnected","detail":"Device read timed out"}' });
+  assert.equal((await observe()).deviceConnection.state, 'disconnected');
+  assert.equal((await observe()).deviceConnection.detail, 'Device read timed out');
+  const lastExchangeAt = new Date(now * 1000).toISOString();
+  Object.assign(device, { StatusCode: 203, Status: 'success', Output: JSON.stringify({ state: 'connected', lastExchangeAt }) });
+  assert.equal((await observe()).deviceConnection.lastExchangeAt, lastExchangeAt);
+  Object.assign(device, { StatusCode: 200, Output: 'nomad: http ok' });
+  const row = await observe();
+  assert.equal(row.deviceConnection.state, 'connected');
+  assert.equal(row.communication, 'check-failed');
+  device.Timestamp -= 31;
+  assert.equal((await observe()).deviceConnection.state, 'unknown');
 });
 
 test('one refresh for concurrent readers; credentials, missing profiles and different sites fence results', async () => {

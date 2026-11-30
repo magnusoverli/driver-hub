@@ -92,12 +92,12 @@ function videoProfile(old, input, url) {
 function inventoryReader(input, prior, url) {
   if (input === undefined) return prior?.url === url ? prior.reader : undefined;
   if (input === null) return undefined;
-  expect(url.startsWith('wss://'), 'Inventory credentials require a secure VideoIPath endpoint');
+  expect(url.startsWith('wss://'), 'VideoIPath status reader credentials require a secure endpoint');
   expect(typeof input === 'object' && !Array.isArray(input) &&
     Object.keys(input).every(k => ['username', 'password'].includes(k)) &&
     typeof input.username === 'string' && /^[^\s\x00-\x1f]{1,128}$/u.test(input.username) &&
     typeof input.password === 'string' && input.password.length > 0 && input.password.length <= 8192,
-  'Provide the Inventory reader username and password together');
+  'Provide the VideoIPath status reader username and password together');
   return { username: input.username, password: input.password };
 }
 

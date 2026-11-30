@@ -185,10 +185,15 @@ async function route(request, catalog, store, services, access, coordinator) {
   if (pathname === '/api/v1/site/videoipath/check') {
     expect(access === 'admin', 'Site configuration requires administrator access', 403, 'admin_required');
     expect(request.method === 'POST', 'Expected POST', 405);
-    const endpoint = site?.state.videoipath?.url;
-    expect(endpoint, 'Configure the VideoIPath target first', 409);
-    const { caBundle } = await withSiteTrust({ url: endpoint });
-    return checkVideoIPathEndpoint(endpoint, undefined, caBundle);
+    const target = site?.state.videoipath;
+    expect(target?.url, 'Configure the VideoIPath target first', 409);
+    return coordinator.read('videoipath-check', async () => {
+      const { caBundle } = await withSiteTrust({ url: target.url });
+      const result = await checkVideoIPathEndpoint(target.url, undefined, caBundle);
+      coordinator.endpointChecks.set(target, { state: result.state, httpStatus: result.httpStatus,
+        observedAt: new Date().toISOString() });
+      return result;
+    });
   }
   const sitePath = /^\/api\/v1\/site(?:\/(nomad|videoipath|deployment|manager))?$/.exec(pathname);
   if (sitePath) {
@@ -232,6 +237,14 @@ async function route(request, catalog, store, services, access, coordinator) {
     expect(request.method === 'GET', 'Expected GET', 405);
     return coordinator.read('images', () => services.distribution?.status() ??
       Promise.resolve({ state: 'not_configured', running: 0, upToDate: 0, images: 0, source: null, problems: [] }));
+  }
+  if (pathname === '/api/v1/integrations/videoipath') {
+    expect(request.method === 'GET', 'Expected GET', 405);
+    const target = site?.state.videoipath;
+    if (!target?.url) return { state: 'not_configured', readerConfigured: false };
+    const check = coordinator.endpointChecks.get(target);
+    const recent = check && Date.now() - Date.parse(check.observedAt) < 30_000;
+    return { state: 'unverified', ...(recent && check), readerConfigured: Boolean(target.reader) };
   }
   if (pathname === '/api/v1/integrations/nomad/clients') {
     expect(request.method === 'GET', 'Expected GET', 405);
@@ -463,6 +476,8 @@ export function createApi(catalog, store, services = {}) {
   let tail = Promise.resolve();
   const reads = new Map();
   const coordinator = {
+    // Viewers can see a recent check of the same saved target but cannot initiate one.
+    endpointChecks: new WeakMap(),
     write(fn) {
       const run = tail.then(async () => {
         reads.clear();
@@ -478,9 +493,9 @@ export function createApi(catalog, store, services = {}) {
       const discard = () => { if (reads.get(key) === entry) reads.delete(key); };
       entry.promise = fn().then(result => {
         // Never extend a check's validity by caching its response.
-        let ttl = 1000;
+        let ttl = key === 'videoipath-check' ? 10_000 : 1000;
         if (key === 'overview') for (const row of result) {
-          for (const at of [row.communicationEvidence?.observedAt, row.approvalEvidence?.observedAt]) {
+          for (const at of [row.communicationEvidence?.observedAt, row.approvalEvidence?.observedAt, row.deviceConnection?.observedAt]) {
             if (at) ttl = Math.min(ttl, Date.parse(at) + 30000 - Date.now());
           }
         }

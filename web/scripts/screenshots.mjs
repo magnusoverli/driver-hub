@@ -159,6 +159,12 @@ const stubs = {
 		endpoint: 'wss://vip.site.example/x-driver/v1',
 		state: 'auth_required',
 		httpStatus: 401
+	},
+	'/integrations/videoipath': {
+		state: 'auth_required',
+		httpStatus: 401,
+		readerConfigured: false,
+		observedAt: minutesAgo(0)
 	}
 };
 
@@ -205,7 +211,7 @@ const open = async (path) => {
 };
 
 await open('/');
-await page.getByRole('heading', { name: 'Recent changes' }).waitFor();
+await page.getByRole('heading', { name: 'Needs attention' }).waitFor();
 await shot(page, 'dashboard');
 
 await open('/devices');

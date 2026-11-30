@@ -61,20 +61,30 @@ export function createJob({ spec, previous, running, migrated, image, release, n
   const arch = architectures?.length ? [...new Set(offered)].filter(value => architectures.includes(value)) : offered;
   expect(arch.length, `The release is built for ${offered.join(', ')}, but Hub's image service runs only on ` +
     `${architectures?.join(', ')} clients`, 422, 'no_image_service_architecture');
-  const health = release.configuration.controlHealth;
+  const { controlHealth, deviceHealth } = release.configuration;
   const task = {
     Name: 'driver', Driver: 'docker', Config: { image, volumes, force_pull: false },
     Env: { [nodeEnv]: spec.nodeId }, Templates: templates,
     // The stop signal and grace period drivers are written for: shut down within 5 seconds.
     Resources: { CPU: 500, MemoryMB: 256 }, KillSignal: 'SIGTERM', KillTimeout: 5 * second
   };
-  if (health) {
-    task.Config.ports = ['control'];
+  const ports = [], checks = [];
+  for (const [label, name, endpoint] of [
+    ['control', 'driver-communication', controlHealth], ['device', 'device-connection', deviceHealth]
+  ]) {
+    if (!endpoint) continue;
+    let port = ports.find(p => p.To === endpoint.port);
+    if (!port) {
+      port = { Label: label, To: endpoint.port };
+      ports.push(port);
+    }
+    checks.push({ Name: name, Type: 'http', Path: endpoint.path,
+      ...(port !== ports[0] && { PortLabel: port.Label }), Interval: 10 * second, Timeout: 2 * second });
+  }
+  if (checks.length) {
+    task.Config.ports = ports.map(p => p.Label);
     task.Services = [{
-      Name: id, Provider: 'nomad', PortLabel: 'control', Checks: [{
-        Name: 'driver-communication', Type: 'http', Path: health.path,
-        Interval: 10 * second, Timeout: 2 * second
-      }]
+      Name: id, Provider: 'nomad', PortLabel: ports[0].Label, Checks: checks
     }];
   }
   return {
@@ -92,7 +102,7 @@ export function createJob({ spec, previous, running, migrated, image, release, n
       ],
       Disconnect: { StopOnClientAfter: 30 * second, Reconcile: 'keep_replacement' },
       Update: { MaxParallel: 1, Canary: 0, HealthCheck: 'task_states', AutoRevert: false },
-      Networks: health ? [{ Mode: 'host', DynamicPorts: [{ Label: 'control', To: health.port }] }] : [],
+      Networks: ports.length ? [{ Mode: 'host', DynamicPorts: ports }] : [],
       Tasks: [task]
     }]
   };

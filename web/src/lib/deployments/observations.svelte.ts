@@ -10,6 +10,9 @@ export function freshObservations<T extends Observations>(read: () => T[]) {
 	$effect(() => {
 		let next = Infinity;
 		for (const row of rows) {
+			if (row.deviceConnection?.observedAt) {
+				next = Math.min(next, Date.parse(row.deviceConnection.observedAt) + OBSERVATION_TTL_MS);
+			}
 			if (
 				row.runtimeObservedAt &&
 				row.runtimeState !== 'unknown' &&

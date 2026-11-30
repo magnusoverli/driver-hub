@@ -65,7 +65,7 @@ To [upgrade](OPERATIONS.md#upgrading-a-compose-installation), repeat the pull an
 
 Driver Hub is a management and monitoring console for VideoIPath external drivers on Nomad. The side navigation lists the resources Hub manages (**Dashboard**, **Devices**, **Drivers**, **Activity**), the **Environment** they run in (**Nomad**, **VideoIPath**) and **Administration** (**Users**, **API tokens**, **Settings**, **About**).
 
-![Dashboard with device counts by state, the devices that need attention, the environment's health and recent changes](docs/screenshots/dashboard.png)
+![Driver Hub Dashboard](docs/screenshots/dashboard.png)
 
 *Screenshots use the six demo devices from `npm run demo`, with illustrative upstream releases, downloads and image-distribution status.*
 
@@ -78,13 +78,13 @@ Every page is either a list or one resource's page, and they all work the same w
 
 | Page | What it is for |
 | --- | --- |
-| **Dashboard** | Devices by state (each count opens that list), the devices that need attention, the environment's health and recent changes. |
-| **Devices** | One row per device with its **State** (Running, Starting, Failed, Stopped, Unknown), **Control check**, **VideoIPath** status (when an Inventory reader is configured), Nomad client and uptime. Select devices to **Start**, **Stop**, **Restart** or **Update to latest** together; each row's menu does the same for one device. |
-| **Device page** | State, driver, version and node ID in the header, with **Start** or **Restart** and **Stop**, **Update to**, and a menu with **Edit configuration**, version change, rollback, rename, **Duplicate** and delete. The status strip shows what Hub asked Nomad for, the allocation, the control check and VideoIPath, each with when Hub last saw it. Tabs: **Overview**, **Allocations** (Nomad task events and log links), **Events**, **Scheduler evaluations** and **Versions**. |
+| **Dashboard** | Observed device states (each count opens the matching list), device contact, VideoIPath integration, and the source and reason for devices needing attention. Environment shows site readiness and usable Nomad clients. Change history lives in Activity. |
+| **Devices** | One row per device with its observed **State** (Running, Starting, Failed, Stopped, Unknown), **Device connection**, **Combined driver check**, **VideoIPath integration** (when a status reader is configured), Nomad client and uptime. Select devices to **Start**, **Stop**, **Restart** or **Update to latest** together; each row's menu does the same for one device. |
+| **Device page** | State, driver, version and node ID in the header, with **Start** or **Restart** and **Stop**, **Update to**, and a menu with **Edit configuration**, version change, rollback, rename, **Duplicate** and delete. The status strip separates the requested state, allocation, device connection, combined driver check and VideoIPath integration. Tabs: **Overview**, **Allocations** (Nomad task events and log links), **Events**, **Scheduler evaluations** and **Versions**. |
 | **Drivers** | One row per driver with its latest version, availability, devices using it and devices **behind latest**. A driver's page has a summary strip, **Overview** (what the driver needs, how it connects and whether Hub can monitor it), **Versions** and **Devices**; each version has its own page with **Overview**, **Inputs** and **Devices**. Imports and source builds are under **Add custom driver**. |
 | **Activity** | **Device changes**: every start, stop, restart, update, rollback, rename, creation and deletion made through Hub, with who made it and what became of it. Hub checks each accepted change in Nomad: **In progress** until that job version runs, then **Applied** (with the client), **Failed** (with Nomad's reason, or when it was not running 30 minutes later) or **Superseded** by a newer change. **Downloads and builds**: background acquisitions and their outcome. Both can be searched and filtered to what is in progress or needs attention. |
 | **Nomad** | The connection, usable clients and image distribution in the status strip and **Overview**. **Clients** lists every Nomad client with its status, scheduling eligibility, the Hub drivers on it and its image service (this needs node read access for Hub's token). Administrators change the connection, the Hub download address and Nomad job options under **Configuration**. |
-| **VideoIPath** | The driver endpoint and whether it answers, the driver token pool, the Inventory reader and how many devices VideoIPath lists. Administrators manage the **Token pool** and the **Configuration**. |
+| **VideoIPath** | The driver endpoint and whether it answers, the driver token pool, the status reader and how many devices have been added. Administrators manage the **Token pool** and the **Configuration**. |
 | **Administration** | **Users** and **API tokens** (lists with search and role filters), **Settings** (source builds, request timings and the manager's read-only startup settings) and **About**. |
 
 **Creating a device:** **Add device** (or **New device** on a driver, or **Duplicate** on a device) opens one form with release, identity and configuration sections. **Create and start** asks Nomad to plan the job and, when nothing needs doing first, creates and starts it. A device that needs secrets in Nomad or replaces an external driver shows a review first and is created stopped; its page lists what to do before **Start**. Approve the device in VideoIPath under Inspect → Devices.
@@ -120,7 +120,7 @@ Administrators can supply referenced secrets on the stopped device's **Overview*
 
 | Check the cluster | Connect VideoIPath |
 | --- | --- |
-| ![Nomad page listing its clients with their status, scheduling eligibility, Hub drivers and image service](docs/screenshots/nomad.png) | ![VideoIPath page with the endpoint, token pool and Inventory reader in its status strip](docs/screenshots/videoipath.png) |
+| ![Nomad page listing its clients with their status, scheduling eligibility, Hub drivers and image service](docs/screenshots/nomad.png) | ![VideoIPath page with the endpoint, token pool and status reader](docs/screenshots/videoipath.png) |
 
 Also pictured: [a failing device in dark mode](docs/screenshots/device-dark.png) · [the Dashboard on a narrow screen](docs/screenshots/mobile.png) · [downloads and builds](docs/screenshots/downloads.png). Use <kbd>Ctrl</kbd> + <kbd>K</kbd> to jump to a page, release or device.
 
@@ -134,8 +134,9 @@ Also pictured: [a failing device in dark mode](docs/screenshots/device-dark.png)
 | --- | --- |
 | **Desired state** | Whether Hub asked Nomad to run one instance or none. |
 | **Allocation** | Nomad reports the driver running on a client, and since when. The **Evaluations** tab explains when Nomad cannot place one. |
-| **Control check** | A recent control check on the current allocation passes or fails. Without a declared check it shows **No check**; without a fresh result, **No result**. |
-| **VideoIPath Inventory** | An optional site Inventory reader checks the SPEC‑23 node ID against configured devices, even when the driver is stopped. The detail column gives the reason if Hub cannot verify it. |
+| **Combined driver check** | The release's `controlHealth` check on the current allocation passes or fails. A failure cannot identify which peer is unavailable. Without a declared check it shows **No check**; without a fresh result, **No result**. |
+| **Device connection** | A driver declaring `deviceHealth` reports contact with the device independently of VideoIPath. A probe timeout does not prove disconnection. |
+| **VideoIPath integration** | The optional VideoIPath status reader checks whether the SPEC‑23 node ID was added and whether Inspect reports it in topology. VideoIPath reachability is separate from placement and driver-reported contact. |
 
 **Image availability** is a separate site-level check. Setting up a device publishes the verified OCI image. Each eligible client runs an image service, and its drivers pull from `127.0.0.1:5480`. With the manager offline, an existing service can serve its own copy or fetch from a peer that has the image. See [image distribution and readiness](OPERATIONS.md#image-distribution) for package upgrades, port requirements and troubleshooting.
 
