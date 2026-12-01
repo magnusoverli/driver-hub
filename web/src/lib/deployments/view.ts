@@ -100,8 +100,11 @@ const inventoryLabels: Record<InventoryState, () => string> = {
 };
 
 export const runStateLabel = (value: RunState) => runLabels[value]();
-export function runtimeIssue(input: Pick<DeploymentSummary, 'runtimeState' | 'pendingDeletion'>) {
+export function runtimeIssue(
+	input: Pick<DeploymentSummary, 'runtimeState' | 'pendingDeletion'> & { runtimeExpired?: true }
+) {
 	if (input.pendingDeletion) return m.runtime_pending_delete();
+	if (input.runtimeExpired) return m.runtime_expired();
 	switch (input.runtimeState) {
 		case 'missing':
 			return m.runtime_missing();
@@ -164,8 +167,7 @@ export function deviceContact(row: Pick<DeploymentSummary, 'deviceConnection'>):
 	}
 }
 
-type IssueInput = StatusInput &
-	Pick<
+type IssueInput = StatusInput & { runtimeExpired?: true } & Pick<
 		DeploymentSummary,
 		| 'placementFailures'
 		| 'deviceConnection'
@@ -263,11 +265,17 @@ export function deviceIssues(row: IssueInput): DeviceIssue[] {
 			rank: 2,
 			evidence: 'events'
 		});
-	const issue = runtimeIssue({ runtimeState: row.runtimeState });
+	const issue = runtimeIssue({
+		runtimeState: row.runtimeState,
+		runtimeExpired: row.runtimeExpired
+	});
 	if (run === 'unknown' || issue)
 		issues.push({
-			source: 'Nomad',
-			reason: row.runtimeState === 'unknown' || !issue ? m.attention_runtime_unknown() : issue,
+			source: row.runtimeExpired ? 'Driver Hub' : 'Nomad',
+			reason:
+				row.runtimeState === 'unknown' && !row.runtimeExpired
+					? m.attention_runtime_unknown()
+					: (issue ?? m.attention_runtime_unknown()),
 			at: row.runtimeObservedAt,
 			rank: 2,
 			evidence: 'status'

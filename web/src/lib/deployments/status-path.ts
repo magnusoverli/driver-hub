@@ -31,12 +31,22 @@ export type Observations = Pick<
 	| 'runtimeObservedAt'
 	| 'deviceConnection'
 >;
-export function freshStatus<T extends Observations>(input: T, now: number): T {
+export type TimedObservations = Observations & { observationClockOffset: number };
+
+/** Pairs the Hub timestamp with this page's monotonic clock at receipt. */
+export function observationClockOffset(asOf: string, receivedAt = performance.now()): number {
+	return Date.parse(asOf) - receivedAt;
+}
+
+export function freshStatus<T extends Observations>(
+	input: T,
+	serverNow: number
+): T & { runtimeExpired?: true } {
 	const fresh = (at?: string) => {
-		const age = now - Date.parse(at ?? '');
+		const age = serverNow - Date.parse(at ?? '');
 		return age >= 0 && age < OBSERVATION_TTL_MS;
 	};
-	let result = input;
+	let result: T & { runtimeExpired?: true } = input;
 	if (input.deviceConnection?.observedAt && !fresh(input.deviceConnection.observedAt)) {
 		result = { ...result, deviceConnection: { state: 'unknown' } };
 	}
@@ -45,7 +55,7 @@ export function freshStatus<T extends Observations>(input: T, now: number): T {
 		input.runtimeState !== 'other_target' &&
 		!fresh(input.runtimeObservedAt)
 	)
-		result = { ...result, runtimeState: 'unknown' };
+		result = { ...result, runtimeState: 'unknown', runtimeExpired: true };
 	if (input.approval !== 'unknown' && !fresh(input.approvalEvidence?.observedAt)) {
 		result = {
 			...result,

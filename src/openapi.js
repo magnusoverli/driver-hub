@@ -10,6 +10,7 @@ const secret = { type: 'string', writeOnly: true };
 const distributionAddress = { type: ['string', 'null'],
   description: 'Optional Hub download host[:port]. Null uses the hostname used for setup or the Docker host route. DRIVER_HUB_DISTRIBUTION_ADDRESS takes precedence.' };
 const date = { type: 'string', format: 'date-time' };
+const asOf = { ...date, description: 'Hub time when this response was prepared, for measuring the age of observations.' };
 const anyObject = { type: 'object', additionalProperties: true };
 const ref = name => ({ $ref: `#/components/schemas/${name}` });
 const array = items => ({ type: 'array', items });
@@ -172,9 +173,9 @@ const schemas = {
       description: 'Whether the deployment takes its VideoIPath target and token from the site, as saved at staging.' },
     previousVersion: { type: ['string', 'null'] }, binding: object({ address: str, namespace: str }),
     ...observation, ...deviceState, requested: values('stopped', 'running'),
-    allocations: array(allocation), placementFailures, backupImageClient: str
+    allocations: array(allocation), placementFailures, backupImageClient: str, asOf
   }, [...Object.keys(identity), 'nodeId', 'label', 'settings', 'revision', 'image', 'requiresOriginalStopped',
-    'inheritsSite', 'previousVersion', ...Object.keys(observation), 'requested', 'allocations']),
+    'inheritsSite', 'previousVersion', ...Object.keys(observation), 'requested', 'allocations', 'asOf']),
   DeploymentSummary: object({
     ...identity, nodeId: uuid, label: deviceLabel, status: str, revision: integer, requiresOriginalStopped: bool, ...observation, ...deviceState,
     requested: { type: ['string', 'null'], enum: ['stopped', 'running', null],
@@ -280,7 +281,7 @@ const paths = {
     ] }
   }) },
   '/deployments': {
-    get: endpoint('listDeployments', object({ deployments: array(ref('DeploymentSummary')) })),
+    get: endpoint('listDeployments', object({ deployments: array(ref('DeploymentSummary')), asOf })),
     post: endpoint('stageDeployment', submitted, { parameters: [preview, { name: 'Idempotency-Key', in: 'header',
       schema: uuid, description: 'For a new device only: use this random UUID as its nodeId and safely retry staging.' }], body: ref('Stage') })
   },

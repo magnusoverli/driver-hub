@@ -291,7 +291,9 @@ async function route(request, catalog, store, services, access, coordinator) {
   }
   if (pathname === '/api/v1/deployments') {
     expect(deployments, 'Deployments are not configured', 503);
-    if (request.method === 'GET') return { deployments: await coordinator.read('overview', () => deployments.overview()) };
+    if (request.method === 'GET') return {
+      deployments: await coordinator.read('overview', () => deployments.overview()), asOf: new Date().toISOString()
+    };
     expect(request.method === 'POST', 'Expected GET or POST', 405);
     const input = await readSettings(request), dry = preview(searchParams);
     const stage = current => current.stage(input, dry, request.headers['idempotency-key']);
@@ -346,7 +348,7 @@ async function route(request, catalog, store, services, access, coordinator) {
         () => write(current => current.remove(nodeId, revision)));
     }
     expect(request.method === (action ? 'POST' : 'GET'), 'Invalid deployment request method', 405);
-    if (!action) return deployments.status(nodeId);
+    if (!action) return { ...await deployments.status(nodeId), asOf: new Date().toISOString() };
     const input = await readSettings(request), dry = preview(searchParams);
     const change = current => current.change(nodeId, action, input, dry);
     if (dry) return change(deployments);

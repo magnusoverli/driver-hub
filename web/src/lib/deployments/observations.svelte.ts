@@ -1,36 +1,34 @@
-import { freshStatus, OBSERVATION_TTL_MS, type Observations } from './status-path';
+import { freshStatus, OBSERVATION_TTL_MS, type TimedObservations } from './status-path';
 
 /** Recheck cached evidence only when the data changes or the next observation expires. */
-export function freshObservations<T extends Observations>(read: () => T[]) {
+export function freshObservations<T extends TimedObservations>(read: () => T[]) {
 	let expiry = $state(0);
 	const rows = $derived.by(() => {
-		const now = Math.max(Date.now(), expiry);
-		return read().map((row) => freshStatus(row, now));
+		const now = Math.max(performance.now(), expiry);
+		return read().map((row) => freshStatus(row, row.observationClockOffset + now));
 	});
 	$effect(() => {
 		let next = Infinity;
 		for (const row of rows) {
+			const schedule = (at?: string) => {
+				if (at) {
+					const deadline = Date.parse(at) - row.observationClockOffset + OBSERVATION_TTL_MS;
+					if (Number.isFinite(deadline)) next = Math.min(next, deadline);
+				}
+			};
 			if (row.deviceConnection?.observedAt) {
-				next = Math.min(next, Date.parse(row.deviceConnection.observedAt) + OBSERVATION_TTL_MS);
+				schedule(row.deviceConnection.observedAt);
 			}
-			if (
-				row.runtimeObservedAt &&
-				row.runtimeState !== 'unknown' &&
-				row.runtimeState !== 'other_target'
-			)
-				next = Math.min(next, Date.parse(row.runtimeObservedAt) + OBSERVATION_TTL_MS);
-			if (row.approval !== 'unknown' && row.approvalEvidence?.observedAt) {
-				next = Math.min(next, Date.parse(row.approvalEvidence.observedAt) + OBSERVATION_TTL_MS);
-			}
-			if (row.communication !== 'unknown' && row.communicationEvidence.observedAt) {
-				next = Math.min(
-					next,
-					Date.parse(row.communicationEvidence.observedAt) + OBSERVATION_TTL_MS
-				);
-			}
+			if (row.runtimeState && row.runtimeState !== 'unknown' && row.runtimeState !== 'other_target')
+				schedule(row.runtimeObservedAt);
+			if (row.approval !== 'unknown') schedule(row.approvalEvidence?.observedAt);
+			if (row.communication !== 'unknown') schedule(row.communicationEvidence.observedAt);
 		}
 		if (!Number.isFinite(next)) return;
-		const timer = setTimeout(() => (expiry = next), Math.max(0, next - Date.now()));
+		const timer = setTimeout(
+			() => (expiry = next),
+			Math.max(0, Math.ceil(next - performance.now()))
+		);
 		return () => clearTimeout(timer);
 	});
 	return () => rows;

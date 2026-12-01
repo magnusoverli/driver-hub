@@ -94,7 +94,7 @@ test('VideoIPath placement stays separate from connectivity and the combined che
 		meter.approval = 'verified';
 		meter.approvalEvidence = {
 			reason: 'inventory_match',
-			observedAt: new Date().toISOString(),
+			observedAt: body.asOf,
 			device: {
 				id: 'device3',
 				inTopology: true,
@@ -163,11 +163,11 @@ test('one affected device carries its reasons from the dashboard through the lis
 }) => {
 	let reachable = false;
 	let syncSeverity = 3;
-	const evidence = () => ({
+	const evidence = (observedAt: string) => ({
 		approval: 'verified',
 		approvalEvidence: {
 			reason: 'inventory_match',
-			observedAt: new Date().toISOString(),
+			observedAt,
 			device: { id: 'device3', inTopology: true, syncSeverity, reachable, stateName: 'normal' }
 		}
 	});
@@ -176,14 +176,14 @@ test('one affected device carries its reasons from the dashboard through the lis
 		const body = (await response.json()) as ResponseBody<'/deployments', 'get'>;
 		Object.assign(
 			body.deployments.find((row) => row.nodeId === studio.nodeId)!,
-			evidence()
+			evidence(body.asOf)
 		);
 		await route.fulfill({ response, json: body });
 	});
 	await page.route(`**/api/v1/deployments/${studio.nodeId}`, async (route) => {
 		const response = await route.fetch();
 		const body = (await response.json()) as ResponseBody<'/deployments/{nodeId}', 'get'>;
-		await route.fulfill({ response, json: { ...body, ...evidence() } });
+		await route.fulfill({ response, json: { ...body, ...evidence(body.asOf) } });
 	});
 	await signIn(page, ADMIN, '/');
 	const card = page.getByRole('region', { name: 'Needs attention' });
@@ -577,6 +577,35 @@ test('unknown and unreadable devices are reported rather than left loading', asy
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Truck 2 meter');
 	await expect(page.getByTestId('device-state')).toHaveText('Runtime unavailable');
 	await expect(page.getByRole('button', { name: 'Create stopped job' })).toHaveCount(0);
+});
+
+test('a slower browser clock keeps status fresh until the observation actually expires', async ({
+	page
+}) => {
+	await page.clock.install({ time: Date.now() - 2_000 });
+	let failRefresh = false;
+	await page.route(`**/api/v1/deployments/${studio.nodeId}`, async (route) => {
+		if (failRefresh) {
+			await route.abort();
+			return;
+		}
+		const response = await route.fetch();
+		const body = (await response.json()) as ResponseBody<'/deployments/{nodeId}', 'get'>;
+		body.deviceConnection = { state: 'connected', observedAt: body.asOf };
+		await route.fulfill({ response, json: body });
+	});
+	await signIn(page, ADMIN, detail(studio.nodeId));
+	await expect(page.getByTestId('device-state')).toHaveText('Running');
+	await expect(cellOf(page, 'control')).toContainText('Passing');
+	await expect(statusOf(page).locator('[data-condition="device-connection"]')).toContainText(
+		'Connected'
+	);
+
+	failRefresh = true;
+	await page.clock.fastForward(31_000);
+	await expect(page.getByTestId('device-state')).toHaveText('Last status observation expired');
+	await expect(cellOf(page, 'allocation')).toContainText('Unknown');
+	await expect(cellOf(page, 'control')).toContainText('No result');
 });
 
 for (const colorScheme of ['light', 'dark'] as const) {

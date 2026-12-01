@@ -11,6 +11,7 @@
 	"attention_device_disconnected": "Driver reports the device is disconnected",
 	"attention_blocked": "Nomad cannot place the driver. {detail}",
 	"attention_runtime_unknown": "Nomad could not report the current driver state",
+	"runtime_expired": "Last status observation expired",
 	"runtime_other_target": "Different Nomad target selected",
 	"runtime_conflict": "Job changed outside Hub",
 	"runtime_unknown": "Runtime unavailable",

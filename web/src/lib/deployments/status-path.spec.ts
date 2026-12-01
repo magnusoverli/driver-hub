@@ -121,6 +121,7 @@ describe('current allocation', () => {
 	it('feeds the detail view the same status path as the list', () => {
 		const detail = {
 			...base,
+			asOf: '2026-01-01T00:00:00.000Z',
 			allocation: undefined,
 			inheritsSite: false,
 			requested: 'running' as const,

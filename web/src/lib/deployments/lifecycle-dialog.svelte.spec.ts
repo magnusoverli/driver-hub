@@ -11,6 +11,7 @@ const digest = (char: string) => `sha256:${char.repeat(64)}`;
 
 const stopped: Deployment = {
 	nodeId,
+	asOf: '2026-01-01T00:00:00.000Z',
 	driverId: 'meter',
 	version: '1.4.0',
 	label: 'Edit suite meter',

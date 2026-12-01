@@ -1388,6 +1388,11 @@ export interface components {
                 };
             }[];
             backupImageClient?: string;
+            /**
+             * Format: date-time
+             * @description Hub time when this response was prepared, for measuring the age of observations.
+             */
+            asOf: string;
         };
         DeploymentSummary: {
             driverId: string;
@@ -2965,6 +2970,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         deployments: components["schemas"]["DeploymentSummary"][];
+                        /**
+                         * Format: date-time
+                         * @description Hub time when this response was prepared, for measuring the age of observations.
+                         */
+                        asOf: string;
                     };
                 };
             };

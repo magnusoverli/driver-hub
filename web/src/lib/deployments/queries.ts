@@ -2,6 +2,7 @@ import { queryOptions } from '@tanstack/svelte-query';
 import { unwrap, type ApiClient } from '#lib/api/client.js';
 import type { ResponseBody, Schema } from '#lib/api/types.js';
 import { POLL_INTERVAL_MS } from '#lib/query/client.js';
+import { observationClockOffset } from './status-path.js';
 
 export type DeploymentSummary = Schema<'DeploymentSummary'>;
 export type Deployment = Schema<'Deployment'>;
@@ -31,16 +32,27 @@ export const deploymentKeys = {
 export function deploymentsQuery(api: ApiClient) {
 	return queryOptions({
 		queryKey: deploymentKeys.list(),
-		queryFn: async () => (await unwrap(api.GET('/deployments'))).deployments,
-		refetchInterval: POLL_INTERVAL_MS
+		queryFn: async () => {
+			const { deployments, asOf } = await unwrap(api.GET('/deployments'));
+			const clockOffset = observationClockOffset(asOf);
+			return deployments.map((row) => ({ ...row, observationClockOffset: clockOffset }));
+		},
+		refetchInterval: POLL_INTERVAL_MS,
+		refetchOnWindowFocus: 'always'
 	});
 }
 
 export function deploymentQuery(api: ApiClient, nodeId: string) {
 	return queryOptions({
 		queryKey: deploymentKeys.detail(nodeId),
-		queryFn: () => unwrap(api.GET('/deployments/{nodeId}', { params: { path: { nodeId } } })),
-		refetchInterval: POLL_INTERVAL_MS
+		queryFn: async () => {
+			const deployment = await unwrap(
+				api.GET('/deployments/{nodeId}', { params: { path: { nodeId } } })
+			);
+			return { ...deployment, observationClockOffset: observationClockOffset(deployment.asOf) };
+		},
+		refetchInterval: POLL_INTERVAL_MS,
+		refetchOnWindowFocus: 'always'
 	});
 }
 

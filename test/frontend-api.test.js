@@ -77,9 +77,11 @@ test('deployment list reports labels, requested state, evidence and the current 
   const base = await listen(t, createApi(null, null, { deployments }));
   const response = await fetch(`${base}/api/v1/deployments`);
   assert.equal(response.status, 200);
-  const rows = new Map((await response.json()).deployments.map(row => [row.nodeId, row]));
+  const { deployments: summaries, asOf } = await response.json();
+  const rows = new Map(summaries.map(row => [row.nodeId, row]));
   assert.equal(rows.size, 3);
   assert.ok(Number.isFinite(Date.parse(rows.get(ids[0]).runtimeObservedAt)));
+  assert.ok(Date.parse(asOf) >= Date.parse(rows.get(ids[0]).runtimeObservedAt));
   assert.deepEqual(rows.get(ids[0]), {
     runtimeState: 'present', runtimeObservedAt: rows.get(ids[0]).runtimeObservedAt,
     nodeId: ids[0], driverId: 'meter', version: '1.0.0', label: 'Studio 3 meter', status: 'running', revision: 43,
@@ -103,6 +105,7 @@ test('deployment list reports labels, requested state, evidence and the current 
   assert.equal(detail.label, 'Studio 3 meter');
   assert.equal(detail.allocations.length, 2);
   assert.equal(detail.inheritsSite, false);
+  assert.ok(Date.parse(detail.asOf) >= Date.parse(detail.communicationEvidence.observedAt));
 });
 
 test('deployment detail says whether the device takes its VideoIPath target from the site', async t => {
