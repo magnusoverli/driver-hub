@@ -391,6 +391,30 @@ Nomad's service scheduler restarts or reschedules the job without Hub interventi
 
 Qualify orderly drain, hard host loss, loss of all server connectivity while the device remains reachable, and a frozen client agent separately. Measure last/first successful device reads and any overlap using an independent observer. Neither a `lost` allocation nor an empty allocation history proves physical termination. Losing the Nomad control plane can itself interrupt driver service. Keep approval, rollout status and driver-reported communication as separate signals.
 
+### Optional active/passive deployments
+
+For a v3 driver declaring `nomad-lock-v1`, set the `replicas` input to 2 or 3; 1 (default) keeps the original behavior. A group requires distinct eligible clients. Each allocation has the same device ID but only the lock holder connects to VideoIPath. Standbys and the owner run and fail over with Hub offline; the Nomad servers must still have quorum.
+
+During a coordinated rollout, Nomad replaces at most one allocation at a time. Hub marks a replacement healthy only after fresh control and standby checks identify exactly one role: communicating owner or prepared standby. This uses Nomad's manual deployment health API, with the manager's `submit-job` permission. If Hub is offline the rollout waits and may hit Nomad's deployment deadline. A restarted Hub resumes any still-running rollout. A lost allocation remains listed as an unconfirmed exit independently of the current replicas’ checks.
+
+Stop before switching between singleton and coordinated mode, including on rollback. If the job previously ran or its history is incomplete, independently verify that **all previous driver processes have exited** on their clients before confirming in the review dialog. For API clients, preview reports `requiresExitConfirmation: true`; send `replicasStopped: true` with the reviewed revision only after that verification. A job with a complete history at zero needs no confirmation.
+
+On an ACL-enabled site, stage the device to get its UUID. Have the cluster administrator attach a **workload policy** to that specific job, group and task before starting it. For example, replace `UUID` and `default` with the actual device UUID and namespace in both places:
+
+```hcl
+namespace "default" {
+  variables {
+    path "driver-standby/UUID" { capabilities = ["write"] }
+  }
+}
+```
+
+```sh
+nomad acl policy apply -namespace=default -job=driverhub-UUID -group=device -task=driver standby-UUID standby.hcl
+```
+
+Hub exposes the task's default workload identity only in coordinated mode. No management token belongs in driver settings. Missing lock permission or an unreachable Task API keeps replicas passive. Remove the workload policy and unused lock variable only after decommissioning all replicas. These leases do not fence delayed commands at the device.
+
 ### Planned driver updates
 
 For a running version change, **Update** prepares an alternate client by default. Nomad selects a different eligible Linux client with compatible architecture and space for the driver. Sites must provide device and VideoIPath connectivity from those clients. Hub runs a short-lived batch task with the exact digest and Docker's injected init binary as its only command; it disables the image health check, gives the container no network, and supplies no driver settings or registration token. Successful exit confirms preparation in Docker, not just in the client registry. Preview plans the placement without starting that task.

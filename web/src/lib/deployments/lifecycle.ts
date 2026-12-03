@@ -29,6 +29,7 @@ export interface ActionInput {
 	settings?: NonNullable<Schema<'Stage'>['settings']>;
 	/** Start only: confirms that the external driver this deployment replaces is stopped. */
 	originalStopped?: boolean;
+	replicasStopped?: boolean;
 }
 
 function send(api: ApiClient, action: LifecycleAction, input: ActionInput, dryRun: boolean) {
@@ -37,6 +38,7 @@ function send(api: ApiClient, action: LifecycleAction, input: ActionInput, dryRu
 		query: dryRun ? { dryRun: true } : undefined
 	};
 	const reviewed = { revision: input.revision, deviceRevision: input.deviceRevision };
+	const exitConfirmation = input.replicasStopped ? { replicasStopped: true } : {};
 	switch (action) {
 		case 'start':
 			return unwrap(
@@ -56,6 +58,7 @@ function send(api: ApiClient, action: LifecycleAction, input: ActionInput, dryRu
 					params,
 					body: {
 						...reviewed,
+						...exitConfirmation,
 						version: input.version,
 						...(input.settings && { settings: input.settings }),
 						...(input.strategy && { strategy: input.strategy })
@@ -63,7 +66,12 @@ function send(api: ApiClient, action: LifecycleAction, input: ActionInput, dryRu
 				})
 			);
 		case 'rollback':
-			return unwrap(api.POST('/deployments/{nodeId}/rollback', { params, body: reviewed }));
+			return unwrap(
+				api.POST('/deployments/{nodeId}/rollback', {
+					params,
+					body: { ...reviewed, ...exitConfirmation }
+				})
+			);
 	}
 }
 

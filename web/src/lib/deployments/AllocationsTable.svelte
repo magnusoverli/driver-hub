@@ -3,16 +3,17 @@
 	import Badge from '#lib/ui/Badge.svelte';
 	import Table from '#lib/ui/Table.svelte';
 	import type { Allocation } from './queries';
-	import { currentAllocation } from './status-path';
 	import { shortId } from './view';
 	import DriverLogs from './DriverLogs.svelte';
 	import { formatTimestamp } from '#lib/time/format.js';
 
 	const failedStates = new Set(['failed', 'lost']);
 
-	let { allocations, logsFor }: { allocations: Allocation[]; logsFor?: string } = $props();
-
-	const current = $derived(currentAllocation(allocations));
+	let {
+		allocations,
+		currentId,
+		logsFor
+	}: { allocations: Allocation[]; currentId?: string; logsFor?: string } = $props();
 	// Newest job version first, as operators read history.
 	const ordered = $derived(
 		[...allocations].sort((a, b) => (b.jobVersion ?? 0) - (a.jobVersion ?? 0))
@@ -45,7 +46,9 @@
 								{m.allocations_nomad_logs()}
 							</a>
 						{/if}
-						{#if allocation === current}<Badge tone="accent">{m.allocations_current()}</Badge>{/if}
+						{#if allocation.id === currentId}<Badge tone="accent">
+								{m.allocations_current()}
+							</Badge>{/if}
 					</span>
 				</td>
 				<td><span class="mono">{allocation.host ?? '—'}</span></td>

@@ -54,7 +54,7 @@ export function parseDeclaration(text: string): {
 	try {
 		const value = JSON.parse(text) as Partial<Schema<'Declaration'>> | null;
 		if (
-			(value?.schemaVersion !== 1 && value?.schemaVersion !== 2) ||
+			(value?.schemaVersion !== 1 && value?.schemaVersion !== 2 && value?.schemaVersion !== 3) ||
 			!Array.isArray(value.inputs)
 		) {
 			return { problem: m.catalog_invalid_json() };

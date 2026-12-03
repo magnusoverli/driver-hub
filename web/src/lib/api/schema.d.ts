@@ -1049,7 +1049,9 @@ export interface components {
         };
         Declaration: {
             /** @enum {integer} */
-            schemaVersion: 1 | 2;
+            schemaVersion: 1 | 2 | 3;
+            /** @enum {string} */
+            standby?: "nomad-lock-v1";
             nodeIdInput?: string;
             videoIPathInputs?: {
                 url?: string;
@@ -1265,6 +1267,7 @@ export interface components {
                     [key: string]: number;
                 };
             }[];
+            requiresExitConfirmation?: boolean;
         };
         Submission: {
             /** Format: uuid */
@@ -1325,6 +1328,12 @@ export interface components {
                 /** Format: date-time */
                 observedAt?: string;
             };
+            /** @description Requested allocation count for a coordinated driver. */
+            replicaCount?: number;
+            /** @description Retired allocations reported lost; their exit was not confirmed. */
+            lostAllocations?: number;
+            /** @description Fresh standby-ready checks for this device alongside one communicating owner. */
+            readyStandbys?: number;
             deviceConnection?: {
                 /** @enum {string} */
                 state: "connected" | "disconnected" | "unknown";
@@ -1431,6 +1440,12 @@ export interface components {
                 /** Format: date-time */
                 observedAt?: string;
             };
+            /** @description Requested allocation count for a coordinated driver. */
+            replicaCount?: number;
+            /** @description Retired allocations reported lost; their exit was not confirmed. */
+            lostAllocations?: number;
+            /** @description Fresh standby-ready checks for this device alongside one communicating owner. */
+            readyStandbys?: number;
             deviceConnection?: {
                 /** @enum {string} */
                 state: "connected" | "disconnected" | "unknown";
@@ -4012,6 +4027,8 @@ export interface operations {
                 "application/json": {
                     revision: number;
                     deviceRevision?: number;
+                    /** @description Operator independently confirmed that all old driver processes exited before a standby-mode change. */
+                    replicasStopped?: boolean;
                     version: string;
                     settings?: {
                         [key: string]: string | number | boolean | {
@@ -4068,6 +4085,8 @@ export interface operations {
                 "application/json": {
                     revision: number;
                     deviceRevision?: number;
+                    /** @description Operator independently confirmed that all old driver processes exited before a standby-mode change. */
+                    replicasStopped?: boolean;
                 };
             };
         };

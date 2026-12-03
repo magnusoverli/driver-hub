@@ -15,8 +15,10 @@ import { backupImageClient, IMAGE_HOST, IMAGE_JOB } from './image-distribution.j
 import { awaitExit, awaitPlacement, handoff, prepareDestination, previewPreparation, unpin, updateSource } from './prewarm.js';
 
 const managed = job => job?.Meta?.managed_by === 'driver-hub';
-const running = job => !job.Stop && job.TaskGroups[0].Count === 1;
+const running = job => !job.Stop && job.TaskGroups[0].Count > 0;
+const coordinated = job => job.Meta?.standby === 'nomad-lock-v1';
 const terminal = a => ['complete', 'failed'].includes(a.ClientStatus);
+const retiredLost = a => a.ClientStatus === 'lost' && a.DesiredStatus === 'stop';
 const releaseRef = spec => `${spec.driverId}/${spec.version}`;
 
 function metadata(job) {
@@ -133,10 +135,18 @@ function freshObservation(row) {
     Object.assign(row, approvalResult('unknown', 'stale_observation', row.approvalEvidence.observedAt));
   if (expired(row.deviceConnection?.observedAt)) row.deviceConnection = { state: 'unknown' };
   if (expired(row.communicationEvidence.observedAt)) {
+    delete row.readyStandbys;
+    if (row.replicaCount !== undefined && 'allocation' in row) row.allocation = null;
     row.communication = 'unknown';
     row.communicationEvidence = { state: 'unknown', reason: 'stale_observation' };
   }
   return row;
+}
+
+function unknownChecks(reason, combined, deviceCheck) {
+  return { communication: 'unknown', communicationEvidence: {
+    state: 'unknown', reason: combined ? reason : 'no_control_check'
+  }, ...(deviceCheck && { deviceConnection: { state: 'unknown' } }) };
 }
 
 async function checkEvidence(nomad, job, allocations) {
@@ -144,36 +154,72 @@ async function checkEvidence(nomad, job, allocations) {
   const declared = group.Tasks[0].Services?.flatMap(service => service.Checks ?? []) ?? [];
   const deviceCheck = declared.some(check => check.Name === 'device-connection');
   const combined = !deviceCheck || declared.some(check => check.Name === 'driver-communication');
-  const unknown = reason => ({ communication: 'unknown', communicationEvidence: {
-    state: 'unknown', reason: combined ? reason : 'no_control_check'
-  }, ...(deviceCheck && { deviceConnection: { state: 'unknown' } }) });
+  const groupEvidence = coordinated(job) ? { replicaCount: group.Count,
+    lostAllocations: allocations.filter(retiredLost).length } : {};
+  const unknown = reason => ({ ...groupEvidence, ...unknownChecks(reason, combined, deviceCheck) });
   if (!running(job)) return unknown('stopped');
   if (!group.Tasks[0].Services?.length) return unknown('no_control_check');
   const active = allocations.filter(a => a.DesiredStatus === 'run' && a.ClientStatus === 'running');
+  if (coordinated(job)) {
+    if (allocations.some(a => !terminal(a) && !retiredLost(a) &&
+      (a.JobVersion !== job.Version || a.DesiredStatus !== 'run')))
+      return unknown('no_single_current_allocation');
+    const reports = await Promise.all(active.map(a => allocationEvidence(nomad, a, { combined, deviceCheck, afterStart: true })));
+    const connected = reports.filter(r => r.communication === 'driver-reports-connected');
+    // A passive process deliberately fails /control. Do not attribute its check to the owner.
+    if (connected.length !== 1 || !readyRole(connected[0]) || reports.some(r => r.communication === 'unknown'))
+      return unknown('no_single_current_allocation');
+    const { standbyCheck, ...owner } = connected[0];
+    const readyStandbys = reports.filter(r => readyRole(r) === 'standby');
+    // The aggregate is only as fresh as the checks that established it. Fleet
+    // reads and the browser cache can outlive an individual probe's remaining TTL.
+    const timestamps = reports.map(r => r.communicationEvidence.observedAt);
+    timestamps.push(standbyCheck.observedAt, ...readyStandbys.map(r => r.standbyCheck.observedAt));
+    const observedAt = timestamps.sort()[0];
+    if (Date.now() - Date.parse(observedAt) >= 30000) return unknown('stale_observation');
+    return { ...groupEvidence, ...owner, communicationEvidence: { ...owner.communicationEvidence, observedAt },
+      readyStandbys: readyStandbys.length };
+  }
   if (active.length !== 1 || active[0].JobVersion !== job.Version ||
     allocations.some(a => a !== active[0] && !terminal(a))) return unknown('no_single_current_allocation');
+  return allocationEvidence(nomad, active[0], { combined, deviceCheck });
+}
+
+// Both probes must be fresh and complementary. Two successes can straddle a handoff.
+function readyRole(report) {
+  if (!report.standbyCheck || !report.communicationEvidence.observedAt ||
+    [report.standbyCheck.observedAt, report.communicationEvidence.observedAt].some(at => Date.now() - Date.parse(at) >= 30000)) return null;
+  if (report.communication === 'driver-reports-connected' && !report.standbyCheck.success) return 'owner';
+  if (report.communication === 'check-failed' && report.standbyCheck.success) return 'standby';
+  return null;
+}
+
+async function allocationEvidence(nomad, allocation, { combined = true, deviceCheck = false, afterStart = false }) {
+  const allocationId = allocation.ID;
+  const startedAt = Date.parse(allocation.TaskStates?.driver?.StartedAt);
   let checks;
   try {
-    checks = await nomad.checks(active[0].ID);
+    checks = await nomad.checks(allocationId);
   } catch (error) {
-    if (error instanceof RequestError && error.status === 502) return unknown('check_unavailable');
+    if (error instanceof RequestError && error.status === 502) return unknownChecks('check_unavailable', combined, deviceCheck);
     throw error;
   }
-  const result = unknown('no_observation');
+  const result = unknownChecks('no_observation', combined, deviceCheck);
   for (const observed of Object.values(checks ?? {})) {
     if (observed?.Task !== 'driver' || !Number.isFinite(observed.Timestamp)) continue;
     const age = Date.now() / 1000 - observed.Timestamp;
-    const reason = age < 0 || age >= 30 ? 'stale_observation' :
+    const reason = age < 0 || age >= 30 || (afterStart && observed.Timestamp * 1000 < startedAt) ? 'stale_observation' :
       ['success', 'failure'].includes(observed.Status) ? 'fresh_observation' : 'check_pending';
     if (reason !== 'fresh_observation') {
       if (combined && observed.Check === 'driver-communication') result.communicationEvidence.reason = reason;
       continue;
     }
     const observedAt = new Date(observed.Timestamp * 1000).toISOString();
+    if (observed.Check === 'standby-ready') result.standbyCheck = { success: observed.Status === 'success', observedAt };
     if (deviceCheck && observed.Check === 'device-connection') result.deviceConnection = deviceReport(observed, observedAt);
     if (combined && observed.Check === 'driver-communication') {
       result.communication = observed.Status === 'success' ? 'driver-reports-connected' : 'check-failed';
-      result.communicationEvidence = { state: result.communication, reason, observedAt, allocationId: active[0].ID };
+      result.communicationEvidence = { state: result.communication, reason, observedAt, allocationId };
     }
   }
   return result;
@@ -291,7 +337,8 @@ export class Deployments {
       revision: record.runtimeRevision ?? 0, deviceRevision: record.deviceRevision, runtimeState: state,
       runtimeObservedAt: new Date().toISOString(),
       pendingDeletion: record.deleting !== undefined, status: state === 'present' ? job.Status : state };
-    const { allocation, ...placement } = await this.summaryPlacement(state === 'present' ? job : null, allocations);
+    const { allocation, ...placement } = await this.summaryPlacement(state === 'present' ? job : null,
+      allocations, evidence?.communicationEvidence?.allocationId);
     const view = detail ? { ...spec, ...base, ...placement, binding: record.binding, image: device.image, inheritsSite: Boolean(spec.videoIPath),
       previousVersion: device.previous?.version ?? null, ...(backup && { backupImageClient: backup }),
       allocations: this.allocationDetails(allocations) } :
@@ -299,9 +346,13 @@ export class Deployments {
     return { view, profile: spec.videoIPath };
   }
 
-  async summaryPlacement(job, allocations) {
-    const allocation = currentAllocation(allocations, job && !running(job));
-    if (job && running(job) && (!allocation || allocation.status === 'pending')) {
+  async summaryPlacement(job, allocations, ownerId) {
+    const owner = job && coordinated(job) && allocations.find(a => a.ID === ownerId);
+    const allocation = job && coordinated(job) ? (owner ? allocationView(owner) : null) :
+      currentAllocation(allocations, job && !running(job));
+    const missingReplica = job && coordinated(job) && allocations.filter(a =>
+      a.DesiredStatus === 'run' && a.ClientStatus === 'running').length < job.TaskGroups[0].Count;
+    if (job && running(job) && (!allocation || allocation.status === 'pending' || missingReplica)) {
       try {
         const evaluations = await this.nomad.evaluations(job.ID);
         const latest = evaluations.filter(e => e.JobModifyIndex === job.JobModifyIndex)
@@ -326,11 +377,15 @@ export class Deployments {
     expect(managed(job) && (!job.Meta.hub_owner || job.Meta.hub_owner === this.site?.journal?.owner),
       'Job belongs to another manager', 409, 'job_drift');
     const group = job.TaskGroups?.[0], task = group?.Tasks?.[0];
-    expect(job.TaskGroups?.length === 1 && group?.Name === 'device' && [0, 1].includes(group.Count) &&
+    const parsed = metadata(job);
+    const replicas = coordinated(job) ? parsed.spec.settings?.replicas : 1;
+    expect((!coordinated(job) || ([2, 3].includes(replicas) && task?.Identity?.Env &&
+      group?.Constraints?.some(c => c.Operand === 'distinct_hosts' && c.RTarget === 'true'))) &&
+      job.TaskGroups?.length === 1 && group?.Name === 'device' && [0, replicas].includes(group.Count) &&
       group.Tasks?.length === 1 && task?.Name === 'driver' && task.Driver === 'docker' &&
       typeof task.Config?.image === 'string' && (!job.Namespace || job.Namespace === this.nomad.namespace),
     'Managed Nomad job has unexpected task layout', 409, 'job_drift');
-    return metadata(job);
+    return parsed;
   }
 
   // Requested state and verifiable evidence, shared by the list overview and the detail view.
@@ -372,8 +427,10 @@ export class Deployments {
         if (!job || !managed(job) || job.ID !== stub.ID) return unavailable('job_unavailable');
         const { spec: current } = this.validate(job);
         const allocations = await this.nomad.allocations(job.ID);
-        return { ...row, driverId: current.driverId, version: current.version, status: job.Status, revision: job.JobModifyIndex, ...await this.observe(job, allocations),
-          ...await this.summaryPlacement(job, allocations), runtimeState: 'present', runtimeObservedAt: new Date().toISOString() };
+        const observation = await this.observe(job, allocations);
+        return { ...row, driverId: current.driverId, version: current.version, status: job.Status, revision: job.JobModifyIndex, ...observation,
+          ...await this.summaryPlacement(job, allocations, observation.communicationEvidence.allocationId),
+          runtimeState: 'present', runtimeObservedAt: new Date().toISOString() };
       } catch (error) {
         if (error.code === 'job_drift') return unavailable('job_drift');
         if (error instanceof RequestError && error.status === 502) return unavailable('status_unavailable');
@@ -601,6 +658,41 @@ export class Deployments {
     return { id: rollout.ID, jobVersion: rollout.JobVersion, status: rollout.Status };
   }
 
+  // Nomad persists manual deployment health. After a Hub restart, resume from the
+  // current deployment and its unmarked allocations, never from a saved write request.
+  async advanceStandbyRollouts() {
+    if (!this.nomad.address) return;
+    if (this.journal && ![...this.journal.records.values()].some(r => this.bound(r) &&
+      [r.device, r.next].some(d => d?.running && d.spec.settings?.replicas > 1))) return;
+    const query = new URLSearchParams({ filter: 'Status == "running" and JobID matches "^driverhub-"' });
+    const deployments = await this.nomad.collection(`deployments?${query}`);
+    await mapLimited(deployments, 4, async rollout => {
+      const nodeId = rollout.JobID?.slice('driverhub-'.length);
+      if (rollout.Status !== 'running' || rollout.Namespace !== this.nomad.namespace ||
+        !uuidPattern.test(rollout.ID) || !uuidPattern.test(nodeId) || rollout.JobID !== jobId(nodeId) ||
+        (this.journal && !this.record(nodeId))) return;
+      try {
+        const job = await this.current(nodeId);
+        if (!coordinated(job) || !running(job) || job.TaskGroups[0].Update?.HealthCheck !== 'manual' ||
+          job.Version !== rollout.JobVersion || job.JobModifyIndex !== rollout.JobSpecModifyIndex) return;
+        const candidates = (await this.nomad.collection(`deployment/allocations/${rollout.ID}`)).filter(a =>
+          a.JobID === job.ID && a.Namespace === job.Namespace && a.JobVersion === job.Version && uuidPattern.test(a.ID) &&
+          a.DesiredStatus === 'run' && a.ClientStatus === 'running' && a.TaskStates?.driver?.State === 'running' &&
+          a.DeploymentStatus?.Healthy == null);
+        const reports = await Promise.all(candidates.map(a => allocationEvidence(this.nomad, a, { afterStart: true })));
+        const healthy = candidates.filter((_, i) => readyRole(reports[i])).map(a => a.ID);
+        if (healthy.length) await this.nomad.call(`deployment/allocation-health/${rollout.ID}`, {
+          method: 'PUT', body: { DeploymentID: rollout.ID, HealthyAllocationIDs: healthy }
+        });
+      } catch (error) {
+        // A deployment can be stopped or superseded between reads. Isolate it
+        // from other jobs; a later pass re-reads state even after a lost reply.
+        if (!(error instanceof RequestError)) throw error;
+        console.warn(`Standby rollout ${rollout.ID} could not advance: ${error.code}`);
+      }
+    });
+  }
+
   // What became of a change Nomad accepted, from the job version it created: `applied` once that
   // version runs (or, for a stop, once nothing older still runs), `failed` when its allocation
   // failed, `superseded` when a newer change replaced it first. Null while there is no answer
@@ -624,15 +716,16 @@ export class Deployments {
       return newer ? { state: 'superseded' } : null;
     }
     const own = allocations.filter(a => a.JobVersion === version.Version);
-    const running = own.find(a => a.ClientStatus === 'running');
-    const checks = action === 'update' && version.Meta?.hub_handoff
+    let running = own.find(a => a.ClientStatus === 'running');
+    const checks = coordinated(version) || (action === 'update' && version.Meta?.hub_handoff)
       ? version.TaskGroups[0].Tasks[0].Services?.flatMap(s => s.Checks ?? []) ?? [] : [];
-    if (running && checks.length) {
+    if (running && (coordinated(version) || checks.length)) {
       const evidence = await checkEvidence(this.nomad, version, allocations);
       const waiting = checks.some(check => (check.Name === 'driver-communication' && evidence.communication !== 'driver-reports-connected') ||
         (check.Name === 'device-connection' && evidence.deviceConnection?.state !== 'connected'));
-      if (waiting)
+      if (waiting || (coordinated(version) && evidence.readyStandbys !== version.TaskGroups[0].Count - 1))
         return newer ? { state: 'superseded' } : null;
+      if (coordinated(version)) running = own.find(a => a.ID === evidence.communicationEvidence.allocationId);
     }
     if (running) return { state: 'applied', ...(hostPattern.test(running.NodeName ?? '') && { detail: running.NodeName }) };
     const failed = own.find(a => ['failed', 'lost'].includes(a.ClientStatus));
@@ -642,7 +735,8 @@ export class Deployments {
     }
     // It ran, then a newer change replaced it: that change still took effect.
     const ran = own.find(a => isoTime(a.TaskStates?.driver?.StartedAt));
-    if (ran && !checks.length) return { state: 'applied', ...(hostPattern.test(ran.NodeName ?? '') && { detail: ran.NodeName }) };
+    if (ran && !coordinated(version) && !checks.length)
+      return { state: 'applied', ...(hostPattern.test(ran.NodeName ?? '') && { detail: ran.NodeName }) };
     return newer ? { state: 'superseded' } : null;
   }
 
@@ -696,8 +790,22 @@ export class Deployments {
     };
   }
 
+  async needsExitConfirmation(job) {
+    expect(job.TaskGroups[0].Count === 0, 'Stop the deployment before changing standby mode', 409, 'standby_transition');
+    const allocations = await this.nomad.allocations(job.ID);
+    expect(allocations.every(a => terminal(a) || retiredLost(a)),
+      'Wait for the old allocations to stop before changing standby mode', 409, 'standby_transition');
+    if (allocations.length) return true;
+    // GC can remove even a lost allocation. Only a complete history of a job
+    // staged at zero proves that there was never an old process to check.
+    const versions = job.Version === 0 ? [job] : (await this.nomad.versions(job.ID))?.Versions;
+    const neverStarted = Array.isArray(versions) && versions.length === job.Version + 1 &&
+      versions.every((v, i) => v?.ID === job.ID && v.Version === job.Version - i && v.TaskGroups?.[0]?.Count === 0);
+    return !neverStarted;
+  }
+
   async submit(spec, previous, running, migrated, revision, preview, stageFingerprint, registrationIndex,
-    { label = this.label(spec.nodeId), repair = false, saveOnly = false, prewarmSource } = {}) {
+    { label = this.label(spec.nodeId), repair = false, saveOnly = false, prewarmSource, currentJob, replicasStopped } = {}) {
     expect(typeof spec.driverId === 'string' && typeof spec.version === 'string' &&
       parseTag(`drivers/${spec.driverId}/v${spec.version}`), 'Invalid driver identity or version');
     expect(this.registry, 'Image distribution is not configured', 503, 'image_host_missing');
@@ -715,6 +823,13 @@ export class Deployments {
     const image = `${this.registry}/driverhub/${key}@${release.record.image.digest}`;
     const job = createJob({ spec, previous, running, migrated, image, release, label,
       namespace: this.nomad.namespace, datacenters: this.datacenters, architectures: this.imageArchitectures });
+    const requiresExitConfirmation = currentJob && coordinated(job) !== coordinated(currentJob) &&
+      await this.needsExitConfirmation(currentJob);
+    expect(preview || !requiresExitConfirmation || replicasStopped === true,
+      'Confirm on the old clients that every driver process has exited before changing standby mode',
+      409, 'standby_exit_unconfirmed');
+    // Prewarming pins the entire group to one client, incompatible with distinct-host replicas.
+    if (coordinated(job)) prewarmSource = undefined;
     if (revision === 0 && spec.videoIPath && !repair) this.site.checkAvailable(spec.videoIPath.id, spec.nodeId);
     if (stageFingerprint) job.Meta.stage_request = stageFingerprint;
     const journal = this.site?.journal, identity = this.identity(spec.nodeId);
@@ -745,7 +860,7 @@ export class Deployments {
       // Its durable predecessor and target survive an interrupted stop or a lost response.
       job.TaskGroups[0].Count = 0;
       running = false;
-    } else if (preview) return this.plan(job, revision);
+    } else if (preview) return { ...await this.plan(job, revision), ...(requiresExitConfirmation && { requiresExitConfirmation }) };
     const next = { spec, previous, previousImage: pinnedImage(previous?.version), running, migrated, image, operation: randomUUID() };
     if (prewarmSource) next.handoff = true;
     let pending = await this.beginSubmission(job, prior, next, label);
@@ -976,6 +1091,7 @@ export class Deployments {
       // A changed job meta value replaces the allocation with the same release and settings.
       expect(start, 'Start the deployment instead; it is not requested to run', 409, 'deployment_stopped');
       job.Meta = { ...job.Meta, restart_request: randomUUID() };
+      if (coordinated(job)) job.TaskGroups[0].Update.HealthCheck = 'manual';
       if (preview) return this.plan(job, input.revision);
       return this.submitRuntime(job, saved, input.revision);
     } else if (action === 'update') {
@@ -1005,7 +1121,7 @@ export class Deployments {
     }
     const prewarm = action === 'update' && start && spec.version !== previous?.version && input.strategy !== 'direct';
     return this.submit(spec, previous, start, migrated, input.revision, preview, job.Meta.stage_request, job.Meta.registration_index,
-      { prewarmSource: prewarm ? job : undefined });
+      { prewarmSource: prewarm ? job : undefined, currentJob: job, replicasStopped: input.replicasStopped });
   }
 
   async submitRuntime(job, saved, revision, releasePin = false) {

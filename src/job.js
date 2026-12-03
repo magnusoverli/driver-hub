@@ -72,15 +72,18 @@ export function createJob({ spec, previous, running, migrated, image, release, n
   expect(arch.length, `The release is built for ${offered.join(', ')}, but Hub's image service runs only on ` +
     `${architectures?.join(', ')} clients`, 422, 'no_image_service_architecture');
   const { controlHealth, deviceHealth } = release.configuration;
+  const replicas = release.configuration.standby === 'nomad-lock-v1' ? spec.settings.replicas ?? 1 : 1;
   const task = {
     Name: 'driver', Driver: 'docker', Config: { image, volumes, force_pull: false },
     Env: { [nodeEnv]: spec.nodeId }, Templates: templates,
+    ...(replicas > 1 && { Identity: { Name: 'default', Env: true } }),
     // The stop signal and grace period drivers are written for: shut down within 5 seconds.
     Resources: { CPU: 500, MemoryMB: 256 }, KillSignal: 'SIGTERM', KillTimeout: 5 * second
   };
   const ports = [], checks = [];
   for (const [label, name, endpoint] of [
-    ['control', 'driver-communication', controlHealth], ['device', 'device-connection', deviceHealth]
+    ['control', 'driver-communication', controlHealth], ['device', 'device-connection', deviceHealth],
+    ['standby', 'standby-ready', replicas > 1 && { port: controlHealth.port, path: '/standby' }]
   ]) {
     if (!endpoint) continue;
     let port = ports.find(p => p.To === endpoint.port);
@@ -102,16 +105,19 @@ export function createJob({ spec, previous, running, migrated, image, release, n
     Namespace: namespace, Type: 'service', Datacenters: datacenters,
     Meta: {
       managed_by: 'driver-hub', hub_schema: '1', spec: JSON.stringify(spec), previous: JSON.stringify(previous),
+      ...(replicas > 1 && { standby: 'nomad-lock-v1' }),
       migrated: String(migrated)
     },
     TaskGroups: [{
-      Name: 'device', Count: running ? 1 : 0,
+      Name: 'device', Count: running ? replicas : 0,
       Constraints: [
+        ...(replicas > 1 ? [{ Operand: 'distinct_hosts', RTarget: 'true' }] : []),
         { LTarget: '${attr.kernel.name}', Operand: '=', RTarget: 'linux' },
         { LTarget: '${attr.cpu.arch}', Operand: 'regexp', RTarget: `^(${arch.join('|')})$` }
       ],
       Disconnect: { StopOnClientAfter: 30 * second, Reconcile: 'keep_replacement' },
-      Update: { MaxParallel: 1, Canary: 0, HealthCheck: 'task_states', AutoRevert: false },
+      // Nomad's "checks" requires *all* checks to pass; owner and standby are mutually exclusive.
+      Update: { MaxParallel: 1, Canary: 0, HealthCheck: replicas > 1 ? 'manual' : 'task_states', AutoRevert: false },
       Networks: ports.length ? [{ Mode: 'host', DynamicPorts: ports }] : [],
       Tasks: [task]
     }]

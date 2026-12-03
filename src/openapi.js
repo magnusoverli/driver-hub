@@ -44,6 +44,9 @@ const observation = {
   communicationEvidence: object({ state: str, reason: str, allocationId: str, observedAt: date }, ['state', 'reason'])
 };
 const deviceState = {
+  replicaCount: { type: 'integer', minimum: 0, maximum: 3, description: 'Requested allocation count for a coordinated driver.' },
+  lostAllocations: { type: 'integer', minimum: 0, description: 'Retired allocations reported lost; their exit was not confirmed.' },
+  readyStandbys: { type: 'integer', minimum: 0, maximum: 2, description: 'Fresh standby-ready checks for this device alongside one communicating owner.' },
   deviceConnection: object({ state: values('connected', 'disconnected', 'unknown'), observedAt: date,
     lastExchangeAt: date, detail: str }, ['state']),
   runtimeState: values('present', 'missing', 'unknown', 'conflict', 'other_target'),
@@ -120,7 +123,7 @@ const schemas = {
   Error: object({ error: str, code: str, details: anyObject }, ['error', 'code']),
   Validation: object({ valid: bool, errors: fieldErrors }),
   Declaration: object({
-    schemaVersion: { type: 'integer', enum: [1, 2] }, nodeIdInput: str, videoIPathInputs: object({ url: str, token: str }, []), controlHealth: object({ port: integer, path: str }),
+    schemaVersion: { type: 'integer', enum: [1, 2, 3] }, standby: values('nomad-lock-v1'), nodeIdInput: str, videoIPathInputs: object({ url: str, token: str }, []), controlHealth: object({ port: integer, path: str }),
     deviceHealth: object({ port: integer, path: str }),
     inputs: array(object(fieldProperties, ['name', 'type', 'required']))
   }, ['schemaVersion', 'inputs']),
@@ -166,8 +169,8 @@ const schemas = {
     saveOnly: { ...bool, description: 'Save the device bound to the configured target without submitting a job.' } }, ['driverId', 'version']),
   Preview: object({
     preview: { const: true }, requested: values('stopped', 'running'), image: str, currentRevision: integer,
-    schedulable: bool, placementFailures
-  }),
+    schedulable: bool, placementFailures, requiresExitConfirmation: bool
+  }, ['preview', 'requested', 'image', 'currentRevision', 'schedulable', 'placementFailures']),
   Submission: object({ nodeId: uuid, revision: integer, deviceRevision: integer, evaluationId: str, image: str, replayed: bool, unchanged: bool }, ['nodeId', 'revision']),
   Deployment: object({
     ...identity, nodeId: uuid, label: deviceLabel, settings, revision: integer, image: str, requiresOriginalStopped: bool,
@@ -349,6 +352,9 @@ paths['/imports/{driverId}/{version}'] = { put: imported };
 for (const action of ['start', 'stop', 'restart', 'update', 'rollback']) {
   const properties = { revision: integer, deviceRevision: integer };
   if (action === 'start') properties.originalStopped = bool;
+  if (action === 'update' || action === 'rollback') properties.replicasStopped = {
+    ...bool, description: 'Operator independently confirmed that all old driver processes exited before a standby-mode change.'
+  };
   if (action === 'update') Object.assign(properties, { version: str, settings, strategy: {
     ...values('prewarm', 'direct'), default: 'prewarm',
     description: 'For running version changes, prepare the target image on another eligible Nomad client before stopping the driver. Direct uses the ordinary Nomad update.'

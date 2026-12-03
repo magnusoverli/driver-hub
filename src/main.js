@@ -67,6 +67,16 @@ distribution.start();
 // A resumed handoff may need the image source. Make it available before reconciling,
 // but finish recovery before accepting concurrent lifecycle requests.
 if (site.state.nomad.address) await Deployments.forSite(site, deploymentServices).restoreRecords();
+async function advanceStandbyRollouts() {
+  try {
+    await Deployments.forSite(site, deploymentServices).advanceStandbyRollouts();
+  } catch (error) {
+    console.warn(`Cannot check standby rollouts: ${error.code ?? 'unexpected error'}`);
+  } finally {
+    setTimeout(advanceStandbyRollouts, 5000).unref();
+  }
+}
+void advanceStandbyRollouts();
 const server = createApi(new Catalog(new GitHubReleases()), store, {
   get deployments() { return Deployments.forSite(site, deploymentServices); },
   distribution, updates,

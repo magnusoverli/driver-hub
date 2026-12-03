@@ -30,6 +30,8 @@ export type Observations = Pick<
 	| 'runtimeState'
 	| 'runtimeObservedAt'
 	| 'deviceConnection'
+	| 'readyStandbys'
+	| 'replicaCount'
 >;
 export type TimedObservations = Observations & { observationClockOffset: number };
 
@@ -70,6 +72,8 @@ export function freshStatus<T extends Observations>(
 		result = {
 			...result,
 			communication: 'unknown',
+			...(input.replicaCount !== undefined && 'allocation' in input && { allocation: null }),
+			readyStandbys: undefined,
 			communicationEvidence: { state: 'unknown', reason: 'stale_observation' }
 		};
 	return result;
@@ -148,6 +152,13 @@ export function detailStatusInput(deployment: Deployment): StatusInput {
 		communication: deployment.communication,
 		approval: deployment.approval,
 		approvalEvidence: deployment.approvalEvidence,
-		allocation: currentAllocation(deployment.allocations, deployment.requested === 'stopped')
+		allocation:
+			deployment.replicaCount === undefined
+				? currentAllocation(deployment.allocations, deployment.requested === 'stopped')
+				: (deployment.allocations.find(
+						(a) =>
+							deployment.communication === 'driver-reports-connected' &&
+							a.id === deployment.communicationEvidence.allocationId
+					) ?? null)
 	};
 }

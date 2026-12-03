@@ -734,6 +734,7 @@
 		{:else if deployment.allocations.length}
 			<AllocationsTable
 				allocations={deployment.allocations}
+				currentId={status?.allocation?.id}
 				logsFor={admin ? deployment.nodeId : undefined}
 			/>
 		{:else}

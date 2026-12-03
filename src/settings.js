@@ -74,10 +74,18 @@ const schemePattern = /^[a-z][a-z0-9+.-]*$/;
 const pathPattern = /^(?!.*\/(?:\.|%2[Ee]){1,2}(?:\/|$))\/(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%[0-9A-F]{2})*$/;
 
 export function checkDeclaration(declaration) {
-  requireRelease([1, 2].includes(declaration?.schemaVersion) && Array.isArray(declaration.inputs),
+  requireRelease([1, 2, 3].includes(declaration?.schemaVersion) && Array.isArray(declaration.inputs),
     'Unsupported configuration declaration');
-  const v2 = declaration.schemaVersion === 2;
-  requireRelease(!v2 || Object.keys(declaration).every(key => v2Keys.has(key)), 'Unsupported declaration property');
+  const v2 = declaration.schemaVersion >= 2;
+  requireRelease(!v2 || Object.keys(declaration).every(key => v2Keys.has(key) ||
+    (declaration.schemaVersion === 3 && key === 'standby')), 'Unsupported declaration property');
+  if (declaration.standby !== undefined) {
+    const replicas = declaration.inputs.find(f => f?.name === 'replicas');
+    requireRelease(declaration.schemaVersion === 3 && declaration.standby === 'nomad-lock-v1' &&
+      declaration.controlHealth && replicas?.env === 'DRIVER_REPLICAS' && replicas.type === 'integer' &&
+      replicas.required === false && replicas.default === 1 && replicas.minimum === 1 && replicas.maximum === 3,
+    'Invalid standby capability or replicas input');
+  }
   for (const [key, label] of [['controlHealth', 'control'], ['deviceHealth', 'device']]) {
     const h = declaration[key];
     if (h === undefined) continue;
@@ -86,6 +94,10 @@ export function checkDeclaration(declaration) {
     `Invalid ${label}-health endpoint`);
   }
   const { deviceHealth, controlHealth } = declaration;
+  if (declaration.standby) {
+    requireRelease(controlHealth.path !== '/standby' && !(deviceHealth?.port === controlHealth.port &&
+      deviceHealth.path === '/standby'), 'The standby check needs a distinct endpoint');
+  }
   requireRelease(!deviceHealth || !controlHealth || deviceHealth.port !== controlHealth.port ||
     deviceHealth.path !== controlHealth.path, 'Device and combined checks must have distinct endpoints');
   const names = new Set();
@@ -94,7 +106,7 @@ export function checkDeclaration(declaration) {
     requireRelease(isObject(field) && typeof field.name === 'string' && /^[A-Za-z][\w.-]*$/.test(field.name) &&
       !names.has(field.name), 'Invalid or duplicate input name');
     requireRelease(Object.keys(field).every(key => fieldProperties.has(key) ||
-      (declaration.schemaVersion === 2 && ['enum', 'url'].includes(key))), 'Unsupported input property');
+      (v2 && ['enum', 'url'].includes(key))), 'Unsupported input property');
     if (field.enum !== undefined || field.url !== undefined) {
       requireRelease(field.type === 'string' && !field.secret, 'Constraints require a non-secret string');
       requireRelease(field.enum === undefined || field.url === undefined, 'An input is either an enum or a URL');

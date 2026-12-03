@@ -28,6 +28,34 @@ const declaration = () => ({
 const site = { id: 'site1', url: 'wss://vip.site.example/x-driver/v1', mode: 'per-device' };
 const nodeId = '087aa0f0-8ee9-49f0-aa74-127014499fc1';
 
+test('standby is opted into by the release and enabled by the deployment', () => {
+  const config = { ...declaration(), schemaVersion: 3, standby: 'nomad-lock-v1' };
+  assert.throws(() => checkDeclaration(config), /replicas/);
+  config.inputs.push({ name: 'replicas', type: 'integer', required: false, env: 'DRIVER_REPLICAS',
+    default: 1, minimum: 1, maximum: 3 });
+  const configuration = checkDeclaration(config);
+  assert.throws(() => checkDeclaration({ ...config, schemaVersion: 2 }));
+  assert.throws(() => checkDeclaration({ ...config, controlHealth: { port: 80, path: '/standby' } }));
+  const group = (replicas, running = true) => createJob({
+    spec: { nodeId, videoIPath: site, settings: { deviceHost: 'meter.site.example',
+      ...(replicas !== undefined && { replicas }) } }, release: { configuration,
+      record: { image: { platforms: ['linux/amd64'] } } }, namespace: 'default', datacenters: ['dc1'], running
+  }).TaskGroups[0];
+  assert.equal(group().Count, 1);
+  assert.equal(group().Update.HealthCheck, 'task_states');
+  assert.equal(group(1).Tasks[0].Identity, undefined);
+  assert.equal(group(3, false).Count, 0);
+  assert.throws(() => group(4));
+  for (const replicas of [2, 3]) {
+    const jobGroup = group(replicas);
+    assert.equal(jobGroup.Count, replicas);
+    assert.equal(jobGroup.Update.HealthCheck, 'manual');
+    assert.ok(jobGroup.Constraints.some(c => c.Operand === 'distinct_hosts'));
+    assert.ok(jobGroup.Tasks[0].Identity.Env);
+    assert.ok(jobGroup.Tasks[0].Services[0].Checks.some(c => c.Path === '/standby'));
+  }
+});
+
 test('release-specific constraints apply to manual and inherited values without driver ID heuristics', () => {
   const config = declaration();
   config.schemaVersion = 2;

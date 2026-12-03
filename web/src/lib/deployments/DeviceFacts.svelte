@@ -13,6 +13,14 @@
 
 <!-- How Nomad runs this device: for troubleshooting, so it lives under Diagnostics. -->
 <Facts>
+	{#if deployment.replicaCount !== undefined}
+		<dt>{m.facts_ready_standbys()}</dt>
+		<dd>{deployment.readyStandbys ?? '—'}</dd>
+		{#if deployment.lostAllocations}
+			<dt>{m.facts_unconfirmed_exits()}</dt>
+			<dd>{deployment.lostAllocations}</dd>
+		{/if}
+	{/if}
 	<dt>{m.facts_image()}</dt>
 	<dd>
 		<span class="with-copy">

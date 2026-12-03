@@ -151,6 +151,7 @@
 	let previewing = $state(false);
 	let applying = $state(false);
 	let originalStopped = $state(false);
+	let replicasStopped = $state(false);
 	/** Update with settings edited for the target version, instead of the current ones. */
 	let changeSettings = $state(false);
 	let values = $state<SettingValues>({});
@@ -239,7 +240,8 @@
 	const canSubmit = $derived(
 		(step === 'confirm' || (preview !== null && !blockedByPlacement)) &&
 			!settled &&
-			(!needsConfirmation || originalStopped)
+			(!needsConfirmation || originalStopped) &&
+			(!preview?.requiresExitConfirmation || replicasStopped)
 	);
 	const imageChanged = $derived(
 		preview !== null && imageDigest(preview.image) !== imageDigest(deployment.image)
@@ -264,11 +266,13 @@
 				action === 'update' && changeSettings && settingsForm.data
 					? settingsFromValues(settingsForm.data, values)
 					: undefined,
-			originalStopped: needsConfirmation ? originalStopped : undefined
+			originalStopped: needsConfirmation ? originalStopped : undefined,
+			replicasStopped: preview?.requiresExitConfirmation && replicasStopped
 		};
 	}
 
 	async function runPreview() {
+		replicasStopped = false;
 		const id = ++request;
 		previewing = true;
 		preview = problem = null;
@@ -443,7 +447,10 @@
 		</form>
 	{:else}
 		<div class="stack">
-			{#if step === 'review' && action === 'update' && deployment.requested === 'running' && targetVersion !== deployment.version}
+			{#if preview?.requiresExitConfirmation}
+				<Checkbox bind:checked={replicasStopped}>{m.confirm_replicas_stopped()}</Checkbox>
+			{/if}
+			{#if step === 'review' && action === 'update' && deployment.replicaCount === undefined && deployment.requested === 'running' && targetVersion !== deployment.version}
 				<label>
 					<input
 						type="checkbox"

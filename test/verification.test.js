@@ -107,6 +107,34 @@ test('a purged job supersedes the change, and an unexpected answer leaves it ope
   assert.equal(await deployments.verify({ nodeId, revision: 120 }), null, 'a revision Nomad has not reported yet');
 });
 
+test('an HA rollout requires one communicating owner and all requested standbys ready', async () => {
+  const candidate = version(2, 100, 2, { Meta: { standby: 'nomad-lock-v1' } });
+  candidate.TaskGroups[0].Tasks = [{ Services: [{ Checks: [{ Name: 'driver-communication' }, { Name: 'standby-ready' }] }] }];
+  const state = { versions: [candidate], allocations: ['a', 'b'].map(ID => allocation(2, 'running', { ID })) };
+  const nomad = stubNomad(state);
+  const control = { a: 'success', b: 'failure' }, standby = { a: 'failure', b: 'success' };
+  const stamp = Math.floor(Date.now() / 1000);
+  let ownerStandbyStamp = stamp;
+  nomad.checks = async id => Object.fromEntries([['driver-communication', control[id]], ['standby-ready', standby[id]]]
+    .map(([Check, Status]) => [Check, { Check, Status, Task: 'driver',
+      Timestamp: id === 'a' && Check === 'standby-ready' ? ownerStandbyStamp : stamp - 1 }]));
+  const verify = () => new Deployments({ nomad }).verify({ action: 'start', nodeId, revision: 100 });
+  assert.equal((await verify()).state, 'applied');
+  state.allocations.push(allocation(1, 'lost', { DesiredStatus: 'stop' }));
+  assert.equal((await verify()).state, 'applied', 'retired losses do not erase current role evidence');
+  standby.a = 'success';
+  assert.equal(await verify(), null, 'one allocation reporting both roles cannot confirm an owner');
+  standby.a = 'failure';
+  ownerStandbyStamp -= 31;
+  assert.equal(await verify(), null, 'a stale negative standby check cannot confirm the owner');
+  ownerStandbyStamp = stamp;
+  control.b = 'success';
+  assert.equal(await verify(), null);
+  control.b = 'failure';
+  standby.b = 'failure';
+  assert.equal(await verify(), null);
+});
+
 test('accepted changes keep their revision until settled, and settled results survive a restart', async t => {
   const { root, events } = await eventStore(t);
   const started = await events.record({ action: 'start', nodeId, actor: operator, outcome: 'succeeded', revision: 120 });

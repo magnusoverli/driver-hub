@@ -57,6 +57,19 @@ describe('lifecycle requests', () => {
 			previewAction(recordingApi({ nodeId, revision: 8 }).api, 'stop', { nodeId, revision: 7 })
 		).rejects.toThrow();
 	});
+
+	it('sends the independent exit confirmation on mode-changing updates and rollbacks', async () => {
+		const { api, requests } = recordingApi({ nodeId, revision: 8 });
+		const input = { nodeId, revision: 7, replicasStopped: true };
+		await applyAction(api, 'update', { ...input, version: '1.4.0' });
+		await applyAction(api, 'rollback', input);
+		expect(await requests[0].json()).toEqual({
+			revision: 7,
+			replicasStopped: true,
+			version: '1.4.0'
+		});
+		expect(await requests[1].json()).toEqual({ revision: 7, replicasStopped: true });
+	});
 });
 
 describe('action problems', () => {

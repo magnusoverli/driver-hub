@@ -109,6 +109,22 @@ test('isolated Nomad server persists a staged job and rejects stale writes', {
     await writeToken();
     await assert.rejects(nomad.ensureRegistrationToken(job.ID, 'vip_example', 'different-test-marker'), /different content/);
     const saved = await nomad.get(job.ID);
+    const redundantSpec = { ...JSON.parse(job.Meta.spec), nodeId: randomUUID(), settings: { replicas: 3 } };
+    const redundant = createJob({
+      spec: redundantSpec, image: job.TaskGroups[0].Tasks[0].Config.image, running: false,
+      release: { record: { image: { platforms: ['linux/amd64'] } }, configuration: { schemaVersion: 3,
+        standby: 'nomad-lock-v1', controlHealth: { port: 8080, path: '/control' },
+        inputs: [{ name: 'replicas', type: 'integer', env: 'DRIVER_REPLICAS', required: false,
+          minimum: 1, maximum: 3, default: 1 }] } }, namespace: 'default', datacenters: ['dc1']
+    });
+    await nomad.submit(redundant, 0);
+    const normalized = await nomad.get(redundant.ID);
+    assert.equal(normalized.TaskGroups[0].Update.HealthCheck, 'manual');
+    await new Deployments({ nomad }).advanceStandbyRollouts();
+    new Deployments({ nomad }).validate(normalized);
+    normalized.TaskGroups[0].Count = 3;
+    new Deployments({ nomad }).validate(normalized);
+    assert.equal((await nomad.plan(normalized)).schedulable, false, 'there are no eligible clients');
     assert.equal(saved.JobModifyIndex, created.revision);
     const dry = await nomad.plan(saved);
     assert.equal(dry.currentRevision, saved.JobModifyIndex);

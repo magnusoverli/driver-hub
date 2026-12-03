@@ -132,5 +132,18 @@ describe('current allocation', () => {
 		};
 		expect(detailStatusInput(detail).allocation?.id).toBe('b');
 		expect(statusPath(detailStatusInput(detail)).allocation).toBe('verified');
+		const coordinated = {
+			...detail,
+			replicaCount: 2,
+			allocations: [allocation('standby', 'run', 2), allocation('owner', 'run', 2)],
+			communication: 'driver-reports-connected' as const,
+			communicationEvidence: {
+				state: 'driver-reports-connected',
+				reason: 'fresh_observation',
+				allocationId: 'owner'
+			}
+		};
+		expect(detailStatusInput(coordinated).allocation?.id).toBe('owner');
+		expect(detailStatusInput({ ...coordinated, communication: 'unknown' }).allocation).toBeNull();
 	});
 });
