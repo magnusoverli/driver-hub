@@ -71,7 +71,7 @@ const server = createApi(new Catalog(new GitHubReleases()), store, {
   get builds() { return site.state.manager.buildsEnabled && site.buildsAvailable ? builder : null; },
   get timings() { return site.state.manager.timings; },
   site, operations, events, token, apiTokens, sessions, localUsers, web, imports, images: deploymentServices.images,
-  environment: environment.entries
+  inventory: deploymentServices.inventory, environment: environment.entries
 });
 server.listen(port, host, () => {
   const origin = `http://${host}:${server.address().port}`;

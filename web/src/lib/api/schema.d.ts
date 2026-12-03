@@ -2600,6 +2600,14 @@ export interface operations {
                         /** Format: date-time */
                         observedAt?: string;
                         httpStatus?: number | null;
+                        /** @description Whether the saved status reader can read VideoIPath. Absent when no reader is saved. A failure applies to every device, so device status is unknown until it is fixed. */
+                        reader?: {
+                            /** @enum {string} */
+                            state: "reading" | "failing" | "unknown";
+                            reason?: string;
+                            /** Format: date-time */
+                            observedAt?: string;
+                        };
                     };
                 };
             };

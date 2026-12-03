@@ -18,12 +18,8 @@
 	import ChangePasswordDialog from '#lib/session/ChangePasswordDialog.svelte';
 	import type { Operator } from '#lib/session/auth-service.js';
 	import { getSession } from '#lib/session/session.svelte.js';
-	import {
-		capabilitiesQuery,
-		imageDistributionQuery,
-		nomadConnectionQuery
-	} from '#lib/system/queries.js';
-	import { siteReadiness } from '#lib/system/readiness.js';
+	import { capabilitiesQuery } from '#lib/system/queries.js';
+	import { useSiteReadiness } from '#lib/system/site-readiness.svelte.js';
 	import CommandPalette from './CommandPalette.svelte';
 	import { visibleNavigation } from './navigation';
 	import SideNav from './SideNav.svelte';
@@ -36,18 +32,10 @@
 
 	const session = getSession();
 	const api = getApi();
-	const nomad = createQuery(() => nomadConnectionQuery(api));
 	const capabilities = createQuery(() => capabilitiesQuery(api));
-	const images = createQuery(() => imageDistributionQuery(api));
-	const siteIssues = $derived(
-		siteReadiness({
-			capabilities: capabilities.data,
-			nomad: nomad.data,
-			nomadError: nomad.error,
-			images: images.data,
-			imagesError: images.error
-		}).filter((item) => item.state === 'attention').length
-	);
+	// The same readiness as the dashboard's Environment card, so the count matches what it lists.
+	const readiness = useSiteReadiness();
+	const siteIssues = $derived(readiness.items.filter((item) => item.state === 'attention').length);
 	const navigation = $derived(visibleNavigation(operator.role));
 	const shortcut = /Mac|iPhone|iPad/.test(globalThis.navigator?.userAgent ?? '') ? '⌘ K' : 'Ctrl K';
 

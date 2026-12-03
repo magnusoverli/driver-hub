@@ -253,7 +253,10 @@ const paths = {
     description: 'The image service Hub runs on every eligible Nomad client, from which drivers pull their images.' } },
   '/integrations/videoipath': { get: endpoint('getVideoIPathStatus', object({
     state: values('not_configured', 'unverified', 'auth_required', 'upgrade_required', 'not_found', 'unexpected', 'unreachable', 'tls_failed', 'timeout'),
-    readerConfigured: bool, observedAt: date, httpStatus: { type: ['integer', 'null'] }
+    readerConfigured: bool, observedAt: date, httpStatus: { type: ['integer', 'null'] },
+    reader: { ...object({ state: values('reading', 'failing', 'unknown'), reason: str, observedAt: date }, ['state']),
+      description: 'Whether the saved status reader can read VideoIPath. Absent when no reader is saved. ' +
+        'A failure applies to every device, so device status is unknown until it is fixed.' }
   }, ['state', 'readerConfigured'])) },
   '/integrations/nomad/clients': { get: { ...endpoint('listNomadClients', object({
     clients: array(ref('NomadClient')),

@@ -13,7 +13,6 @@
 		evidenceTab,
 		filterQuery,
 		matchesFilter,
-		readerReason,
 		runState,
 		sortByName,
 		topologyMembership,
@@ -24,14 +23,8 @@
 	import { formatRelative, formatTimestamp } from '#lib/time/format.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
-	import {
-		capabilitiesQuery,
-		imageDistributionQuery,
-		nomadConnectionQuery,
-		nomadClientsQuery,
-		videoIPathStatusQuery
-	} from '#lib/system/queries.js';
-	import { siteReadiness } from '#lib/system/readiness.js';
+	import { capabilitiesQuery, nomadConnectionQuery } from '#lib/system/queries.js';
+	import { useSiteReadiness } from '#lib/system/site-readiness.svelte.js';
 	import ReadinessList from '#lib/system/ReadinessList.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
@@ -46,52 +39,14 @@
 	const session = getSession();
 	const capabilities = createQuery(() => capabilitiesQuery(api));
 	const nomad = createQuery(() => nomadConnectionQuery(api));
-	const images = createQuery(() => imageDistributionQuery(api));
 	const cluster = $derived(capabilities.data?.nomadConfigured === true);
 	const deployments = createQuery(() => deploymentsQuery(api));
 	const updates = createQuery(() => ({ ...updatesQuery(api), enabled: cluster }));
 	const retained = createQuery(() => ({ ...retainedQuery(api), enabled: cluster }));
-	const clients = createQuery(() => ({ ...nomadClientsQuery(api), enabled: cluster }));
-	const vip = createQuery(() => ({
-		...videoIPathStatusQuery(api, session.isAdmin),
-		enabled: capabilities.data?.videoIPathConfigured === true
-	}));
 
 	const readRows = freshObservations(() => sortByName(deployments.data ?? []));
 	const rows = $derived(readRows());
-	const readerProblem = $derived(
-		rows.find(
-			(row) =>
-				row.approval === 'unknown' &&
-				[
-					'authentication_failed',
-					'insufficient_visibility',
-					'timeout',
-					'unsupported_version',
-					'inventory_unavailable',
-					'trust_unavailable',
-					'invalid_response'
-				].includes(row.approvalEvidence.reason)
-		)?.approvalEvidence.reason
-	);
-	const environment = $derived(
-		siteReadiness({
-			capabilities: capabilities.data,
-			nomad: nomad.data,
-			nomadError: nomad.error,
-			images: images.data,
-			imagesError: images.error,
-			clients: clients.data,
-			clientsError: clients.error,
-			videoipath: vip.data,
-			videoipathError: vip.error,
-			readerProblem: readerProblem && readerReason(readerProblem)
-		}).map((item) => {
-			const at =
-				item.id === 'images' ? images.dataUpdatedAt : item.id === 'nomad' ? nomad.dataUpdatedAt : 0;
-			return at ? { ...item, observedAt: new Date(at).toISOString() } : item;
-		})
-	);
+	const environment = useSiteReadiness();
 
 	const hints = $derived(updateHints(rows, updates.data ?? [], retained.data ?? []));
 	const count = (filter: DeploymentFilter) =>
@@ -252,7 +207,7 @@
 	</Card>
 
 	<Card title={m.dashboard_environment_title()} flush>
-		<ReadinessList items={environment} showSettings />
+		<ReadinessList items={environment.items} showSettings />
 	</Card>
 </div>
 

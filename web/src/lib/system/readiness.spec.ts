@@ -109,6 +109,24 @@ describe('site readiness', () => {
 		expect(failed.detail).toContain('Usable client count unavailable');
 	});
 
+	it('reports the reader from its own status, so an answering endpoint cannot hide it', () => {
+		const answered = { state: 'upgrade_required' as const, readerConfigured: true };
+		const reading = siteReadiness(
+			input({ videoipath: { ...answered, reader: { state: 'reading' } } })
+		)[1];
+		expect(reading.state).toBe('ready');
+		expect(reading.detail).toBe('Driver endpoint answered. Status reader is reading VideoIPath.');
+		const failing = siteReadiness(
+			input({
+				videoipath: { ...answered, reader: { state: 'failing', reason: 'unsupported_version' } }
+			})
+		)[1];
+		expect(failing.state).toBe('attention');
+		expect(failing.detail).toBe(
+			'Driver endpoint answered. Status reader: Hub does not support this VideoIPath version.'
+		);
+	});
+
 	it('links every item to the settings page where it is changed', () => {
 		const items = siteReadiness(input({ nomad: undefined }));
 		expect(items.map((item) => item.settingsRoute)).toEqual([

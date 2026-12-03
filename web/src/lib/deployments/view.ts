@@ -6,6 +6,7 @@ import {
 	type ReleaseVersion
 } from '#lib/catalog/versions.js';
 import { m } from '#lib/paraglide/messages.js';
+import { readerReason } from '#lib/system/reader.js';
 import { formatTimestamp } from '#lib/time/format.js';
 import type { IndicatorTone } from '#lib/ui/indicator.js';
 import { failureReason, failureText } from './failure';
@@ -519,10 +520,6 @@ export function hopExplanations(input: HopInput): Record<Hop, string> {
 								reason: readerReason(input.approvalEvidence?.reason ?? 'unknown')
 							})
 	};
-}
-
-export function readerReason(reason: string) {
-	return reason === 'inventory_unavailable' ? m.reader_unavailable() : reason.replaceAll('_', ' ');
 }
 
 export const MAX_LABEL_LENGTH = 80;

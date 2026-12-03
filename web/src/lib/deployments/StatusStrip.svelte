@@ -90,7 +90,8 @@
 			{
 				id: 'inventory',
 				label: m.integration_title(),
-				tone: 'neutral',
+				// Unknown because the reader failed is a problem, not merely an absence of data.
+				tone: !readerMissing && deployment.approval === 'unknown' ? 'warn' : 'neutral',
 				state: readerMissing ? m.status_not_read() : integrationStage(input),
 				at: deployment.approvalEvidence?.observedAt,
 				explanation: explanations.approval

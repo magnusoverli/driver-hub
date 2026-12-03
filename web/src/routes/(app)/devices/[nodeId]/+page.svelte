@@ -69,6 +69,7 @@
 	} from '#lib/deployments/view.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
+	import { readerReason } from '#lib/system/reader.js';
 	import { toast } from 'svelte-sonner';
 	import { siteKeys } from '#lib/site/settings.js';
 	import { imageDistributionSummary } from '#lib/system/image-distribution.js';
@@ -663,12 +664,19 @@
 									{/if}
 								</Facts>
 							{:else}
+								{@const missing = deployment.approvalEvidence.reason === 'reader_not_configured'}
 								<p class="muted">
-									{deployment.approvalEvidence.reason === 'reader_not_configured'
+									{missing
 										? m.vip_reader_missing()
-										: m.status_not_read()}
-									{#if admin && deployment.approvalEvidence.reason === 'reader_not_configured'}
+										: deployment.approval === 'unknown'
+											? m.vip_reader_problem({
+													reason: readerReason(deployment.approvalEvidence.reason)
+												})
+											: m.status_not_read()}
+									{#if missing && admin}
 										<a href={resolve('/(app)/environment/videoipath')}>{m.vip_status_settings()}</a>
+									{:else if deployment.approval === 'unknown'}
+										<a href={resolve('/(app)/environment/videoipath')}>{m.vip_status_reader()}</a>
 									{/if}
 								</p>
 							{/if}

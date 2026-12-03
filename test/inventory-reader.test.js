@@ -22,7 +22,7 @@ function lab() {
     }
     assert.equal(options.headers.cookie, 'VipathSession=fixture; XSRF-TOKEN=fixture');
     const wrap = data => ({ json: { header: fixture.header, data } });
-    if (url.pathname.endsWith('/about/version')) return wrap({ status: { system: { about: { version: '2026.4.0' } } } });
+    if (url.pathname.endsWith('/about/version')) return wrap({ status: { system: { about: { version: state.version ?? '2026.4.0' } } } });
     if (url.pathname === '/api/getCurrentUser') {
       assert.equal(options.headers['X-XSRF-TOKEN'], 'fixture');
       return wrap({ user: { name: reader.username, isAdmin: false,
@@ -214,4 +214,20 @@ test('device status is joined by Inventory key, independent of allocation state 
   state.time += 10_000;
   state.projected = [];
   assert.equal((await observe()).approvalEvidence.device, undefined);
+});
+
+test('the reader reports its own failure once, the same one every device is given', async () => {
+  const { state, site, service, observe } = lab();
+  state.rows = records;
+  assert.deepEqual(await service.status(), { state: 'reading', observedAt: new Date(state.time).toISOString() });
+  state.time += 10_000;
+  state.version = '2025.1.0';
+  const status = await service.status();
+  assert.deepEqual(status, { state: 'failing', reason: 'unsupported_version', observedAt: new Date(state.time).toISOString() });
+  assert.equal((await observe()).approvalEvidence.reason, status.reason);
+  assert.equal(state.calls.filter(url => url.pathname.endsWith('/about/version')).length, 2);
+  site.state.videoipath = { ...profile, url: 'ws://inventory.test/x-driver/v1', reader };
+  assert.deepEqual(await service.status(), { state: 'failing', reason: 'https_required' });
+  site.state.videoipath = { ...profile };
+  assert.equal(await service.status(), undefined);
 });

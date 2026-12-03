@@ -1,6 +1,7 @@
 import { ApiError } from '#lib/api/errors.js';
 import { m } from '#lib/paraglide/messages.js';
 import { imageDistributionSummary } from './image-distribution';
+import { readerReason } from './reader';
 import type {
 	Capabilities,
 	ImageDistribution,
@@ -41,7 +42,8 @@ export interface ReadinessInput {
 	clientsError?: unknown;
 	videoipath?: VideoIPathStatus;
 	videoipathError?: unknown;
-	readerProblem?: string;
+	/** When Hub last answered about Nomad and image distribution, in epoch milliseconds. */
+	updatedAt?: { nomad?: number; images?: number };
 }
 
 function imagesItem({ images, imagesError }: ReadinessInput): ReadinessItem {
@@ -124,14 +126,16 @@ export function siteReadiness(input: ReadinessInput): ReadinessItem[] {
 		if (videoipath && !videoipathError && videoipath.state !== 'not_configured') {
 			const answered = ['auth_required', 'upgrade_required'].includes(videoipath.state);
 			const unverified = videoipath.state === 'unverified';
+			const reader = videoipath.reader;
 			target = {
-				state: input.readerProblem
-					? 'attention'
-					: unverified
-						? 'unverified'
-						: answered
-							? 'ready'
-							: 'attention',
+				state:
+					reader?.state === 'failing'
+						? 'attention'
+						: unverified
+							? 'unverified'
+							: answered
+								? 'ready'
+								: 'attention',
 				observedAt: videoipath.observedAt,
 				detail: [
 					unverified
@@ -143,23 +147,27 @@ export function siteReadiness(input: ReadinessInput): ReadinessItem[] {
 										.filter(Boolean)
 										.join(' · ')
 								}),
-					input.readerProblem
-						? m.readiness_reader_problem({ reason: input.readerProblem })
-						: videoipath.readerConfigured
-							? m.readiness_reader_configured()
-							: m.readiness_reader_missing()
+					reader?.state === 'failing'
+						? m.readiness_reader_problem({ reason: readerReason(reader.reason ?? 'unknown') })
+						: reader?.state === 'reading'
+							? m.readiness_reader_reading()
+							: videoipath.readerConfigured
+								? m.readiness_reader_configured()
+								: m.readiness_reader_missing()
 				].join(' ')
 			};
 		}
 	}
+	const at = (item: ReadinessItem, time?: number) =>
+		time ? { ...item, observedAt: new Date(time).toISOString() } : item;
 	return [
-		nomadItem(input),
+		at(nomadItem(input), input.updatedAt?.nomad),
 		{
 			id: 'videoipath',
 			label: m.readiness_videoipath(),
 			settingsRoute: '/(app)/environment/videoipath',
 			...target
 		},
-		imagesItem(input)
+		at(imagesItem(input), input.updatedAt?.images)
 	];
 }

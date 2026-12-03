@@ -26,6 +26,7 @@
 	} from '#lib/site/settings.js';
 	import { getSession } from '#lib/session/session.svelte.js';
 	import { capabilitiesQuery, systemKeys, videoIPathStatusQuery } from '#lib/system/queries.js';
+	import { readerReason } from '#lib/system/reader.js';
 	import DetailSection from '#lib/ui/DetailSection.svelte';
 	import DetailTabs from '#lib/ui/DetailTabs.svelte';
 	import Facts from '#lib/ui/Facts.svelte';
@@ -56,10 +57,13 @@
 	const site = createQuery(() => ({ ...siteQuery(api), enabled: admin }));
 	const capabilities = createQuery(() => capabilitiesQuery(api));
 	const deployments = createQuery(() => deploymentsQuery(api));
-	const viewerStatus = createQuery(() => ({
-		...videoIPathStatusQuery(api),
-		enabled: !admin && capabilities.data?.videoIPathConfigured === true
+	// The same status the dashboard reads, so both report the reader alike.
+	const status = createQuery(() => ({
+		...videoIPathStatusQuery(api, admin),
+		enabled: capabilities.data?.videoIPathConfigured === true
 	}));
+	const reader = $derived(status.data?.reader);
+	const readerFailing = $derived(reader?.state === 'failing');
 	let tab = $state<string>();
 	const devices = $derived(new Map((deployments.data ?? []).map((d) => [d.nodeId, d])));
 
@@ -248,19 +252,14 @@
 	const rows = $derived(readRows());
 	// Whether Hub reads device status: every device says so, so viewers can see it too.
 	const readerConfigured = $derived(
-		current ? current.inventoryReaderUsername !== null : viewerStatus.data?.readerConfigured
+		current ? current.inventoryReaderUsername !== null : status.data?.readerConfigured
 	);
 	const listed = $derived(rows.filter((row) => row.approval === 'verified').length);
 	const targetState = $derived.by((): { tone: IndicatorTone; label: string } => {
 		if (!configured) return { tone: 'muted', label: m.videoipath_state_not_configured() };
 		if (!current?.url || !check || check.endpoint !== current.url) {
-			if (
-				!admin &&
-				viewerStatus.data &&
-				!viewerStatus.error &&
-				viewerStatus.data.state !== 'unverified'
-			) {
-				const answered = ['auth_required', 'upgrade_required'].includes(viewerStatus.data.state);
+			if (!admin && status.data && !status.error && status.data.state !== 'unverified') {
+				const answered = ['auth_required', 'upgrade_required'].includes(status.data.state);
 				return {
 					tone: answered ? 'ok' : 'warn',
 					label: answered ? m.videoipath_status_reachable() : m.videoipath_status_problem()
@@ -273,6 +272,27 @@
 		return endpointResponded
 			? { tone: 'ok', label: m.videoipath_status_reachable() }
 			: { tone: 'fail', label: m.videoipath_status_problem() };
+	});
+	/** An answering endpoint is not enough: a failing reader leaves every device's status unknown. */
+	const headerState = $derived(
+		readerFailing && targetState.tone === 'ok'
+			? { tone: 'warn' as const, label: m.videoipath_status_reader_problem() }
+			: targetState
+	);
+	const readerCell = $derived.by((): Omit<StatusCell, 'id' | 'label'> => {
+		const sub = current?.inventoryReaderUsername ?? undefined;
+		if (readerConfigured === undefined) return { tone: 'neutral', state: m.state_unknown() };
+		if (!readerConfigured) return { tone: 'muted', state: m.status_not_read() };
+		if (reader?.state === 'failing')
+			return {
+				tone: 'warn',
+				state: m.videoipath_reader_failing(),
+				sub: readerReason(reader.reason ?? 'unknown'),
+				at: reader.observedAt
+			};
+		if (reader?.state === 'reading')
+			return { tone: 'ok', state: m.videoipath_reader_reading(), sub, at: reader.observedAt };
+		return { tone: 'neutral', state: m.environment_saved(), sub };
 	});
 	const cells = $derived.by((): StatusCell[] => {
 		const result: StatusCell[] = [
@@ -305,25 +325,15 @@
 			});
 		}
 		result.push(
-			{
-				id: 'reader',
-				label: m.inventory_reader_title(),
-				tone: readerConfigured ? 'ok' : 'muted',
-				state:
-					readerConfigured === undefined
-						? m.state_unknown()
-						: readerConfigured
-							? m.environment_saved()
-							: m.status_not_read(),
-				sub: current?.inventoryReaderUsername ?? undefined
-			},
+			{ id: 'reader', label: m.inventory_reader_title(), ...readerCell },
 			{
 				id: 'inventory',
 				label: m.videoipath_in_inventory(),
 				tone: 'neutral',
-				state:
-					readerConfigured && deployments.data && !deployments.error
-						? m.list_count({ shown: listed, total: rows.length })
+				state: readerFailing
+					? m.state_unknown()
+					: reader?.state === 'reading' && deployments.data && !deployments.error
+						? m.videoipath_added_count({ added: listed, total: rows.length })
 						: '—'
 			}
 		);
@@ -367,7 +377,7 @@
 <PageHeader title={m.nav_videoipath()}>
 	{#snippet meta()}
 		<span data-testid="videoipath-state">
-			<StateIndicator variant="pill" tone={targetState.tone} label={targetState.label} />
+			<StateIndicator variant="pill" tone={headerState.tone} label={headerState.label} />
 		</span>
 		{#if current?.url}<span class="mono">{current.url}</span>{/if}
 	{/snippet}
@@ -395,6 +405,11 @@
 {:else if current?.url && current.tokenMode === 'per-device' && current.availableTokens === 0}
 	<Callout tone="warn" title={m.videoipath_pool_empty_title()}>
 		{m.videoipath_pool_empty_body()}
+	</Callout>
+{/if}
+{#if reader?.state === 'failing'}
+	<Callout tone="warn" title={m.videoipath_reader_problem_title()} live>
+		{m.videoipath_reader_problem_body({ reason: readerReason(reader.reason ?? 'unknown') })}
 	</Callout>
 {/if}
 

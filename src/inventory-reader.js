@@ -71,9 +71,40 @@ export class InventoryReader {
     }
     if (!profile || profile.url !== current.url) return unknown('target_mismatch');
     if (!profile.url.startsWith('wss://')) return unknown('https_required');
+    const { failure, snapshot } = await this.read(current);
+    if (failure) return unknown(failure);
+    const { deviceIds, statuses, sync, placement, reachability, reason, time } = snapshot;
+    const observedAt = new Date(time).toISOString();
+    if (reason) return approvalResult('unknown', reason, observedAt);
+    if (this.now() < time || this.now() - time >= expiryMs) return approvalResult('unknown', 'stale_observation', observedAt);
+    if (!deviceIds.has(nodeId)) return approvalResult('not-added', 'no_inventory_match', observedAt);
+    const id = deviceIds.get(nodeId);
+    if (id === null) return approvalResult('unknown', 'duplicate_match', observedAt);
+    const result = approvalResult('verified', 'inventory_match', observedAt);
+    result.approvalEvidence.device = { id, ...statuses?.get(id), ...sync?.get(id), ...placement?.get(id), ...reachability?.get(id) };
+    return result;
+  }
+
+  /**
+   * Whether the reader itself can read VideoIPath. Its failures are shared by every device, so
+   * every view reports the reader from here rather than inferring it from one device's result.
+   */
+  async status() {
+    const current = this.site.state.videoipath;
+    if (!current?.reader || !current.url) return undefined;
+    if (!current.url.startsWith('wss://')) return { state: 'failing', reason: 'https_required' };
+    const { failure, snapshot } = await this.read(current);
+    if (failure === 'site_changed') return { state: 'unknown' };
+    const reason = failure ?? snapshot.reason;
+    return { state: reason ? 'failing' : 'reading', ...(reason && { reason }),
+      ...(snapshot && { observedAt: new Date(snapshot.time).toISOString() }) };
+  }
+
+  /** The current snapshot, refreshed at most every few seconds and shared by every caller. */
+  async read(current) {
     try {
       const { caBundle: ca } = await withSiteTrust({ url: current.url });
-      if (this.site.state.videoipath?.reader !== current.reader) return unknown('site_changed');
+      if (this.site.state.videoipath?.reader !== current.reader) return { failure: 'site_changed' };
       let ctx = this.context;
       if (!ctx || ctx.reader !== current.reader || ctx.url !== current.url || ctx.ca !== ca) {
         ctx = this.context = { reader: current.reader, url: current.url, ca,
@@ -83,18 +114,9 @@ export class InventoryReader {
         ctx.pending ??= this.refresh(ctx).then(snapshot => { ctx.snapshot = snapshot; }).finally(() => { ctx.pending = null; });
         await ctx.pending;
       }
-      if (ctx !== this.context || ctx.reader !== this.site.state.videoipath?.reader) return unknown('site_changed');
-      const { deviceIds, statuses, sync, placement, reachability, reason, time } = ctx.snapshot;
-      const observedAt = new Date(time).toISOString();
-      if (reason) return approvalResult('unknown', reason, observedAt);
-      if (this.now() < time || this.now() - time >= expiryMs) return approvalResult('unknown', 'stale_observation', observedAt);
-      if (!deviceIds.has(nodeId)) return approvalResult('not-added', 'no_inventory_match', observedAt);
-      const id = deviceIds.get(nodeId);
-      if (id === null) return approvalResult('unknown', 'duplicate_match', observedAt);
-      const result = approvalResult('verified', 'inventory_match', observedAt);
-      result.approvalEvidence.device = { id, ...statuses?.get(id), ...sync?.get(id), ...placement?.get(id), ...reachability?.get(id) };
-      return result;
-    } catch { return unknown('trust_unavailable'); }
+      if (ctx !== this.context || ctx.reader !== this.site.state.videoipath?.reader) return { failure: 'site_changed' };
+      return { snapshot: ctx.snapshot };
+    } catch { return { failure: 'trust_unavailable' }; }
   }
 
   async refresh(ctx) {

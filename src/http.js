@@ -244,7 +244,8 @@ async function route(request, catalog, store, services, access, coordinator) {
     if (!target?.url) return { state: 'not_configured', readerConfigured: false };
     const check = coordinator.endpointChecks.get(target);
     const recent = check && Date.now() - Date.parse(check.observedAt) < 30_000;
-    return { state: 'unverified', ...(recent && check), readerConfigured: Boolean(target.reader) };
+    const reader = await services.inventory?.status();
+    return { state: 'unverified', ...(recent && check), readerConfigured: Boolean(target.reader), ...(reader && { reader }) };
   }
   if (pathname === '/api/v1/integrations/nomad/clients') {
     expect(request.method === 'GET', 'Expected GET', 405);
