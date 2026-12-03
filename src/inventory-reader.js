@@ -89,19 +89,22 @@ export class InventoryReader {
    * Whether the reader itself can read VideoIPath. Its failures are shared by every device, so
    * every view reports the reader from here rather than inferring it from one device's result.
    */
-  async status() {
+  async status({ fresh = false } = {}) {
     const current = this.site.state.videoipath;
     if (!current?.reader || !current.url) return undefined;
     if (!current.url.startsWith('wss://')) return { state: 'failing', reason: 'https_required' };
-    const { failure, snapshot } = await this.read(current);
+    const { failure, snapshot } = await this.read(current, fresh);
     if (failure === 'site_changed') return { state: 'unknown' };
     const reason = failure ?? snapshot.reason;
     return { state: reason ? 'failing' : 'reading', ...(reason && { reason }),
       ...(snapshot && { observedAt: new Date(snapshot.time).toISOString() }) };
   }
 
-  /** The current snapshot, refreshed at most every few seconds and shared by every caller. */
-  async read(current) {
+  /**
+   * The current snapshot, refreshed at most every few seconds and shared by every caller.
+   * A fresh read starts a new refresh unless one is already running, which it then awaits.
+   */
+  async read(current, fresh = false) {
     try {
       const { caBundle: ca } = await withSiteTrust({ url: current.url });
       if (this.site.state.videoipath?.reader !== current.reader) return { failure: 'site_changed' };
@@ -110,7 +113,7 @@ export class InventoryReader {
         ctx = this.context = { reader: current.reader, url: current.url, ca,
           origin: `https://${new URL(current.url).host}` };
       }
-      if (!ctx.snapshot || this.now() < ctx.snapshot.time || this.now() - ctx.snapshot.time >= refreshMs) {
+      if (fresh || !ctx.snapshot || this.now() < ctx.snapshot.time || this.now() - ctx.snapshot.time >= refreshMs) {
         ctx.pending ??= this.refresh(ctx).then(snapshot => { ctx.snapshot = snapshot; }).finally(() => { ctx.pending = null; });
         await ctx.pending;
       }

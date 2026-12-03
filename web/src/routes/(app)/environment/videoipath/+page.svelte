@@ -25,7 +25,13 @@
 		type VideoIPathInput
 	} from '#lib/site/settings.js';
 	import { getSession } from '#lib/session/session.svelte.js';
-	import { capabilitiesQuery, systemKeys, videoIPathStatusQuery } from '#lib/system/queries.js';
+	import {
+		capabilitiesQuery,
+		checkVideoIPathNow,
+		systemKeys,
+		videoIPathStatusKey,
+		videoIPathStatusQuery
+	} from '#lib/system/queries.js';
 	import { readerReason } from '#lib/system/reader.js';
 	import DetailSection from '#lib/ui/DetailSection.svelte';
 	import DetailTabs from '#lib/ui/DetailTabs.svelte';
@@ -98,12 +104,22 @@
 		unknown: m.videoipath_check_unknown
 	};
 
-	async function checkSavedTarget(endpoint: string) {
+	/**
+	 * Opening the page shares the pollers' recent probe. "Check again" probes and reads VideoIPath
+	 * now, and every view that shows VideoIPath status takes the answer at once.
+	 */
+	async function checkSavedTarget(endpoint: string, fresh = false) {
 		const sequence = ++checkSequence;
 		check = { endpoint, state: 'checking', httpStatus: null };
 		try {
-			const result = await unwrap(api.POST('/site/videoipath/check'));
-			if (sequence === checkSequence) check = result;
+			if (fresh) {
+				const result = await checkVideoIPathNow(api);
+				queryClient.setQueryData(videoIPathStatusKey(admin), result.status);
+				if (sequence === checkSequence) check = result.check;
+			} else {
+				const result = await unwrap(api.POST('/site/videoipath/check'));
+				if (sequence === checkSequence) check = result;
+			}
 		} catch {
 			if (sequence === checkSequence) check = { endpoint, state: 'unknown', httpStatus: null };
 		}
@@ -304,24 +320,15 @@
 				sub: current?.url ?? undefined
 			}
 		];
-		if (current) {
+		// Only a per-device pool has a state: it runs out as devices are added. The token mode
+		// itself is configuration, listed under Connection.
+		if (current?.url && current.tokenMode === 'per-device') {
 			result.push({
 				id: 'tokens',
 				label: m.videoipath_tokens_title(),
-				tone: !current.url
-					? 'muted'
-					: current.tokenMode === 'per-device' && current.availableTokens === 0
-						? 'warn'
-						: 'ok',
-				state: !current.url
-					? '—'
-					: current.tokenMode === 'per-device'
-						? m.videoipath_pool_available({ count: current.availableTokens ?? 0 })
-						: m.videoipath_mode_shared(),
-				sub:
-					current.url && current.tokenMode === 'per-device'
-						? m.videoipath_pool_assigned({ count: current.assignments.length })
-						: undefined
+				tone: current.availableTokens === 0 ? 'warn' : 'ok',
+				state: m.videoipath_pool_available({ count: current.availableTokens ?? 0 }),
+				sub: m.videoipath_pool_assigned({ count: current.assignments.length })
 			});
 		}
 		result.push(
@@ -385,7 +392,7 @@
 		{#if admin && current?.url}
 			<Button
 				disabled={busy || check?.state === 'checking'}
-				onclick={() => current?.url && checkSavedTarget(current.url)}
+				onclick={() => current?.url && checkSavedTarget(current.url, true)}
 			>
 				{m.videoipath_check_again()}
 			</Button>
@@ -454,15 +461,6 @@
 							? m.videoipath_mode_per_device()
 							: m.videoipath_mode_shared()}
 					</dd>
-					{#if current.tokenMode === 'per-device'}
-						<dt>{m.videoipath_pool_title()}</dt>
-						<dd>
-							{m.videoipath_pool_counts({
-								available: current.availableTokens ?? 0,
-								assigned: current.assignments.length
-							})}
-						</dd>
-					{/if}
 					<dt>{m.inventory_reader_user()}</dt>
 					<dd>{current.inventoryReaderUsername ?? m.environment_none()}</dd>
 				</Facts>

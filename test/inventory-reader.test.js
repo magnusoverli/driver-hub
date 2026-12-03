@@ -231,3 +231,15 @@ test('the reader reports its own failure once, the same one every device is give
   site.state.videoipath = { ...profile };
   assert.equal(await service.status(), undefined);
 });
+
+test('a fresh status reads VideoIPath again instead of returning the last few seconds\' reading', async () => {
+  const { state, service } = lab();
+  state.rows = records;
+  const versions = () => state.calls.filter(url => url.pathname.endsWith('/about/version')).length;
+  await service.status();
+  await service.status();
+  assert.equal(versions(), 1);
+  state.version = '2025.1.0';
+  assert.equal((await service.status({ fresh: true })).reason, 'unsupported_version');
+  assert.equal(versions(), 2);
+});

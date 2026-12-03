@@ -102,9 +102,11 @@ test('per-device tokens are added to a pool, and assignments show which device h
 	await expect(page.getByRole('region', { name: 'Connection' })).toContainText(
 		'wss://vip.site.example/x-driver/v1'
 	);
-	await expect(page.getByRole('region', { name: 'Connection' })).toContainText(
-		/\d+ unused, \d+ assigned/
-	);
+	// The pool's capacity is status, so it is in the status strip rather than under Connection.
+	const poolCell = page.getByRole('listitem').filter({ hasText: 'Driver tokens' });
+	await expect(poolCell).toContainText(/\d+ available/);
+	await expect(poolCell).toContainText(/\d+ assigned/);
+	await expect(page.getByRole('region', { name: 'Connection' })).not.toContainText('assigned');
 
 	// Staging a device that uses the site reserves a token for it.
 	const nodeId = await stageWithSite('VideoIPath pool meter');

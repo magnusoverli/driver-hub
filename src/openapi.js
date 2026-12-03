@@ -69,6 +69,8 @@ const path = name => ({ name, in: 'path', required: true, schema: ['nodeId', 'id
 const releasePath = [path('driverId'), path('version')];
 const revisionQuery = { name: 'revision', in: 'query', required: true, schema: integer,
   description: 'The revision the client reviewed; a different current revision is refused with 409.' };
+const freshQuery = { name: 'fresh', in: 'query', required: false, schema: { type: 'boolean' },
+  description: 'Check now instead of sharing a check made in the last few seconds.' };
 const content = schema => ({ 'application/json': { schema } });
 function endpoint(operationId, result, { parameters, body, async = false } = {}) {
   const responses = {
@@ -224,7 +226,8 @@ const paths = {
   '/site/videoipath/check': { post: { ...endpoint('checkVideoIPathEndpoint', object({
     endpoint: str, state: values('auth_required', 'upgrade_required', 'not_found', 'unexpected', 'unreachable', 'tls_failed', 'timeout'),
     httpStatus: { type: ['integer', 'null'] }
-  })), description: 'Check the saved external-driver route over HTTPS without credentials or a driver session.' } },
+  }), { parameters: [freshQuery] }), description: 'Check the saved external-driver route over HTTPS without credentials or a driver session. ' +
+    'A check made in the last few seconds is shared unless fresh is true.' } },
   '/site/deployment': { put: endpoint('configureDeployment', ref('Site'), { body: object({ revision: integer,
     nomadUiOrigin: { type: ['string', 'null'] }, sharedWriters: bool
   }, ['revision']) }) },
@@ -257,7 +260,8 @@ const paths = {
     reader: { ...object({ state: values('reading', 'failing', 'unknown'), reason: str, observedAt: date }, ['state']),
       description: 'Whether the saved status reader can read VideoIPath. Absent when no reader is saved. ' +
         'A failure applies to every device, so device status is unknown until it is fixed.' }
-  }, ['state', 'readerConfigured'])) },
+  }, ['state', 'readerConfigured']), { parameters: [{ ...freshQuery,
+    description: 'Administrators only: read VideoIPath now instead of returning a reading from the last few seconds.' }] }) },
   '/integrations/nomad/clients': { get: { ...endpoint('listNomadClients', object({
     clients: array(ref('NomadClient')),
     reason: { ...values('access_denied'), description: 'Hub\'s Nomad token cannot read nodes, so no clients are listed.' }

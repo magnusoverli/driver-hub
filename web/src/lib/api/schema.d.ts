@@ -255,7 +255,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Check the saved external-driver route over HTTPS without credentials or a driver session. */
+        /** @description Check the saved external-driver route over HTTPS without credentials or a driver session. A check made in the last few seconds is shared unless fresh is true. */
         post: operations["checkVideoIPathEndpoint"];
         delete?: never;
         options?: never;
@@ -2183,7 +2183,10 @@ export interface operations {
     };
     checkVideoIPathEndpoint: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Check now instead of sharing a check made in the last few seconds. */
+                fresh?: boolean;
+            };
             header?: {
                 /** @description Required when using an operator session cookie. */
                 "X-Driver-Hub-Request"?: "1";
@@ -2580,7 +2583,10 @@ export interface operations {
     };
     getVideoIPathStatus: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Administrators only: read VideoIPath now instead of returning a reading from the last few seconds. */
+                fresh?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/svelte-query';
 import { unwrap, type ApiClient } from '#lib/api/client.js';
 import type { ResponseBody, Schema } from '#lib/api/types.js';
-import { POLL_INTERVAL_MS } from '#lib/query/client.js';
+import { POLL_INTERVAL_MS, polledStatus } from '#lib/query/client.js';
 import { observationClockOffset } from './status-path.js';
 
 export type DeploymentSummary = Schema<'DeploymentSummary'>;
@@ -37,7 +37,7 @@ export function deploymentsQuery(api: ApiClient) {
 			const clockOffset = observationClockOffset(asOf);
 			return deployments.map((row) => ({ ...row, observationClockOffset: clockOffset }));
 		},
-		refetchInterval: POLL_INTERVAL_MS,
+		...polledStatus(POLL_INTERVAL_MS),
 		refetchOnWindowFocus: 'always'
 	});
 }
@@ -51,7 +51,7 @@ export function deploymentQuery(api: ApiClient, nodeId: string) {
 			);
 			return { ...deployment, observationClockOffset: observationClockOffset(deployment.asOf) };
 		},
-		refetchInterval: POLL_INTERVAL_MS,
+		...polledStatus(POLL_INTERVAL_MS),
 		refetchOnWindowFocus: 'always'
 	});
 }

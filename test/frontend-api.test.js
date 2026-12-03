@@ -144,6 +144,38 @@ test('viewers see a recent VideoIPath endpoint check without triggering one or r
   assert.equal((await status()).state, 'unverified');
 });
 
+test('a fresh check probes again and reads the reader again, but only for administrators', async t => {
+  let probes = 0;
+  const upstream = await listen(t, createServer((_req, res) => { probes++; res.writeHead(401).end(); }));
+  const site = { state: { videoipath: { url: `${upstream.replace('http:', 'ws:')}/x-driver/v1` } } };
+  const reads = [];
+  const inventory = { status: async options => { reads.push(options.fresh); return { state: 'reading' }; } };
+  const admin = randomUUID(), viewer = randomUUID();
+  const base = await listen(t, createApi(null, null, { site, inventory, token: admin, apiTokens: viewerTokens(viewer) }));
+  const call = (path, token, method = 'GET') =>
+    fetch(`${base}/api/v1${path}`, { method, headers: { Authorization: `Bearer ${token}` } });
+  await call('/site/videoipath/check', admin, 'POST');
+  await call('/site/videoipath/check', admin, 'POST');
+  assert.equal(probes, 1, 'pollers share a recent probe');
+  await call('/site/videoipath/check?fresh=true', admin, 'POST');
+  assert.equal(probes, 2);
+  await call('/integrations/videoipath?fresh=true', admin);
+  await call('/integrations/videoipath?fresh=true', viewer);
+  await call('/integrations/videoipath', admin);
+  assert.deepEqual(reads, [true, false, false]);
+});
+
+test('Nomad status answers within seconds when Nomad stops answering', async t => {
+  const hanging = await listen(t, createServer(() => {}));
+  const deployments = new Deployments({ nomad: new Nomad(hanging, 'token', 'default', fetch, { plainHttp: true }) });
+  const base = await listen(t, createApi(null, null, { deployments }));
+  const started = Date.now();
+  const response = await fetch(`${base}/api/v1/integrations/nomad`);
+  assert.equal(response.status, 502);
+  assert.equal((await response.json()).code, 'nomad_unavailable');
+  assert.ok(Date.now() - started < 8000, `answered after ${Date.now() - started} ms`);
+});
+
 test('ten fleet readers share one 100-job hydration, with fresh monitoring independent of write preconditions', async t => {
   const rows = Array.from({ length: 100 }, () => job(randomUUID()));
   const jobs = new Map(rows.map(row => [row.ID, row]));

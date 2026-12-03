@@ -682,7 +682,6 @@
 	"videoipath_mode_per_device_description": "Recommended. Each new device reserves its own pre-issued token and keeps it through restarts, updates and rollbacks.",
 	"videoipath_mode_shared": "One shared token",
 	"videoipath_mode_shared_description": "Every new device uses the same token, so revoking it affects all of them.",
-	"videoipath_pool_counts": "{available} unused, {assigned} assigned",
 	"videoipath_pool_empty_title": "No unused tokens",
 	"videoipath_pool_empty_body": "Setting up another device fails until you add a token. Create one in the VideoIPath CLI and add it below.",
 	"videoipath_check_again": "Check again",

@@ -7,7 +7,7 @@ import { apiContract } from './openapi.js';
 import { deployForm } from './deployment-inputs.js';
 import { browserWrite } from './operator-sessions.js';
 import { removeRelease } from './retention.js';
-import { nomadTiming } from './nomad.js';
+import { nomadTiming, observationDeadline } from './nomad.js';
 import { setupDownloadHost } from './image-distribution.js';
 import { checkVideoIPathEndpoint } from './videoipath-reachability.js';
 import { withSiteTrust } from './videoipath-trust.js';
@@ -119,6 +119,11 @@ async function audit(request, events, entry, run) {
   return result;
 }
 
+// A status read answers within a few seconds, so an unreachable service shows as unreachable
+// instead of its last good state staying on screen while each request waits out its timeout.
+const STATUS_BUDGET_MS = 5000;
+const statusRead = fn => observationDeadline.run(AbortSignal.timeout(STATUS_BUDGET_MS), fn);
+
 async function route(request, catalog, store, services, access, coordinator) {
   const { deployments, builds, operations, site, localUsers, imports, images, apiTokens, events } = services;
   // A change may add, use or drop an image, so the copies on the Nomad clients are updated after it.
@@ -187,6 +192,8 @@ async function route(request, catalog, store, services, access, coordinator) {
     expect(request.method === 'POST', 'Expected POST', 405);
     const target = site?.state.videoipath;
     expect(target?.url, 'Configure the VideoIPath target first', 409);
+    // An administrator asking again gets a new probe, not the answer shared with the pollers.
+    if (searchParams.get('fresh') === 'true') coordinator.forget('videoipath-check');
     return coordinator.read('videoipath-check', async () => {
       const { caBundle } = await withSiteTrust({ url: target.url });
       const result = await checkVideoIPathEndpoint(target.url, undefined, caBundle);
@@ -235,7 +242,7 @@ async function route(request, catalog, store, services, access, coordinator) {
   }
   if (pathname === '/api/v1/integrations/images') {
     expect(request.method === 'GET', 'Expected GET', 405);
-    return coordinator.read('images', () => services.distribution?.status() ??
+    return coordinator.read('images', () => statusRead(() => services.distribution?.status()) ??
       Promise.resolve({ state: 'not_configured', running: 0, upToDate: 0, images: 0, source: null, problems: [] }));
   }
   if (pathname === '/api/v1/integrations/videoipath') {
@@ -244,17 +251,18 @@ async function route(request, catalog, store, services, access, coordinator) {
     if (!target?.url) return { state: 'not_configured', readerConfigured: false };
     const check = coordinator.endpointChecks.get(target);
     const recent = check && Date.now() - Date.parse(check.observedAt) < 30_000;
-    const reader = await services.inventory?.status();
+    const fresh = access === 'admin' && searchParams.get('fresh') === 'true';
+    const reader = await services.inventory?.status({ fresh });
     return { state: 'unverified', ...(recent && check), readerConfigured: Boolean(target.reader), ...(reader && { reader }) };
   }
   if (pathname === '/api/v1/integrations/nomad/clients') {
     expect(request.method === 'GET', 'Expected GET', 405);
     if (!deployments?.nomad.address) return { clients: [] };
-    return coordinator.read('clients', () => deployments.clients());
+    return coordinator.read('clients', () => statusRead(() => deployments.clients()));
   }
   if (pathname === '/api/v1/integrations/nomad') {
     expect(request.method === 'GET', 'Expected GET', 405);
-    return deployments ? coordinator.read('connection', () => deployments.nomad.connection()) : { state: 'not_configured', namespace: 'default' };
+    return deployments ? coordinator.read('connection', () => statusRead(() => deployments.nomad.connection())) : { state: 'not_configured', namespace: 'default' };
   }
   const operation = /^\/api\/v1\/operations(?:\/([^/]+))?$/.exec(pathname);
   if (operation) {
@@ -489,6 +497,7 @@ export function createApi(catalog, store, services = {}) {
       tail = run.catch(() => {});
       return run;
     },
+    forget(key) { reads.delete(key); },
     read(key, fn) {
       const cached = reads.get(key);
       if (cached && Date.now() < cached.expires) return cached.promise;
@@ -496,7 +505,7 @@ export function createApi(catalog, store, services = {}) {
       const discard = () => { if (reads.get(key) === entry) reads.delete(key); };
       entry.promise = fn().then(result => {
         // Never extend a check's validity by caching its response.
-        let ttl = key === 'videoipath-check' ? 10_000 : 1000;
+        let ttl = key === 'videoipath-check' ? 4000 : 1000;
         if (key === 'overview') for (const row of result) {
           for (const at of [row.communicationEvidence?.observedAt, row.approvalEvidence?.observedAt, row.deviceConnection?.observedAt]) {
             if (at) ttl = Math.min(ttl, Date.parse(at) + 30000 - Date.now());

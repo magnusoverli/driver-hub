@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '#lib/api/errors.js';
-import { shouldRetry } from './client.js';
+import { polledStatus, shouldRetry } from './client.js';
 
 describe('query retries', () => {
 	it('retries what may succeed unchanged, at most twice', () => {
@@ -14,5 +14,14 @@ describe('query retries', () => {
 		for (const status of [400, 401, 403, 404, 409, 422]) {
 			expect(shouldRetry(0, new ApiError(status, 'refused', 'x'))).toBe(false);
 		}
+	});
+
+	it('shows a failed status poll after one quick retry, since the next poll retries anyway', () => {
+		const { retry, retryDelay } = polledStatus();
+		const unavailable = new ApiError(502, 'nomad_unavailable', 'x');
+		expect(retry(0, unavailable)).toBe(true);
+		expect(retry(1, unavailable)).toBe(false);
+		expect(retry(0, new ApiError(403, 'admin_required', 'x'))).toBe(false);
+		expect(retryDelay).toBe(1000);
 	});
 });
