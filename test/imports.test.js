@@ -233,7 +233,7 @@ test('imported releases use the normal deployment lifecycle, allocation monitori
   assert.equal(detail.record.displayName, 'meter');
   assert.ok(!('source' in detail.record));
   assert.deepEqual(detail.configuration, { schemaVersion: 1, inputs: [] });
-  assert.equal((await post(`/${node}/update`, { revision: 2, version: '2.0.0' })).status, 200);
+  assert.equal((await post(`/${node}/update`, { revision: 2, version: '2.0.0', strategy: 'direct' })).status, 200);
   assert.equal(pinned(), b.digest);
   assert.equal((await get(`/${node}`)).communicationEvidence.reason, 'no_control_check');
   assert.equal((await post(`/${node}/rollback`, { revision: 3 })).status, 200);

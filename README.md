@@ -94,6 +94,8 @@ Every page is either a list or one resource's page, and they all work the same w
 
 Hub applies a change against the revision you opened it for; if another operator has changed the device meanwhile, you get a conflict instead of overwriting their work.
 
+**Updating a running driver:** Hub prepares the new image on a second Nomad client while the current driver keeps serving. Only after preparation succeeds does Hub stop the old driver, confirm its exit, and start the replacement on that client with the same device identity. Single-client sites can select **Use a direct update instead**. See [planned driver updates](OPERATIONS.md#planned-driver-updates).
+
 **Hub owns the device; Nomad runs the job.** Choose **Save device without staging** to save a configured device before contacting its assigned cluster. Its name, configuration, requested state, selected image and rollback release remain in Hub if the job is purged or the cluster becomes unreachable. **Job missing** means Hub confirmed absence on the assigned target. **Create stopped job** restores that device's saved configuration; starting it is a separate decision. Switching clusters never moves a device. Nomad can still reschedule an existing job while Hub is offline.
 
 Administrators can supply referenced secrets on the stopped device's **Overview** and read bounded stdout/stderr on **Allocations**, with the [corresponding Nomad permissions](OPERATIONS.md#deploy-and-migrate). VideoIPath approval and communication are reported independently of process state.

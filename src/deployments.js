@@ -12,6 +12,7 @@ import { selectProfile, validateNodeId } from './deployment-inputs.js';
 import { normalizeLabel } from './labels.js';
 import { isObject } from './settings.js';
 import { backupImageClient, IMAGE_HOST, IMAGE_JOB } from './image-distribution.js';
+import { awaitExit, awaitPlacement, handoff, prepareDestination, previewPreparation, unpin, updateSource } from './prewarm.js';
 
 const managed = job => job?.Meta?.managed_by === 'driver-hub';
 const running = job => !job.Stop && job.TaskGroups[0].Count === 1;
@@ -220,8 +221,12 @@ export class Deployments {
     const candidate = record.next;
     if (!candidate || !job || job.Meta?.hub_owner !== this.journal.owner ||
       job.Meta?.hub_operation !== candidate.operation) return record;
+    // Releasing a placement pin must not change job metadata (that restarts the driver).
+    // Its unchanged operation ID alone therefore doesn't prove the last write landed.
+    const sameHandoff = Boolean(candidate.handoff) === Boolean(handoff(job));
+    if (!sameHandoff && job.JobModifyIndex === record.runtimeRevision) return record;
     const { spec, previous } = this.validate(job);
-    expect(isDeepStrictEqual(candidate.spec, spec) && isDeepStrictEqual(candidate.previous, previous) &&
+    expect(sameHandoff && isDeepStrictEqual(candidate.spec, spec) && isDeepStrictEqual(candidate.previous, previous) &&
       candidate.image === job.TaskGroups[0].Tasks[0].Config.image && candidate.running === running(job),
     'The submitted job was changed externally', 409, 'job_drift');
     return this.confirmed(record, job.JobModifyIndex);
@@ -486,6 +491,13 @@ export class Deployments {
   async restoreRecords() {
     try { await this.checkpointTarget(); }
     catch { console.warn('Some device records could not be reconciled with Nomad; their saved state and release pins are preserved.'); }
+    for (const record of this.journal.records.values()) {
+      if (!this.bound(record) || !record.device?.handoff || record.deleting !== undefined) continue;
+      try {
+        const job = await this.current(record.nodeId);
+        if (handoff(job)) await this.finishHandoff(job, this.effective(record, job));
+      } catch { console.warn(`Update handoff for ${record.nodeId} is paused; inspect the device before resuming.`); }
+    }
   }
 
   // Deletes a stopped deployment: the Nomad job with its history, Hub's label and the registration
@@ -512,6 +524,8 @@ export class Deployments {
       expect(job.ID === id && Number.isSafeInteger(revision) && revision === job.JobModifyIndex,
         'Supply the current deployment revision', 409, 'revision_conflict', { currentRevision: job.JobModifyIndex });
       expect(!running(job), 'Stop the deployment before deleting it', 409, 'deployment_running');
+      const transition = handoff(job);
+      if (transition) await awaitExit(this.nomad, job, transition);
       expect((await this.nomad.allocations(id)).every(terminal),
         'Nomad has not confirmed termination of all allocations; check the client before deletion', 409, 'allocation_not_stopped');
       record = { ...record, ...identity, refs: record?.refs ?? [spec, previous].filter(Boolean).map(releaseRef), deleting: revision,
@@ -591,7 +605,7 @@ export class Deployments {
   // version runs (or, for a stop, once nothing older still runs), `failed` when its allocation
   // failed, `superseded` when a newer change replaced it first. Null while there is no answer
   // yet, including when Nomad's reply is not what Hub expects.
-  async verify({ nodeId, revision }) {
+  async verify({ nodeId, revision, action }) {
     const id = jobId(nodeId);
     const history = await this.nomad.call(`job/${id}/versions`, { allowMissing: true });
     if (history === null) return { state: 'superseded', detail: 'job_missing' };
@@ -611,6 +625,15 @@ export class Deployments {
     }
     const own = allocations.filter(a => a.JobVersion === version.Version);
     const running = own.find(a => a.ClientStatus === 'running');
+    const checks = action === 'update' && version.Meta?.hub_handoff
+      ? version.TaskGroups[0].Tasks[0].Services?.flatMap(s => s.Checks ?? []) ?? [] : [];
+    if (running && checks.length) {
+      const evidence = await checkEvidence(this.nomad, version, allocations);
+      const waiting = checks.some(check => (check.Name === 'driver-communication' && evidence.communication !== 'driver-reports-connected') ||
+        (check.Name === 'device-connection' && evidence.deviceConnection?.state !== 'connected'));
+      if (waiting)
+        return newer ? { state: 'superseded' } : null;
+    }
     if (running) return { state: 'applied', ...(hostPattern.test(running.NodeName ?? '') && { detail: running.NodeName }) };
     const failed = own.find(a => ['failed', 'lost'].includes(a.ClientStatus));
     if (failed) {
@@ -619,7 +642,7 @@ export class Deployments {
     }
     // It ran, then a newer change replaced it: that change still took effect.
     const ran = own.find(a => isoTime(a.TaskStates?.driver?.StartedAt));
-    if (ran) return { state: 'applied', ...(hostPattern.test(ran.NodeName ?? '') && { detail: ran.NodeName }) };
+    if (ran && !checks.length) return { state: 'applied', ...(hostPattern.test(ran.NodeName ?? '') && { detail: ran.NodeName }) };
     return newer ? { state: 'superseded' } : null;
   }
 
@@ -641,7 +664,8 @@ export class Deployments {
         status: ['initializing', 'ready', 'down', 'disconnected'].includes(node.Status) ? node.Status : 'unknown',
         eligible: node.SchedulingEligibility === 'eligible', draining: node.Drain === true,
         version: text(node.Version, ''), inDatacenters: datacenterMatches(this.datacenters, node.Datacenter),
-        devices: here.filter(a => a.JobID !== IMAGE_JOB && a.ClientStatus === 'running').length,
+        devices: here.filter(a => a.JobID !== IMAGE_JOB && !a.JobID?.startsWith('driverhub-prewarm-') &&
+          a.ClientStatus === 'running').length,
         imageService: image ? (['running', 'pending', 'failed', 'lost'].includes(image.ClientStatus) ? image.ClientStatus : 'pending') : null
       };
     }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -661,8 +685,8 @@ export class Deployments {
       });
   }
 
-  async plan(job, revision) {
-    const placement = await this.nomad.plan(job);
+  async plan(job, revision, options) {
+    const placement = await this.nomad.plan(job, options);
     expect(placement.currentRevision === revision, 'Deployment changed; reload its revision', 409,
       'revision_conflict', { currentRevision: placement.currentRevision });
     const group = job.TaskGroups[0];
@@ -672,7 +696,8 @@ export class Deployments {
     };
   }
 
-  async submit(spec, previous, running, migrated, revision, preview, stageFingerprint, registrationIndex, label = this.label(spec.nodeId), repair = false, saveOnly = false) {
+  async submit(spec, previous, running, migrated, revision, preview, stageFingerprint, registrationIndex,
+    { label = this.label(spec.nodeId), repair = false, saveOnly = false, prewarmSource } = {}) {
     expect(typeof spec.driverId === 'string' && typeof spec.version === 'string' &&
       parseTag(`drivers/${spec.driverId}/v${spec.version}`), 'Invalid driver identity or version');
     expect(this.registry, 'Image distribution is not configured', 503, 'image_host_missing');
@@ -703,15 +728,33 @@ export class Deployments {
     };
     const expected = pinnedImage(spec.version);
     expect(!expected || image === expected, 'Saved release digest does not match the retained image', 409, 'release_changed');
-    if (preview) return this.plan(job, revision);
+    if (prewarmSource) {
+      const source = await updateSource(this.nomad, prewarmSource);
+      if (preview) {
+        const plan = await this.plan(job, revision);
+        return plan.schedulable ? { ...plan, ...await previewPreparation(this.nomad, job, source) } : plan;
+      }
+      await this.images.publish(release.record, this.store.archivePath(spec.driverId, spec.version));
+      await prepareDestination(this.nomad, job, source);
+      const plan = await this.plan(job, revision, { noPreemption: true });
+      expect(plan.schedulable, 'Nomad cannot place the replacement on the prepared client', 409, 'placement_failed', plan);
+      const currentSource = await updateSource(this.nomad, prewarmSource);
+      expect(currentSource.ID === source.ID && currentSource.NodeID === source.NodeID,
+        'The running allocation changed during preparation; review the update again', 409, 'revision_conflict');
+      // The first revision atomically stages the replacement AND requests zero instances.
+      // Its durable predecessor and target survive an interrupted stop or a lost response.
+      job.TaskGroups[0].Count = 0;
+      running = false;
+    } else if (preview) return this.plan(job, revision);
     const next = { spec, previous, previousImage: pinnedImage(previous?.version), running, migrated, image, operation: randomUUID() };
+    if (prewarmSource) next.handoff = true;
     let pending = await this.beginSubmission(job, prior, next, label);
     if (saveOnly) {
       if (spec.videoIPath) await this.site.claim(spec.videoIPath.id, spec.nodeId);
       await journal.save({ ...pending, next: undefined, pending: false, deviceRevision: 1 });
       return { nodeId: spec.nodeId, image, revision: 0, deviceRevision: 1 };
     }
-    await this.images.publish(release.record, this.store.archivePath(spec.driverId, spec.version));
+    if (!prewarmSource) await this.images.publish(release.record, this.store.archivePath(spec.driverId, spec.version));
     const provision = async () => {
       if (revision === 0 && spec.videoIPath) {
         if (repair && spec.videoIPath.id !== this.profile?.id) {
@@ -732,7 +775,30 @@ export class Deployments {
     const result = await this.nomad.submit(job, revision, provision);
     const saved = journal && this.confirmed(pending, result.revision);
     if (saved) await journal.save(saved);
+    if (prewarmSource) return this.finishHandoff(await this.atRevision(spec.nodeId, result.revision), saved);
     return { nodeId: spec.nodeId, image, ...result, ...(saved && { deviceRevision: saved.deviceRevision }) };
+  }
+
+  async atRevision(nodeId, revision) {
+    const job = await this.current(nodeId);
+    expect(job.JobModifyIndex === revision, 'Deployment changed during handoff', 409, 'revision_conflict');
+    return job;
+  }
+
+  async finishHandoff(job, saved) {
+    const state = handoff(job);
+    const { nodeId } = metadata(job).spec;
+    if (!running(job)) {
+      await awaitExit(this.nomad, job, state);
+      job.TaskGroups[0].Count = 1;
+      const started = await this.submitRuntime(job, saved, job.JobModifyIndex);
+      job = await this.atRevision(nodeId, started.revision);
+      saved = this.record(nodeId);
+    }
+    await awaitPlacement(this.nomad, job, state);
+    unpin(job);
+    const result = await this.submitRuntime(job, saved, job.JobModifyIndex, true);
+    return { ...result, image: job.TaskGroups[0].Tasks[0].Config.image };
   }
 
   binding() { return { address: this.nomad.address, namespace: this.nomad.namespace }; }
@@ -811,7 +877,7 @@ export class Deployments {
       spec.videoIPath = await withSiteTrust(profile);
     }
     try {
-      return await this.submit(spec, null, false, migrated, 0, preview, signature, undefined, label, false, input.saveOnly);
+      return await this.submit(spec, null, false, migrated, 0, preview, signature, undefined, { label, saveOnly: input.saveOnly });
     } catch (error) {
       if (this.journal || !signature || error.code !== 'revision_conflict' || preview) throw error;
       const winner = await this.nomad.get(id);
@@ -830,7 +896,7 @@ export class Deployments {
     expect(!await this.nomad.get(jobId(nodeId)), 'Job already exists; reload its runtime state', 409, 'revision_conflict');
     const { spec, previous, migrated } = record.device;
     return this.submit(spec, previous, false, migrated || (requireConfirmation && Boolean(record.runtimeRevision)),
-      0, preview, record.stageRequest, record.index, record.label, true);
+      0, preview, record.stageRequest, record.index, { label: record.label, repair: true });
   }
 
   async supplySecret(nodeId, { deviceRevision, key, value }) {
@@ -878,6 +944,23 @@ export class Deployments {
     let previous = saved ? saved.device.previous : JSON.parse(job.Meta.previous ?? 'null');
     let migrated = job.Meta.migrated === 'true';
     let start = running(job);
+    const transition = handoff(job);
+    if (transition) {
+      const resume = action === 'start' || (action === 'update' && input.version === spec.version &&
+        (input.settings === undefined || isDeepStrictEqual(input.settings, spec.settings)));
+      if (resume) {
+        if (!preview) return this.finishHandoff(job, saved);
+        job.TaskGroups[0].Count = 1;
+        return this.plan(job, input.revision);
+      }
+      // Explicit Stop or Rollback may abandon a handoff. Never clear its exit barrier
+      // while an old writer might still be running.
+      expect(['stop', 'rollback'].includes(action), 'Finish or stop the current update first', 409, 'handoff_pending');
+      expect(action !== 'rollback' || !start, 'Stop the replacement before rolling back an unfinished handoff',
+        409, 'handoff_pending');
+      if (!start && !preview) await awaitExit(this.nomad, job, transition);
+      unpin(job);
+    }
     if (action === 'start') {
       expect(preview || !migrated || input.originalStopped === true, 'Confirm the original external driver has stopped', 409,
         'original_stop_required');
@@ -896,6 +979,7 @@ export class Deployments {
       if (preview) return this.plan(job, input.revision);
       return this.submitRuntime(job, saved, input.revision);
     } else if (action === 'update') {
+      expect(input.strategy === undefined || ['prewarm', 'direct'].includes(input.strategy), 'Unknown update strategy');
       const next = { ...spec, version: input.version, settings: input.settings ?? spec.settings };
       if (spec.videoIPath) {
         // Keep the staged CA unless the manager designates a replacement for this endpoint.
@@ -919,13 +1003,18 @@ export class Deployments {
     } else {
       expect(false, 'Unknown deployment action', 404);
     }
-    return this.submit(spec, previous, start, migrated, input.revision, preview, job.Meta.stage_request, job.Meta.registration_index);
+    const prewarm = action === 'update' && start && spec.version !== previous?.version && input.strategy !== 'direct';
+    return this.submit(spec, previous, start, migrated, input.revision, preview, job.Meta.stage_request, job.Meta.registration_index,
+      { prewarmSource: prewarm ? job : undefined });
   }
 
-  async submitRuntime(job, saved, revision) {
-    const next = saved && { ...saved.device, running: running(job), operation: randomUUID() };
+  async submitRuntime(job, saved, revision, releasePin = false) {
+    const next = saved && { ...saved.device, running: running(job), operation: releasePin ? saved.device.operation : randomUUID() };
+    if (next && !handoff(job)) delete next.handoff;
     const pending = saved && await this.beginSubmission(job, saved, next, saved.label);
-    const result = await this.nomad.submit(job, revision);
+    const result = await this.nomad.submit(job, revision, undefined, {
+      preserveAllocation: releasePin, noPreemption: Boolean(handoff(job))
+    });
     if (pending) await this.journal.save(this.confirmed(pending, result.revision));
     return { nodeId: metadata(job).spec.nodeId, ...result, ...(saved && { deviceRevision: saved.deviceRevision + 1 }) };
   }

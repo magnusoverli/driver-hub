@@ -495,6 +495,9 @@ test('an update that needs new configuration is refused with the missing fields'
 	await expect(dialog.getByLabel('region')).toHaveAccessibleDescription(/Required\./);
 	await dialog.getByLabel('region').fill('eu-north');
 	await dialog.getByRole('button', { name: 'Preview update' }).click();
+	// This fixture is pending placement: there is no running allocation to hand off.
+	await expect(dialog.getByText(/Wait for a single confirmed running driver/)).toBeVisible();
+	await dialog.getByRole('checkbox', { name: 'Use a direct update instead' }).check();
 	await dialog.getByRole('button', { name: 'Update to 2.1.0' }).click();
 	await expect(page.getByText(/^Update to 2\.1\.0 submitted/)).toBeVisible();
 	const configuration = page.getByRole('region', { name: 'Configuration' });

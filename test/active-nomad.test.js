@@ -99,13 +99,29 @@ test('real Nomad client runs, upgrades, rolls back and stops a digest-pinned syn
     const markerRef = { secretRef: 'probe_marker' };
     const stage = await api('', { nodeId, driverId, version: '1.0.0', settings: { reference: markerRef, envReference: markerRef } });
     let expected = await api(`/${nodeId}/start`, { revision: stage.revision, originalStopped: true });
+    let previousAllocations;
+    const prewarm = process.env.DRIVER_HUB_TEST_PREWARM === '1';
     for (const [i, action] of ['update', 'rollback', 'stop'].entries()) {
       const record = records[i === 1 ? 1 : 0];
       const state = await until(s => s.communication === 'driver-reports-connected' &&
         s.image.endsWith(`@${record.image.digest}`), record.version);
       assert.equal(state.nodeId, nodeId);
       assert.equal(state.revision, expected.revision);
-      expected = await api(`/${nodeId}/${action}`, { revision: state.revision, version: '2.0.0' });
+      if (prewarm && i === 0) previousAllocations = await nomad.allocations(`driverhub-${nodeId}`);
+      if (prewarm && i === 1) {
+        const job = await nomad.get(`driverhub-${nodeId}`);
+        const allocations = await nomad.allocations(job.ID);
+        const added = allocations.filter(a => !previousAllocations.some(old => old.ID === a.ID));
+        assert.equal(added.length, 1, 'releasing the placement pin must not create another allocation');
+        const source = previousAllocations.find(a => a.ClientStatus === 'running');
+        assert.equal(allocations.find(a => a.ID === source.ID).TaskStates.driver.State, 'dead');
+        assert.notEqual(added[0].NodeID, source.NodeID);
+        assert.equal(added[0].TaskStates.driver.Restarts, 0);
+        assert.ok(!job.TaskGroups[0].Constraints.some(c => c.LTarget === '${node.unique.id}'),
+          'normal failover placement must be restored');
+      }
+      expected = await api(`/${nodeId}/${action}`, { revision: state.revision, version: '2.0.0',
+        ...(action === 'update' && !prewarm && { strategy: 'direct' }) });
     }
     await until(s => s.requested === 'stopped' && s.allocations.every(a =>
       ['complete', 'failed', 'lost'].includes(a.status)), 'stopped allocation');

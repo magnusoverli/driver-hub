@@ -81,6 +81,22 @@ test('a stop is applied when nothing it replaced still runs, and a replaced chan
   assert.deepEqual(await deployments.verify({ nodeId, revision: 140 }), { state: 'applied' });
 });
 
+test('a prepared update with declared checks needs fresh communication on the replacement', async () => {
+  const candidate = version(4, 130, 1, { Meta: { hub_handoff: 'prepared' } });
+  candidate.TaskGroups[0].Tasks = [{ Services: [{ Checks: [{ Name: 'driver-communication' }, { Name: 'device-connection' }] }] }];
+  const state = { versions: [candidate], allocations: [allocation(4, 'running')] };
+  const nomad = stubNomad(state);
+  const Timestamp = Math.floor(Date.now() / 1000);
+  const observations = { control: { Task: 'driver', Check: 'driver-communication', Timestamp, Status: 'success' } };
+  nomad.checks = async () => observations;
+  const verify = () => new Deployments({ nomad }).verify({ action: 'update', nodeId, revision: 130 });
+  assert.equal(await verify(), null);
+  observations.device = { Task: 'driver', Check: 'device-connection', Timestamp, Status: 'success', StatusCode: 200 };
+  assert.equal((await verify()).state, 'applied');
+  observations.control.Timestamp -= 31;
+  assert.equal(await verify(), null);
+});
+
 test('a purged job supersedes the change, and an unexpected answer leaves it open', async () => {
   const state = { versions: null };
   const deployments = new Deployments({ nomad: stubNomad(state) });

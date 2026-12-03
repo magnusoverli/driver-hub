@@ -24,6 +24,7 @@ export interface ActionInput {
 	deviceRevision?: number;
 	/** Update only: the retained version to switch to. */
 	version?: string;
+	strategy?: 'direct';
 	/** Update only: replacement settings; the current ones are kept when omitted. */
 	settings?: NonNullable<Schema<'Stage'>['settings']>;
 	/** Start only: confirms that the external driver this deployment replaces is stopped. */
@@ -53,9 +54,12 @@ function send(api: ApiClient, action: LifecycleAction, input: ActionInput, dryRu
 			return unwrap(
 				api.POST('/deployments/{nodeId}/update', {
 					params,
-					body: input.settings
-						? { ...reviewed, version: input.version, settings: input.settings }
-						: { ...reviewed, version: input.version }
+					body: {
+						...reviewed,
+						version: input.version,
+						...(input.settings && { settings: input.settings }),
+						...(input.strategy && { strategy: input.strategy })
+					}
 				})
 			);
 		case 'rollback':

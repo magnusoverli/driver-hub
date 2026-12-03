@@ -9,7 +9,7 @@ import { text } from 'node:stream/consumers';
 
 const HOSTS = ['nomad-client-1', 'nomad-client-2', 'nomad-client-3'];
 /** @param {string} name */
-const nodeIdOf = (name) => `node-${name.split('-').at(-1)}`;
+const nodeIdOf = (name) => `00000000-0000-4000-8000-00000000000${name.split('-').at(-1)}`;
 
 /**
  * The parts of a Nomad job the manager reads back.
@@ -19,18 +19,19 @@ const nodeIdOf = (name) => `node-${name.split('-').at(-1)}`;
  *   JobModifyIndex: number,
  *   Status: string,
  *   Meta: Record<string, string>,
- *   TaskGroups: { Count: number, Tasks: { Services?: { Checks: { Name: string }[] }[] }[] }[],
+ *   TaskGroups: { Count: number, Constraints?: {LTarget: string, RTarget: string, Operand: string}[], Tasks: { Services?: { Checks: { Name: string }[] }[] }[] }[],
  *   [key: string]: unknown
  * }} Job
  * @typedef {{
  *   ID: string,
  *   NodeName: string,
+ *   NodeID: string,
  *   DesiredStatus: string,
  *   ClientStatus: string,
  *   JobVersion: number,
  *   CreateIndex: number,
  *   ClientDescription?: string,
- *   TaskStates: { driver: { State: string, Restarts: number, StartedAt?: string, Events?: unknown[] } }
+ *   TaskStates: { driver: { State: string, Restarts: number, StartedAt?: string, FinishedAt?: string, Events?: unknown[] } }
  * }} Allocation
  * @typedef {{
  *   ID: string,
@@ -86,6 +87,7 @@ export class FakeNomad {
 	register(job, enforceIndex, expectedIndex) {
 		const record = this.jobs.get(job.ID) ?? { versions: [], allocations: [], evaluations: [] };
 		const currentIndex = record.versions.at(-1)?.JobModifyIndex ?? 0;
+		const prior = record.versions.at(-1);
 		if (enforceIndex && expectedIndex !== currentIndex) {
 			return {
 				status: 400,
@@ -101,17 +103,32 @@ export class FakeNomad {
 			Status: running ? 'running' : 'dead'
 		};
 		record.versions.push(version);
+		const client = job.TaskGroups[0].Constraints?.find((c) => c.LTarget === '${node.unique.id}');
+		const releasePin =
+			running &&
+			job.Meta?.hub_handoff &&
+			!client &&
+			prior?.Meta.hub_operation === job.Meta.hub_operation;
 		for (const allocation of record.allocations) {
 			if (allocation.DesiredStatus === 'run') {
+				if (releasePin) {
+					allocation.JobVersion = version.Version;
+					continue;
+				}
 				allocation.DesiredStatus = 'stop';
 				allocation.ClientStatus = 'complete';
 				allocation.TaskStates.driver.State = 'dead';
+				allocation.TaskStates.driver.FinishedAt = new Date().toISOString();
 			}
 		}
-		if (running) {
+		if (running && !releasePin) {
+			const host =
+				HOSTS.find((h) => client?.Operand === '=' && client.RTarget === nodeIdOf(h)) ??
+				HOSTS[index % HOSTS.length];
 			record.allocations.push({
 				ID: randomUUID(),
-				NodeName: HOSTS[index % HOSTS.length],
+				NodeName: host,
+				NodeID: nodeIdOf(host),
 				DesiredStatus: 'run',
 				ClientStatus: 'running',
 				JobVersion: version.Version,
@@ -139,6 +156,11 @@ export class FakeNomad {
 		const placement = this.scenarios.get(job.ID)?.placement;
 		return {
 			JobModifyIndex: this.current(job.ID)?.JobModifyIndex ?? 0,
+			Annotations: {
+				DesiredTGUpdates: {
+					device: { Place: 0, Stop: 0, Migrate: 0, Canary: 0, DestructiveUpdate: 0, Preemptions: 0 }
+				}
+			},
 			FailedTGAllocs: placement && job.TaskGroups[0].Count === 1 ? placement : null
 		};
 	}
@@ -394,7 +416,29 @@ async function handle(nomad, request, response) {
 			nomad.scenarios.delete(id);
 			return send(response, 200, { EvalID: randomUUID() });
 		}
-		if (part === 'allocations') return send(response, 200, nomad.allocations(id));
+		if (part === 'allocations') {
+			const current = nomad.current(id);
+			if (current?.Type === 'batch') {
+				const excluded = current.TaskGroups[0].Constraints?.find(
+					(c) => c.Operand === '!='
+				)?.RTarget;
+				return send(response, 200, [
+					{
+						NodeID: HOSTS.map(nodeIdOf).find((n) => n !== excluded),
+						ClientStatus: 'complete',
+						TaskStates: {
+							warm: {
+								State: 'dead',
+								Failed: false,
+								StartedAt: new Date().toISOString(),
+								Events: [{ Type: 'Terminated', ExitCode: 0 }]
+							}
+						}
+					}
+				]);
+			}
+			return send(response, 200, nomad.allocations(id));
+		}
 		if (part === 'evaluations') return send(response, 200, nomad.evaluations(id));
 		if (part === 'versions')
 			return send(response, 200, { Versions: [...record.versions].reverse() });

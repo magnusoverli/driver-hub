@@ -77,6 +77,7 @@
 	const api = getApi();
 	const client = useQueryClient();
 	const formId = $props.id();
+	let directUpdate = $state(false);
 
 	// A newer version that is only published can be downloaded from here, then selected.
 	const offerDownload = $derived(open && action === 'update' && !configure && !!published);
@@ -192,6 +193,7 @@
 	});
 
 	function begin() {
+		directUpdate = false;
 		fetching = undefined;
 		acquisitions.clear();
 		preview = problem = null;
@@ -257,6 +259,7 @@
 			revision,
 			deviceRevision,
 			version: action === 'update' ? version : undefined,
+			strategy: directUpdate ? 'direct' : undefined,
 			settings:
 				action === 'update' && changeSettings && settingsForm.data
 					? settingsFromValues(settingsForm.data, values)
@@ -440,6 +443,21 @@
 		</form>
 	{:else}
 		<div class="stack">
+			{#if step === 'review' && action === 'update' && deployment.requested === 'running' && targetVersion !== deployment.version}
+				<label>
+					<input
+						type="checkbox"
+						bind:checked={directUpdate}
+						disabled={applying}
+						onchange={(event) => {
+							directUpdate = event.currentTarget.checked;
+							void runPreview();
+						}}
+					/>
+					{m.update_without_prewarm()}
+				</label>
+				<p class="note">{m.update_prewarm_explanation()}</p>
+			{/if}
 			{#if step === 'confirm'}
 				{#if action === 'stop'}
 					<p class="note">{m.confirm_stop()}</p>

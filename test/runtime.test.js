@@ -15,6 +15,7 @@ import { Images } from '../src/images.js';
 import { createJob } from '../src/job.js';
 import { Nomad } from '../src/nomad.js';
 import { Deployments } from '../src/deployments.js';
+import { previewPreparation } from '../src/prewarm.js';
 import { Site } from '../src/site.js';
 
 const run = promisify(execFile);
@@ -112,6 +113,10 @@ test('isolated Nomad server persists a staged job and rejects stale writes', {
     const dry = await nomad.plan(saved);
     assert.equal(dry.currentRevision, saved.JobModifyIndex);
     assert.equal(dry.schedulable, true);
+    // A genuine Nomad planner accepts the preparation batch spec, but this isolated server
+    // has no client to warm. Preview must report that without creating the batch job.
+    const preparation = await previewPreparation(nomad, saved, { NodeID: randomUUID() });
+    assert.equal(preparation.schedulable, false);
     assert.ok(Array.isArray(await nomad.evaluations(job.ID)));
     assert.equal((await nomad.versions(job.ID)).Versions[0].ID, job.ID);
     assert.equal(saved.TaskGroups[0].Count, 0);

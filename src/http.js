@@ -127,7 +127,7 @@ const statusRead = fn => observationDeadline.run(AbortSignal.timeout(STATUS_BUDG
 async function route(request, catalog, store, services, access, coordinator) {
   const { deployments, builds, operations, site, localUsers, imports, images, apiTokens, events } = services;
   // A change may add, use or drop an image, so the copies on the Nomad clients are updated after it.
-  const write = fn => coordinator.write(() => fn(services.deployments))
+  const write = (fn, keys) => coordinator.write(() => fn(services.deployments), keys)
     .finally(() => { services.distribution?.trigger(); });
   const { pathname, searchParams } = new URL(request.url, 'http://localhost');
   if (pathname === '/api/v1/hub-updates' || pathname.startsWith('/api/v1/hub-updates/')) {
@@ -361,8 +361,10 @@ async function route(request, catalog, store, services, access, coordinator) {
     const input = await readSettings(request), dry = preview(searchParams);
     const change = current => current.change(nodeId, action, input, dry);
     if (dry) return change(deployments);
+    const keys = [`device:${nodeId}`];
+    if (action === 'update' && input.strategy !== 'direct') keys.push('prewarm');
     return audit(request, events, { action, nodeId, label, ...(action === 'update' && typeof input.version === 'string' &&
-      { version: input.version }) }, () => write(change));
+      { version: input.version }) }, () => write(change, keys));
   }
   if (pathname === '/api/v1/releases') {
     if (request.method !== 'GET') throw new RequestError(405, 'Expected GET');
@@ -481,20 +483,31 @@ async function dispatch(request, headers, catalog, store, services, coordinator)
 }
 
 export function createApi(catalog, store, services = {}) {
-  // Nomad has no conditional purge, and a release can be removed while a different device
-  // is staging it. Serialize manager lifecycle/site/retention writes through cleanup. Reads,
-  // including plans, never wait on a writer and never supply its preconditions.
+  // Site and retention changes need exclusive access to the whole fleet. Lifecycle actions
+  // on separate, existing devices may proceed independently; a slow pull for one device
+  // must not block a stop on another. Limit concurrent preparations to one.
   let tail = Promise.resolve();
+  const writers = new Map();
   const reads = new Map();
   const coordinator = {
     // Viewers can see a recent check of the same saved target but cannot initiate one.
     endpointChecks: new WeakMap(),
-    write(fn) {
-      const run = tail.then(async () => {
+    write(fn, keys = []) {
+      const pending = keys.length ? keys.map(key => writers.get(key)) : [...writers.values()];
+      const run = Promise.all([tail, ...pending]).then(async () => {
         reads.clear();
         try { return await fn(); } finally { reads.clear(); }
       });
-      tail = run.catch(() => {});
+      const settled = run.catch(() => {});
+      if (keys.length) {
+        for (const key of keys) writers.set(key, settled);
+        settled.then(() => {
+          for (const key of keys) if (writers.get(key) === settled) writers.delete(key);
+        });
+      } else {
+        tail = settled;
+        writers.clear();
+      }
       return run;
     },
     forget(key) { reads.delete(key); },

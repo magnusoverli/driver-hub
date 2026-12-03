@@ -75,7 +75,7 @@ test('stage, rotate at the same version and roll back allocation trust without c
   deployments.profile = profile;
   delete process.env.DRIVER_HUB_VIDEOIPATH_CA_FILE;
   delete process.env.DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT;
-  await deployments.change(nodeId, 'update', { revision: 4, version: '0.6.0' });
+  await deployments.change(nodeId, 'update', { revision: 4, version: '0.6.0', strategy: 'direct' });
   assert.equal(JSON.parse(job().Meta.spec).version, '0.6.0');
   assert.ok(pem(job())?.EmbeddedTmpl === first, 'upgrading without a manager CA must preserve the staged CA');
   assert.ok(job().TaskGroups[0].Tasks[0].Config.volumes.includes(mount));

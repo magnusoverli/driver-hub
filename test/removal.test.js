@@ -146,7 +146,7 @@ test('device identity, desired state, pins and token survive purge, outage, rest
   assert.equal((await call('GET', logs.replace(allocation, randomUUID()))).status, 404);
   const started = await call('POST', `${path}/start`, { revision: device.revision });
   assert.equal(started.status, 200);
-  assert.equal((await call('POST', `${path}/update`, { revision: started.body.revision, version: '2.0.0' })).status, 200);
+  assert.equal((await call('POST', `${path}/update`, { revision: started.body.revision, version: '2.0.0', strategy: 'direct' })).status, 200);
   const original = fake.jobs.get(jobId);
   fake.jobs.delete(jobId);
   site = await open();

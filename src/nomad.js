@@ -28,7 +28,7 @@ export class Nomad {
     if (token) requireSecureNomad(address, plainHttp);
   }
 
-  async call(path, { body, allowMissing = false, valid, method = body ? 'POST' : 'GET' } = {}) {
+  async call(path, { body, allowMissing = false, valid, onHeaders, method = body ? 'POST' : 'GET' } = {}) {
     expect(this.address, 'Nomad integration is not configured', 503);
     const url = new URL(`/v1/${path}`, this.address);
     url.searchParams.set('namespace', this.namespace);
@@ -61,6 +61,7 @@ export class Nomad {
       const result = text ? JSON.parse(text) : null;
       if (valid) expect(valid(result), 'Invalid Nomad response; inspect state before retrying', 502,
         method === 'GET' ? 'nomad_invalid_response' : 'nomad_write_unconfirmed');
+      onHeaders?.(response.headers);
       return result;
     } catch (error) {
       if (metrics) metrics.errors++;
@@ -78,6 +79,15 @@ export class Nomad {
   }
   list() { return this.collection('jobs?prefix=driverhub-&meta=true'); }
   allocations(id) { return this.collection(`job/${id}/allocations`); }
+  async watchAllocations(id, index, waitMs) {
+    const query = index ? `?index=${index}&wait=${waitMs}ms` : '';
+    let next;
+    const allocations = await this.call(`job/${id}/allocations${query}`, { valid: Array.isArray,
+      onHeaders(headers) { next = headers.get('X-Nomad-Index'); } });
+    // An index can exceed JS integer precision. Echo it unchanged; reset after a snapshot restore.
+    const usable = /^[1-9]\d{0,19}$/.test(next) && (!index || BigInt(next) >= BigInt(index));
+    return { allocations, index: usable ? next : null };
+  }
   // The cluster's clients. Needs node read access, which a namespace-only token may not have.
   nodes() { return this.collection('nodes'); }
   // Every allocation of Hub's jobs in the namespace, as stubs: where each runs and its status.
@@ -140,9 +150,19 @@ export class Nomad {
     return { state: 'connected', namespace: this.namespace };
   }
 
-  async plan(job) {
+  async plan(job, { preserveAllocation = false, noPreemption = false } = {}) {
     const plan = await this.call(`job/${job.ID}/plan`, { body: { Job: job } });
     expect(Number.isSafeInteger(plan?.JobModifyIndex), 'Nomad returned an invalid plan', 502);
+    if (noPreemption || preserveAllocation) {
+      expect(!plan.Annotations?.PreemptedAllocs?.length,
+        'The prepared update would preempt another allocation', 409, 'placement_failed');
+    }
+    if (preserveAllocation) {
+      const changes = plan.Annotations?.DesiredTGUpdates?.device;
+      expect(changes && ['Place', 'Stop', 'Migrate', 'DestructiveUpdate', 'Canary', 'Preemptions']
+        .every(key => changes[key] === 0),
+      'Cannot release the placement pin without a confirmed non-disruptive plan', 409, 'handoff_pending');
+    }
     const placementFailures = placementIssues(plan.FailedTGAllocs);
     return { currentRevision: plan.JobModifyIndex, placementFailures, schedulable: placementFailures.length === 0 };
   }
@@ -183,8 +203,8 @@ export class Nomad {
     return 'removed';
   }
 
-  async submit(job, revision, beforeRegister) {
-    const plan = await this.plan(job);
+  async submit(job, revision, beforeRegister, options) {
+    const plan = await this.plan(job, options);
     expect(plan.currentRevision === revision, 'Deployment changed; reload its revision', 409, 'revision_conflict');
     expect(plan.schedulable, 'Nomad could not place the driver', 409, 'placement_failed', plan);
     if (beforeRegister) await beforeRegister();

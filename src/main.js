@@ -40,7 +40,6 @@ const site = await Site.open(environment.siteDir, {},
   { keyFile: environment.siteKeyFile, buildsAvailable: await buildxAvailable() });
 const deploymentServices = { store, inventory: new InventoryReader(site), images: new Images(environment.imagesDir),
   labels: await DeploymentLabels.open(join(dataDir, 'labels')) };
-if (site.state.nomad.address) await Deployments.forSite(site, deploymentServices).restoreRecords();
 const localUsers = await LocalUsers.open(join(dataDir, 'auth'));
 const events = await DeploymentEvents.open(join(dataDir, 'events'));
 const apiTokens = await ApiTokens.open(join(dataDir, 'auth'));
@@ -65,6 +64,9 @@ const imageListener = createServer(imageHandler(deploymentServices.images, { ext
 imageListener.listen(environment.distributionPort, '0.0.0.0', () =>
   console.log(`Driver Hub images for Nomad clients: port ${environment.distributionPort}`));
 distribution.start();
+// A resumed handoff may need the image source. Make it available before reconciling,
+// but finish recovery before accepting concurrent lifecycle requests.
+if (site.state.nomad.address) await Deployments.forSite(site, deploymentServices).restoreRecords();
 const server = createApi(new Catalog(new GitHubReleases()), store, {
   get deployments() { return Deployments.forSite(site, deploymentServices); },
   distribution, updates,

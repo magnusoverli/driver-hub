@@ -1,6 +1,8 @@
 {
 	"$schema": "https://inlang.com/schema/inlang-message-format",
 	"runtime_missing": "Job missing",
+	"update_without_prewarm": "Use a direct update instead",
+	"update_prewarm_explanation": "By default, Hub prepares the image on another Nomad client before stopping this driver. Choose a direct update if no second client is available.",
 	"notifications_label": "Notifications",
 	"notifications_dismiss": "Dismiss notification",
 	"attention_more": "{reason} · +{count} more",

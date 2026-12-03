@@ -4018,6 +4018,12 @@ export interface operations {
                             secretRef: string;
                         };
                     };
+                    /**
+                     * @description For running version changes, prepare the target image on another eligible Nomad client before stopping the driver. Direct uses the ordinary Nomad update.
+                     * @default prewarm
+                     * @enum {string}
+                     */
+                    strategy?: "prewarm" | "direct";
                 };
             };
         };

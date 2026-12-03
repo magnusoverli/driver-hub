@@ -349,7 +349,10 @@ paths['/imports/{driverId}/{version}'] = { put: imported };
 for (const action of ['start', 'stop', 'restart', 'update', 'rollback']) {
   const properties = { revision: integer, deviceRevision: integer };
   if (action === 'start') properties.originalStopped = bool;
-  if (action === 'update') Object.assign(properties, { version: str, settings });
+  if (action === 'update') Object.assign(properties, { version: str, settings, strategy: {
+    ...values('prewarm', 'direct'), default: 'prewarm',
+    description: 'For running version changes, prepare the target image on another eligible Nomad client before stopping the driver. Direct uses the ordinary Nomad update.'
+  } });
   paths[`/deployments/{nodeId}/${action}`] = { post: endpoint(`${action}Deployment`, submitted, {
     parameters: [path('nodeId'), preview], body: object(properties, action === 'update' ? ['revision', 'version'] : ['revision'])
   }) };
