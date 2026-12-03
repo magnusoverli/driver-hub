@@ -247,7 +247,7 @@ The manager and web app support release acquisition, verified image distribution
 | 14. Configuration | Releases declare input types, requirements, defaults, secret fields and delivery bindings. Customer values stay local and are validated against the target release before cutover. |
 | 15. Image distribution | Hub manages a service on each eligible client. Drivers pull locally; no separate registry or per-driver image host is required. Hub selects the manager download address automatically, with an optional override. |
 
-**Upstream convention (items 11 and 14).** `drivers/rust-example/v0.3.0` was the first upstream driver release using the convention. See [Authoring a driver for Hub](#authoring-a-driver-for-hub) for the current guide and minimum Hub versions. The [original compatibility work order](docs/workorders/external-drivers-driverhub-compatibility.md) records the proposal.
+**Upstream convention (items 11 and 14).** `drivers/rust-example/v0.3.0` was the first upstream driver release using the convention. See [Authoring a driver for Hub](#authoring-a-driver-for-hub) for the current guide and minimum Hub versions.
 
 Preserve the interview numbers when revising a decision; add subsequent decisions with the next available number.
 

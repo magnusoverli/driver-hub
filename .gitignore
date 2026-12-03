@@ -5,3 +5,9 @@ node_modules/
 
 # Nomad token for testing against a real cluster; never commit it
 .nomad-token
+
+# Project working documents are kept outside the repository.
+/docs/workorders/
+/workorders/
+/research_notes/
+/reports/
