@@ -265,7 +265,7 @@
 		capabilities.data?.videoIPathConfigured === true || Boolean(current?.url)
 	);
 	const readRows = freshObservations(() => deployments.data ?? []);
-	const rows = $derived(readRows());
+	const rows = $derived(readRows().filter((row) => row.requested !== 'stopped'));
 	// Whether Hub reads device status: every device says so, so viewers can see it too.
 	const readerConfigured = $derived(
 		current ? current.inventoryReaderUsername !== null : status.data?.readerConfigured

@@ -75,6 +75,10 @@ test('Inventory membership follows configuration across discovery, connection, s
   await check('driver-reports-connected', 'unknown');
   state.authorized = true;
   job.TaskGroups[0].Count = 0;
+  const requests = state.calls.length;
+  const skipped = await deployments.observe(job, allocations, { overview: true });
+  assert.deepEqual(skipped.approvalEvidence, { reason: 'stopped' });
+  assert.equal(state.calls.length, requests);
   await check('unknown', 'verified');
   state.rows = [];
   await check('unknown', 'not-added');
@@ -112,6 +116,14 @@ test('Devices in a previous Nomad namespace report Inventory membership by exact
     assert.equal(row.approvalEvidence.endpoint, 'https://inventory.test');
     assert.equal(row.approvalEvidence.device?.id, approval === 'verified' ? records[1]._id : undefined);
   }
+  device.running = false;
+  job.TaskGroups[0].Count = 0;
+  state.time += 10_000;
+  const requests = state.calls.length;
+  const [stopped] = await deployments.overview();
+  assert.equal(stopped.requested, 'stopped');
+  assert.deepEqual(stopped.approvalEvidence, { reason: 'stopped' });
+  assert.equal(state.calls.length, requests);
 });
 
 test('Inspect sync severity, reachability and addition are independent observations', async () => {

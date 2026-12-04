@@ -275,7 +275,9 @@
 				rows={running}
 				updates={new Map()}
 				showInventory={running.some(
-					(device) => device.approvalEvidence?.reason !== 'reader_not_configured'
+					(device) =>
+						device.requested !== 'stopped' &&
+						device.approvalEvidence?.reason !== 'reader_not_configured'
 				)}
 			/>
 		{:else}

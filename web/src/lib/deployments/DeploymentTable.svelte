@@ -180,16 +180,20 @@
 					<StateIndicator {...deviceContact(row)} title={row.deviceConnection?.detail} />
 				</td>
 				<td data-column="control">
-					<StateIndicator
-						tone={checkTone[check]}
-						label={checkStateLabel(check)}
-						title={evidenceText(row.communicationEvidence)}
-					/>
+					{#if row.requested === 'stopped'}—{:else}<StateIndicator
+							tone={checkTone[check]}
+							label={checkStateLabel(check)}
+							title={evidenceText(row.communicationEvidence)}
+						/>{/if}
 				</td>
 				{#if showInventory}
-					<td data-column="inventory">{integrationStage(row)}</td>
+					<td data-column="inventory">
+						{row.requested === 'stopped' ? '—' : integrationStage(row)}
+					</td>
 					<td data-column="vip-connectivity">
-						<StateIndicator {...videoIPathConnectivity(row)} />
+						{#if row.requested === 'stopped'}—{:else}<StateIndicator
+								{...videoIPathConnectivity(row)}
+							/>{/if}
 					</td>
 				{/if}
 				{#if !compact}

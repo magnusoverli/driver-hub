@@ -321,9 +321,13 @@ export class Deployments {
     return freshObservation(await this.withIntegration(await this.savedRuntime(record, detail)));
   }
 
-  async withIntegration({ view, profile }) {
-    const approval = await this.inventory?.observe(profile, view.nodeId) ??
-      approvalResult('unknown', `runtime_${view.runtimeState}`);
+  inventoryEvidence(profile, nodeId, requested, overview, unavailable) {
+    if (overview && requested === 'stopped') return approvalResult('unknown', 'stopped');
+    return this.inventory?.observe(profile, nodeId) ?? approvalResult('unknown', unavailable);
+  }
+
+  async withIntegration({ view, profile }, { overview = false } = {}) {
+    const approval = await this.inventoryEvidence(profile, view.nodeId, view.requested, overview, `runtime_${view.runtimeState}`);
     return { ...view, ...approval };
   }
 
@@ -414,12 +418,13 @@ export class Deployments {
   }
 
   // Requested state and verifiable evidence, shared by the list overview and the detail view.
-  async observe(job, allocations) {
+  async observe(job, allocations, { overview = false } = {}) {
     const { spec } = metadata(job);
+    const requested = running(job) ? 'running' : 'stopped';
     const [evidence, approval] = await Promise.all([checkEvidence(this.nomad, job, allocations),
-      this.inventory?.observe(spec.videoIPath, spec.nodeId) ?? approvalResult('unknown', 'reader_not_configured')]);
+      this.inventoryEvidence(spec.videoIPath, spec.nodeId, requested, overview, 'reader_not_configured')]);
     return {
-      requested: running(job) ? 'running' : 'stopped',
+      requested,
       requiresOriginalStopped: job.Meta.migrated === 'true',
       ...evidence, ...approval
     };
@@ -433,7 +438,7 @@ export class Deployments {
       const records = [...this.journal.records.values()].filter(r => r.device);
       const runtimes = await observationDeadline.run(AbortSignal.timeout(3000), () =>
         mapLimited(records, 8, record => this.forRecord(record).savedRuntime(record, false)));
-      const rows = await mapLimited(runtimes, 8, runtime => this.withIntegration(runtime));
+      const rows = await mapLimited(runtimes, 8, runtime => this.withIntegration(runtime, { overview: true }));
       return rows.map(freshObservation);
     }
     const jobs = (await this.nomad.list()).filter(managed);
@@ -452,7 +457,7 @@ export class Deployments {
         if (!job || !managed(job) || job.ID !== stub.ID) return unavailable('job_unavailable');
         const { spec: current } = this.validate(job);
         const allocations = await this.nomad.allocations(job.ID);
-        const observation = await this.observe(job, allocations);
+        const observation = await this.observe(job, allocations, { overview: true });
         return { ...row, driverId: current.driverId, version: current.version, status: job.Status, revision: job.JobModifyIndex, ...observation,
           ...await this.summaryPlacement(job, allocations, observation.communicationEvidence.allocationId),
           runtimeState: 'present', runtimeObservedAt: new Date().toISOString() };

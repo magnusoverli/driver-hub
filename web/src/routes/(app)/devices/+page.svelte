@@ -95,7 +95,10 @@
 	);
 	// Without an Inventory reader every device would only say "Unknown" here.
 	const inventoryRead = $derived(
-		rows.some((row) => row.approvalEvidence?.reason !== 'reader_not_configured')
+		rows.some(
+			(row) =>
+				row.requested !== 'stopped' && row.approvalEvidence?.reason !== 'reader_not_configured'
+		)
 	);
 
 	// Selection survives filtering and polling; rows that disappear drop out of it.

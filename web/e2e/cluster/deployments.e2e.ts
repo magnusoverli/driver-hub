@@ -167,6 +167,10 @@ test('VideoIPath placement stays separate from connectivity and the combined che
 	await expect(meter.locator('[data-column="inventory"]')).toHaveText('In topology');
 	await expect(meter.locator('[data-column="vip-connectivity"]')).toHaveText('Unreachable');
 	await expect(meter.locator('[data-column="control"]')).toHaveText('Passing');
+	const stopped = page.getByRole('row', { name: /Unnamed device/ });
+	for (const column of ['inventory', 'vip-connectivity', 'control']) {
+		await expect(stopped.locator(`[data-column="${column}"]`)).toHaveText('—');
+	}
 	const table = page.getByRole('table', { name: 'Devices' });
 	expect(
 		await table.evaluate((element) => {

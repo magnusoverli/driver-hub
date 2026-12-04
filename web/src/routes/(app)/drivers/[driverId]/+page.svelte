@@ -350,7 +350,9 @@
 				rows={devices}
 				updates={new Map()}
 				showInventory={devices.some(
-					(device) => device.approvalEvidence?.reason !== 'reader_not_configured'
+					(device) =>
+						device.requested !== 'stopped' &&
+						device.approvalEvidence?.reason !== 'reader_not_configured'
 				)}
 			/>
 		{:else}

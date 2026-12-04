@@ -150,7 +150,8 @@
 			{m.dashboard_integration_summary({
 				added: added.length,
 				missing: rows.filter((row) => row.approval === 'not-added').length,
-				unknown: rows.filter((row) => row.approval === 'unknown').length
+				unknown: rows.filter((row) => row.requested !== 'stopped' && row.approval === 'unknown')
+					.length
 			})}
 		</p>
 		{#if added.length}
