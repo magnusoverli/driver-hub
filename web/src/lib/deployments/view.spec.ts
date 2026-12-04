@@ -326,9 +326,34 @@ describe('versions', () => {
 		]);
 	});
 
-	it('does not recommend switching from local builds to published versions', () => {
+	it('does not infer a software version from a local build ID', () => {
 		const build = { ...running, version: '0.0.0-local.1' };
 		expect(updateTargets(build, [retained('meter', '2.0.0')])[0].newer).toBe(false);
+	});
+
+	it('compares published suggestions to the build software version and deploys the exact build', () => {
+		const build = {
+			...retained('meter', '0.0.0-local.904ede14', 'customer'),
+			softwareVersion: '0.7.0'
+		};
+		const device = { ...running, version: '0.6.1' };
+		const upstream = { ...device, availableVersion: '0.6.2' };
+		expect(updateHints([device], [upstream], [build]).get(device.nodeId)).toMatchObject({
+			version: build.version,
+			retained: true
+		});
+		expect(
+			updateHints([device], [{ ...upstream, availableVersion: '0.8.0' }], [build]).get(
+				device.nodeId
+			)
+		).toEqual({
+			version: '0.8.0',
+			retained: false
+		});
+		expect(
+			updateTargets({ ...device, version: build.version }, [build, retained('meter', '0.8.0')])[0]
+				.newer
+		).toBe(true);
 	});
 
 	it('recommends a newer local software version by exact build identity', () => {

@@ -199,6 +199,7 @@
 			<tbody>
 				{#each rows as driver (driver.driverId)}
 					{@const latest = driver.latest}
+					{@const upstream = driver.latestUpstream}
 					{@const ready = driver.newestDownloaded}
 					<tr data-row-link>
 						<td>
@@ -209,6 +210,11 @@
 						</td>
 						<td>
 							<span class="mono">{versionLabel(latest, driver.versions)}</span>
+							{#if upstream === latest}
+								<Badge>{m.catalog_latest_upstream()}</Badge>
+							{:else if upstream}
+								<small>{upstream.version} <Badge>{m.catalog_latest_upstream()}</Badge></small>
+							{/if}
 							{#if driver.versions.length > 1}
 								<small>{m.catalog_version_count({ count: driver.versions.length })}</small>
 							{/if}
@@ -222,7 +228,7 @@
 								{:else}
 									<Badge>{m.catalog_published_only()}</Badge>
 								{/if}
-								{#if driver.custom}<Badge>{m.catalog_custom()}</Badge>{/if}
+								{#if latest.custom}<Badge>{m.catalog_custom()}</Badge>{/if}
 							</span>
 							{#if ready && ready !== latest}
 								<small>
@@ -253,7 +259,7 @@
 						</td>
 						<td class="above">
 							<span class="row-actions">
-								{#if session.isAdmin && ((latest.state === 'available' && latest.published) || (ready?.retained && clusterReady))}
+								{#if session.isAdmin && (upstream?.state === 'available' || (ready?.retained && clusterReady))}
 									<DropdownMenu.Root>
 										<DropdownMenu.Trigger>
 											{#snippet child({ props })}
@@ -267,18 +273,18 @@
 										</DropdownMenu.Trigger>
 										<DropdownMenu.Portal>
 											<DropdownMenu.Content class="menu-content" align="end" sideOffset={4}>
-												{#if latest.state === 'available' && latest.published && caps.data}
+												{#if upstream?.state === 'available' && caps.data}
 													<DropdownMenu.Item
 														class="menu-item"
 														disabled={acquisitions.submitting}
 														onSelect={() =>
 															acquisitions.start({
 																driverId: driver.driverId,
-																version: latest.version
+																version: upstream.version
 															})}
 													>
 														<Download size={15} aria-hidden="true" />
-														{m.catalog_download_version({ version: latest.version })}
+														{m.catalog_download_version({ version: upstream.version })}
 													</DropdownMenu.Item>
 												{/if}
 												{#if ready?.retained && clusterReady}

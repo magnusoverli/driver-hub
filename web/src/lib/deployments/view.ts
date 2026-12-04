@@ -436,6 +436,7 @@ export function compareVersions(a: string, b: string): number {
 
 export interface UpdateTarget {
 	version: string;
+	softwareVersion?: string;
 	label: string;
 	/** "maintainer" for published releases, "customer" for site builds. */
 	origin: string;
@@ -443,20 +444,19 @@ export interface UpdateTarget {
 	older: boolean;
 }
 
-// Switching between a local build and a published release is a manual choice.
 export function releaseDifference(a: ReleaseVersion, b: ReleaseVersion) {
-	if (isBuild(a.version) !== isBuild(b.version)) return undefined;
 	const left = precedenceVersion(a),
 		right = precedenceVersion(b);
 	return left && right ? compareVersions(left, right) : undefined;
 }
 
 export function newestFirst(a: ReleaseVersion, b: ReleaseVersion) {
-	if (isBuild(a.version) !== isBuild(b.version)) return isBuild(a.version) ? 1 : -1;
 	const left = precedenceVersion(a),
 		right = precedenceVersion(b);
 	if (!left || !right) return Number(Boolean(right)) - Number(Boolean(left));
-	return compareVersions(right, left);
+	// At equal precedence keep the published identity first, without suggesting
+	// that switching between two builds of the same version is an upgrade.
+	return compareVersions(right, left) || Number(isBuild(a.version)) - Number(isBuild(b.version));
 }
 
 /** All other retained identities remain selectable, even without comparable metadata. */
@@ -473,6 +473,7 @@ export function updateTargets(
 			const difference = releaseDifference(release, current) ?? 0;
 			return {
 				version: release.version,
+				softwareVersion: release.softwareVersion,
 				label: releaseVersionLabel(release, releases),
 				origin: release.origin,
 				newer: difference > 0,
@@ -536,6 +537,12 @@ export function labelProblem(value: string): string | null {
 /** The newest version a device could move to: retained here, or only published upstream. */
 export type UpdateHint = { version: string; label?: string; retained: boolean };
 
+export function preferredUpdate(ready: UpdateTarget | undefined, upstream?: string) {
+	if (upstream && (!ready || (releaseDifference({ version: upstream }, ready) ?? 0) > 0))
+		return upstream;
+	return ready?.version;
+}
+
 /**
  * Per device, the newest version worth mentioning in the list. A retained newer version can be
  * deployed right away; a newer upstream version has to be downloaded first.
@@ -550,7 +557,7 @@ export function updateHints(
 	for (const row of rows) {
 		const ready = updateTargets(row, retained).find((target) => target.newer);
 		const upstream = published.get(row.nodeId);
-		if (upstream && (!ready || compareVersions(upstream, ready.version) > 0)) {
+		if (upstream && preferredUpdate(ready, upstream) === upstream) {
 			hints.set(row.nodeId, {
 				version: upstream,
 				retained: retained.some(

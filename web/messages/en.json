@@ -896,6 +896,7 @@
 	"catalog_filter_available": "Not downloaded",
 	"catalog_drivers": "Drivers",
 	"catalog_latest": "Latest version",
+	"catalog_latest_upstream": "Latest upstream",
 	"catalog_devices": "Devices",
 	"catalog_version_count": "{count} versions",
 	"catalog_custom": "Custom",

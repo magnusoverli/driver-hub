@@ -149,6 +149,7 @@
 	</Card>
 {:else}
 	{@const latest = driver.latest}
+	{@const upstream = driver.latestUpstream}
 	{@const ready = driver.newestDownloaded}
 	<PageHeader title={driver.name}>
 		{#snippet meta()}
@@ -174,14 +175,14 @@
 						) === true}
 					/>
 				{/key}
-				{#if latest.state === 'available' && latest.published}
+				{#if upstream?.state === 'available'}
 					<Button
 						variant={ready ? 'secondary' : 'primary'}
 						icon={Download}
 						busy={acquisitions.submitting}
-						onclick={() => download(latest)}
+						onclick={() => download(upstream)}
 					>
-						{m.driver_download_version({ version: latest.version })}
+						{m.driver_download_version({ version: upstream.version })}
 					</Button>
 				{/if}
 				{#if ready?.retained && clusterReady}
@@ -281,7 +282,10 @@
 								{versionLabel(version, driver.versions)}
 							</a>
 						</td>
-						<td>{channel(version)}</td>
+						<td>
+							{channel(version)}
+							{#if version === upstream}<Badge>{m.catalog_latest_upstream()}</Badge>{/if}
+						</td>
 						<td>
 							{#if version.state === 'downloaded'}
 								<Badge tone="ok">{m.catalog_downloaded()}</Badge>

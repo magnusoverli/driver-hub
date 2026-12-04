@@ -283,7 +283,7 @@ async function route(request, catalog, store, services, access, coordinator) {
   if (pathname === '/api/v1/updates') {
     expect(request.method === 'GET', 'Expected GET', 405);
     expect(deployments, 'Deployments are not configured', 503);
-    return { updates: await catalog.updates(await deployments.list()) };
+    return { updates: await catalog.updates(await deployments.list(), store) };
   }
   if (pathname === '/api/v1/deployments/directory') {
     expect(request.method === 'GET', 'Expected GET', 405);

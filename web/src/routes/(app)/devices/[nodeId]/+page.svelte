@@ -50,7 +50,7 @@
 	import { detailStatusInput } from '#lib/deployments/status-path.js';
 	import { freshObservations } from '#lib/deployments/observations.svelte.js';
 	import {
-		compareVersions,
+		preferredUpdate,
 		condition,
 		deviceIssues,
 		evidenceTab,
@@ -229,11 +229,7 @@
 	 * The version the header offers to update to: a newer published one that still has to be
 	 * downloaded (the dialog downloads it), or else the newest downloaded one.
 	 */
-	const offered = $derived(
-		published && (!newer || compareVersions(published, newer.version) > 0)
-			? published
-			: newer?.version
-	);
+	const offered = $derived(preferredUpdate(newer, published));
 	// Links such as the device list's "Update to…" open the update dialog right away.
 	let requestedAction = new URL(location.href).searchParams.get('action');
 	$effect(() => {

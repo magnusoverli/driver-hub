@@ -72,14 +72,22 @@ export class Catalog {
     return { detail: { record, configuration }, manifestBytes, configBytes, archive };
   }
 
-  async updates(deployments) {
+  async updates(deployments, store) {
     const latest = new Map();
     for (const { driverId, version } of await this.list(false)) {
       if (!latest.has(driverId) || newerStable(version, latest.get(driverId))) latest.set(driverId, version);
     }
+    const installedBuilds = new Map();
+    if (store && deployments.some(d => latest.has(d.driverId) && d.version.startsWith('0.0.0-local.'))) {
+      for (const release of await store.list()) {
+        if (release.origin === 'customer' && parseTag(`drivers/${release.driverId}/v${release.softwareVersion}`))
+          installedBuilds.set(`${release.driverId}/${release.version}`, release.softwareVersion);
+      }
+    }
     return deployments.flatMap(({ nodeId, driverId, version }) => {
       const candidate = latest.get(driverId);
-      if (!candidate || version.startsWith('0.0.0-local.') || !newerStable(candidate, version)) return [];
+      const installed = version.startsWith('0.0.0-local.') ? installedBuilds.get(`${driverId}/${version}`) : version;
+      if (!candidate || !installed || !newerStable(candidate, installed)) return [];
       return [{ nodeId, driverId, version, availableVersion: candidate }];
     });
   }

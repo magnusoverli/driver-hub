@@ -50,7 +50,7 @@ describe('catalogDrivers', () => {
 	});
 	const byId = new Map(drivers.map((driver) => [driver.driverId, driver]));
 
-	it('counts devices behind the latest stable version, never site builds', () => {
+	it('counts devices behind the newest comparable version', () => {
 		expect(byId.get('exampleco-meter')?.behind).toBe(2);
 		expect(byId.get('site-probe')?.behind).toBe(0);
 		expect(byId.get('rust-example')?.behind).toBe(0);
@@ -69,12 +69,31 @@ describe('catalogDrivers', () => {
 		]);
 	});
 
-	it('offers the newest stable version first and knows which one is downloaded', () => {
+	it('offers the newest visible version first and knows which one is downloaded', () => {
 		const meter = byId.get('exampleco-meter');
-		expect(meter?.latest.version).toBe('1.5.0');
+		expect(meter?.latest.version).toBe('1.6.0-rc.1');
 		expect(meter?.latest.state).toBe('available');
 		expect(meter?.newestDownloaded?.version).toBe('1.4.0');
 		expect(meter?.versions.find((v) => v.version === '1.4.0')?.published).toBe(true);
+	});
+
+	it('puts a newer local build first and labels only the repository release as latest upstream', () => {
+		const official = retained('rust-example', '0.6.2', 'Rust example');
+		const build = {
+			...retained('rust-example', '0.0.0-local.904ede14', 'Rust example', 'customer'),
+			softwareVersion: '0.7.0'
+		};
+		const [driver] = catalogDrivers({
+			published: [{ ...official, prerelease: false }],
+			retained: [official, build],
+			devices: [official]
+		});
+		expect(driver.versions.map((v) => v.version)).toEqual([build.version, official.version]);
+		expect(driver.latest).toBe(driver.newestDownloaded);
+		expect(driver.latest.retained).toBe(build);
+		expect(driver.latestUpstream?.retained).toBe(official);
+		expect(driver.behind).toBe(1);
+		expect(catalogDrivers({ published: [], retained: [build] })[0].latestUpstream).toBeUndefined();
 	});
 
 	it('marks running downloads, custom drivers and device counts', () => {

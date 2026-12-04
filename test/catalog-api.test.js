@@ -163,7 +163,7 @@ test('release discovery continues past a page of unrelated tags', async () => {
   assert.deepEqual(pages, ['1', '2']);
 });
 
-test('update discovery uses per-driver SemVer and leaves customer builds alone', async () => {
+test('update discovery compares upstream with the installed software version and preserves build IDs', async () => {
   const { catalog, routes, release } = fixture();
   routes.set('/releases?per_page=50&page=1', [
     ...['1.2.2', '1.10.0', '2.0.0-rc.1'].map(v => ({ ...release, tag_name: `drivers/meter/v${v}` })),
@@ -175,6 +175,11 @@ test('update discovery uses per-driver SemVer and leaves customer builds alone',
     { nodeId: 'c', driverId: 'meter', version: '0.0.0-local.custom' }
   ];
   assert.deepEqual(await catalog.updates(deployed), [{ ...deployed[0], availableVersion: '1.10.0' }]);
+  const build = { driverId: 'meter', version: deployed[2].version, origin: 'customer' };
+  for (const [softwareVersion, suggest] of [['1.3.0', true], ['1.10.0', false], ['1.11.0', false], ['nightly', false]]) {
+    const updates = await catalog.updates([deployed[2]], { list: async () => [{ ...build, softwareVersion }] });
+    assert.deepEqual(updates, suggest ? [{ ...deployed[2], availableVersion: '1.10.0' }] : []);
+  }
 });
 
 test('checksummed but unsupported settings rules are rejected before preflight', async () => {

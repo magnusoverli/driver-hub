@@ -1,5 +1,5 @@
 import { newestFirst, releaseDifference } from '#lib/deployments/view.js';
-import { isBuild, releaseVersionLabel } from './versions';
+import { releaseVersionLabel } from './versions';
 import type { Identity, RetainedRelease } from './queries';
 
 /** A release as the catalog lists it upstream, named when the manager has read its manifest. */
@@ -28,15 +28,16 @@ export interface Driver {
 	name: string;
 	/** Newest first. */
 	versions: DriverVersion[];
-	/** The version to offer first: the newest stable one, or the newest of any kind. */
+	/** Newest visible software version, regardless of origin. */
 	latest: DriverVersion;
+	latestUpstream?: DriverVersion;
 	/** The newest version on this Hub, which a device can be set up with right away. */
 	newestDownloaded?: DriverVersion;
 	/** Only imported or built on this site. */
 	custom: boolean;
 	/** Devices that run any version of this driver. */
 	devices: number;
-	/** Devices known to run an older version in the same release channel. */
+	/** Devices known to run an older software version. */
 	behind: number;
 }
 
@@ -105,14 +106,15 @@ export function catalogDrivers({
 		const versions = [...map.values()].sort((a, b) =>
 			newestFirst(a.retained ?? a, b.retained ?? b)
 		);
-		const stable = versions.find((version) => !version.prerelease && !isBuild(version.version));
 		const newestDownloaded = versions.find((version) => version.state === 'downloaded');
-		const latest = stable ?? versions[0];
+		const latest = versions[0];
+		const latestUpstream = versions.find((version) => version.published && !version.custom);
 		drivers.push({
 			driverId,
 			name: newestDownloaded?.retained?.displayName ?? publishedNames.get(driverId) ?? driverId,
 			versions,
 			latest,
+			latestUpstream,
 			newestDownloaded,
 			custom: versions.every((version) => version.custom),
 			devices: devices.filter((device) => device.driverId === driverId).length,
