@@ -129,9 +129,9 @@ const schemas = {
     deviceHealth: object({ port: integer, path: str }),
     inputs: array(object(fieldProperties, ['name', 'type', 'required']))
   }, ['schemaVersion', 'inputs']),
-  DeployForm: object({ inheritsSite: bool, fields: array(object({
+  DeployForm: object({ inheritsSite: bool, standby: values(...standbyProtocols), fields: array(object({
     ...fieldProperties, source: values('operator', 'site', 'identity'), secretRefPattern: str
-  }, ['name', 'type', 'required', 'source'])), validation: ref('Validation') }),
+  }, ['name', 'type', 'required', 'source'])), validation: ref('Validation') }, ['inheritsSite', 'fields', 'validation']),
   Release: object({
     record: object({
       ...identity, schemaVersion: { const: 1 }, displayName: str, softwareVersion: str, origin: values('customer', 'maintainer'),

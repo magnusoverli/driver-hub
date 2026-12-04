@@ -1,8 +1,7 @@
 import { isIPv6 } from 'node:net';
 import { requireRelease } from './release.js';
 
-// The input properties of driver-config.json v1, as the VideoIPath External Drivers repository's
-// schema defines them (Drivers/schemas/driver-config-v1.schema.json).
+// Input properties common to all supported driver-config.json versions.
 const fieldProperties = new Set([
   'name', 'type', 'required', 'description', 'secret', 'env', 'file', 'default', 'minimum', 'maximum',
   'minLength', 'maxLength'
@@ -68,7 +67,8 @@ function valueErrors(field, value) {
 }
 
 const v2Keys = new Set(['schemaVersion', 'inputs', 'controlHealth', 'deviceHealth', 'nodeIdInput', 'videoIPathInputs']);
-export const standbyProtocols = ['nomad-lock-v1', 'nomad-cas-v2'];
+// New drivers use CAS. Lock v1 must remain distinct for old jobs and protocol transitions.
+export const standbyProtocols = ['nomad-cas-v2', 'nomad-lock-v1'];
 const urlKeys = ['schemes', 'path', 'allowCredentials', 'allowQuery', 'allowFragment'];
 const schemePattern = /^[a-z][a-z0-9+.-]*$/;
 // An absolute path without dot segments (also not as %2E), percent-escapes in uppercase hex.
@@ -81,11 +81,15 @@ export function checkDeclaration(declaration) {
   requireRelease(!v2 || Object.keys(declaration).every(key => v2Keys.has(key) ||
     (declaration.schemaVersion === 3 && key === 'standby')), 'Unsupported declaration property');
   if (declaration.standby !== undefined) {
+    requireRelease(declaration.schemaVersion === 3, 'Standby requires driver-config.json schemaVersion 3');
+    const protocol = declaration.standby;
+    requireRelease(standbyProtocols.includes(protocol),
+      `Unsupported standby protocol${typeof protocol === 'string' && /^[a-z0-9-]{1,64}$/.test(protocol) ? `: ${protocol}` : ''}. This Hub supports ${standbyProtocols.join(' and ')}.`);
+    requireRelease(declaration.controlHealth, 'Standby requires a controlHealth endpoint for the active driver');
     const replicas = declaration.inputs.find(f => f?.name === 'replicas');
-    requireRelease(declaration.schemaVersion === 3 && standbyProtocols.includes(declaration.standby) &&
-      declaration.controlHealth && replicas?.env === 'DRIVER_REPLICAS' && replicas.type === 'integer' &&
+    requireRelease(replicas?.env === 'DRIVER_REPLICAS' && replicas.type === 'integer' &&
       replicas.required === false && replicas.default === 1 && replicas.minimum === 1 && replicas.maximum === 3,
-    'Invalid standby capability or replicas input');
+    'Standby requires an optional integer replicas input bound to DRIVER_REPLICAS with default 1, minimum 1 and maximum 3');
   }
   for (const [key, label] of [['controlHealth', 'control'], ['deviceHealth', 'device']]) {
     const h = declaration[key];
