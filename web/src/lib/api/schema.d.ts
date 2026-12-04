@@ -1309,6 +1309,7 @@ export interface components {
                 reason: string;
                 /** Format: date-time */
                 observedAt?: string;
+                endpoint?: string;
                 device?: {
                     id: string;
                     label?: string;
@@ -1424,6 +1425,7 @@ export interface components {
                 reason: string;
                 /** Format: date-time */
                 observedAt?: string;
+                endpoint?: string;
                 device?: {
                     id: string;
                     label?: string;

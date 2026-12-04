@@ -80,6 +80,40 @@ test('Inventory membership follows configuration across discovery, connection, s
   await check('unknown', 'not-added');
 });
 
+test('Devices in a previous Nomad namespace report Inventory membership by exact node UUID', async () => {
+  const { state, service, site } = lab();
+  const binding = { address: 'https://nomad.example', namespace: 'default' };
+  const spec = { nodeId, driverId: 'meter', version: '1.0.0', videoIPath: profile };
+  const device = { spec, previous: null, running: true, image: 'meter:test' };
+  const record = { ...new Deployments({ nomad: binding }).identity(nodeId), device, binding, runtimeRevision: 1 };
+  const job = { ID: `driverhub-${nodeId}`, Namespace: binding.namespace, Version: 1, JobModifyIndex: 1,
+    Meta: { managed_by: 'driver-hub', hub_owner: 'lab', spec: JSON.stringify(spec) },
+    TaskGroups: [{ Name: 'device', Count: 1, Tasks: [{ Name: 'driver', Driver: 'docker', Config: { image: device.image }, Services: [{}] }] }] };
+  site.journal = { owner: 'lab', records: new Map([[nodeId, record]]) };
+  site.state.nomad = { ...binding, namespace: 'driverhub' };
+  site.state.deployment = {};
+  site.client = settings => ({ ...settings, get: async () => {
+    assert.deepEqual(settings, binding);
+    return job;
+  }, allocations: async () => [{ ID: 'active', ClientStatus: 'running', DesiredStatus: 'run', JobVersion: 1 }],
+  checks: async () => ({ control: { Task: 'driver', Check: 'driver-communication', Status: 'success', Timestamp: Math.floor(Date.now() / 1000) } }) });
+  const deployments = Deployments.forSite(site, { inventory: service });
+  for (const [rows, approval, reason] of [
+    [[records[0]], 'not-added', 'no_inventory_match'],
+    [records, 'verified', 'inventory_match']
+  ]) {
+    state.rows = rows;
+    state.time += 10_000;
+    const [row] = await deployments.overview();
+    assert.equal(row.namespace, 'default');
+    assert.equal(row.communication, 'driver-reports-connected');
+    assert.equal(row.approval, approval);
+    assert.equal(row.approvalEvidence.reason, reason);
+    assert.equal(row.approvalEvidence.endpoint, 'https://inventory.test');
+    assert.equal(row.approvalEvidence.device?.id, approval === 'verified' ? records[1]._id : undefined);
+  }
+});
+
 test('Inspect sync severity, reachability and addition are independent observations', async () => {
   const { state, observe } = lab();
   state.rows = records;

@@ -132,7 +132,7 @@ function freshObservation(row) {
   const now = Date.now();
   const expired = at => at && now - Date.parse(at) >= 30_000;
   if (expired(row.approvalEvidence.observedAt))
-    Object.assign(row, approvalResult('unknown', 'stale_observation', row.approvalEvidence.observedAt));
+    Object.assign(row, approvalResult('unknown', 'stale_observation', row.approvalEvidence.observedAt, row.approvalEvidence.endpoint));
   if (expired(row.deviceConnection?.observedAt)) row.deviceConnection = { state: 'unknown' };
   if (expired(row.communicationEvidence.observedAt)) {
     delete row.readyStandbys;

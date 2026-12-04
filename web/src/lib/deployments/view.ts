@@ -141,7 +141,6 @@ export function videoIPathConnectivity(row: IntegrationInput): {
 	label: string;
 	tone: IndicatorTone;
 } {
-	if (row.approval === 'not-added') return { label: m.inventory_missing(), tone: 'muted' };
 	const reachable =
 		row.approval === 'verified' ? row.approvalEvidence.device?.reachable : undefined;
 	if (reachable === true) return { label: m.integration_reachable(), tone: 'ok' };

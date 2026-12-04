@@ -65,6 +65,7 @@ export function freshStatus<T extends Observations>(
 			approval: 'unknown',
 			approvalEvidence: {
 				observedAt: input.approvalEvidence?.observedAt,
+				endpoint: input.approvalEvidence?.endpoint,
 				reason: 'stale_observation'
 			}
 		};

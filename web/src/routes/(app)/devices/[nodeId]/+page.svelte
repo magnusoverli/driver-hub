@@ -636,14 +636,35 @@
 					</DetailSection>
 					<div id="device-videoipath" tabindex="-1">
 						<DetailSection title={m.vip_device_status()}>
-							{#if vip}
-								<Facts>
+							<div class="node-id">
+								<span class="with-help">
+									{m.device_videoipath_node_id()}
+									<HelpTip
+										label={m.device_videoipath_node_id()}
+										help={m.device_videoipath_help()}
+									/>
+								</span>
+								<span class="with-copy">
+									<code>{deployment.nodeId}</code>
+									<CopyButton value={deployment.nodeId} label={m.facts_copy_node_id()} />
+								</span>
+							</div>
+							<Facts>
+								<dt>{m.integration_title()}</dt>
+								<dd>{integrationStage(deployment)}</dd>
+								<dt>{m.integration_inspect_reachability()}</dt>
+								<dd>{videoIPathConnectivity(deployment).label}</dd>
+								{#if deployment.approvalEvidence.endpoint}
+									<dt>{m.vip_inventory_endpoint()}</dt>
+									<dd>{deployment.approvalEvidence.endpoint}</dd>
+								{/if}
+								{#if deployment.approvalEvidence.observedAt}
+									<dt>{m.vip_status_observed()}</dt>
+									<dd>{formatTimestamp(deployment.approvalEvidence.observedAt)}</dd>
+								{/if}
+								{#if vip}
 									<dt>{m.vip_inventory_id()}</dt>
 									<dd>{vip.id}</dd>
-									<dt>{m.integration_title()}</dt>
-									<dd>{integrationStage(deployment)}</dd>
-									<dt>{m.integration_inspect_reachability()}</dt>
-									<dd>{videoIPathConnectivity(deployment).label}</dd>
 									{#if topologySyncIssue(vip.syncSeverity)}
 										<dt>{m.integration_sync_issue()}</dt>
 										<dd>{topologySyncIssue(vip.syncSeverity)}</dd>
@@ -658,24 +679,19 @@
 									<dd class="vip-detail">{displayStatus(vip.connectivity)}</dd>
 									<dt>{m.vip_device_alarms()}</dt>
 									<dd class="vip-detail">{displayStatus(vip.alarms)}</dd>
-									{#if deployment.approvalEvidence.observedAt}
-										<dt>{m.vip_status_observed()}</dt>
-										<dd>{formatTimestamp(deployment.approvalEvidence.observedAt)}</dd>
-									{/if}
-								</Facts>
-							{:else}
+								{/if}
+							</Facts>
+							{#if deployment.approval === 'unknown'}
 								{@const missing = deployment.approvalEvidence.reason === 'reader_not_configured'}
 								<p class="muted">
 									{missing
 										? m.vip_reader_missing()
-										: deployment.approval === 'unknown'
-											? m.vip_reader_problem({
-													reason: readerReason(deployment.approvalEvidence.reason)
-												})
-											: m.status_not_read()}
+										: m.vip_reader_problem({
+												reason: readerReason(deployment.approvalEvidence.reason)
+											})}
 									{#if missing && admin}
 										<a href={resolve('/(app)/environment/videoipath')}>{m.vip_status_settings()}</a>
-									{:else if deployment.approval === 'unknown'}
+									{:else}
 										<a href={resolve('/(app)/environment/videoipath')}>{m.vip_status_reader()}</a>
 									{/if}
 								</p>
@@ -684,17 +700,6 @@
 					</div>
 				</div>
 				<DetailSection title={m.deployment_device_title()}>
-					<!-- The node ID gets the full width: it is what an operator looks for in VideoIPath. -->
-					<div class="node-id">
-						<span class="with-help">
-							{m.device_videoipath_node_id()}
-							<HelpTip label={m.device_videoipath_node_id()} help={m.device_videoipath_help()} />
-						</span>
-						<span class="with-copy">
-							<code>{deployment.nodeId}</code>
-							<CopyButton value={deployment.nodeId} label={m.facts_copy_node_id()} />
-						</span>
-					</div>
 					<Facts>
 						{#if deployment.binding}
 							<dt>{m.facts_nomad_target()}</dt>

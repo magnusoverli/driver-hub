@@ -37,7 +37,7 @@ const allocation = object({ id: str, host: str, desired: str, status: str, jobVe
   ['id', 'desired', 'status']);
 const observation = {
   communication: values('unknown', 'driver-reports-connected', 'check-failed'), approval: values('verified', 'not-added', 'unknown'),
-  approvalEvidence: object({ reason: str, observedAt: date, device: object({
+  approvalEvidence: object({ reason: str, observedAt: date, endpoint: str, device: object({
     id: str, label: str, stateName: str, state: {}, connectivity: {}, alarms: {},
     syncSeverity: { type: 'integer', minimum: 0, maximum: 3 }, reachable: bool, inTopology: bool
   }, ['id']) }, ['reason']),

@@ -129,8 +129,8 @@ describe('run, check and inventory states', () => {
 		expect(integrationStage(row)).toBe('Unknown');
 		expect(videoIPathConnectivity(row).label).toBe('Unknown');
 		row.approval = 'not-added';
-		expect(integrationStage(row)).toBe('Not added');
-		expect(videoIPathConnectivity(row)).toEqual({ label: 'Not added', tone: 'muted' });
+		expect(integrationStage(row)).toBe('No matching node ID');
+		expect(videoIPathConnectivity(row)).toEqual({ label: 'Unknown', tone: 'neutral' });
 		expect(matchesFilter(row, 'attention')).toBe(false);
 		expect(matchesFilter({ ...row, communication: 'check-failed' }, 'attention')).toBe(true);
 	});

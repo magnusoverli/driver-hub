@@ -25,8 +25,8 @@ function inventoryRows(data) {
   return collection._items;
 }
 
-export function approvalResult(approval, reason, observedAt) {
-  return { approval, approvalEvidence: { reason, ...(observedAt && { observedAt }) } };
+export function approvalResult(approval, reason, observedAt, endpoint) {
+  return { approval, approvalEvidence: { reason, ...(observedAt && { observedAt }), ...(endpoint && { endpoint }) } };
 }
 
 // Only the login POST and the fixed, read-only requests below use this transport.
@@ -71,16 +71,16 @@ export class InventoryReader {
     }
     if (!profile || profile.url !== current.url) return unknown('target_mismatch');
     if (!profile.url.startsWith('wss://')) return unknown('https_required');
-    const { failure, snapshot } = await this.read(current);
+    const { failure, snapshot, endpoint } = await this.read(current);
     if (failure) return unknown(failure);
     const { deviceIds, statuses, sync, placement, reachability, reason, time } = snapshot;
     const observedAt = new Date(time).toISOString();
-    if (reason) return approvalResult('unknown', reason, observedAt);
-    if (this.now() < time || this.now() - time >= expiryMs) return approvalResult('unknown', 'stale_observation', observedAt);
-    if (!deviceIds.has(nodeId)) return approvalResult('not-added', 'no_inventory_match', observedAt);
+    if (reason) return approvalResult('unknown', reason, observedAt, endpoint);
+    if (this.now() < time || this.now() - time >= expiryMs) return approvalResult('unknown', 'stale_observation', observedAt, endpoint);
+    if (!deviceIds.has(nodeId)) return approvalResult('not-added', 'no_inventory_match', observedAt, endpoint);
     const id = deviceIds.get(nodeId);
-    if (id === null) return approvalResult('unknown', 'duplicate_match', observedAt);
-    const result = approvalResult('verified', 'inventory_match', observedAt);
+    if (id === null) return approvalResult('unknown', 'duplicate_match', observedAt, endpoint);
+    const result = approvalResult('verified', 'inventory_match', observedAt, endpoint);
     result.approvalEvidence.device = { id, ...statuses?.get(id), ...sync?.get(id), ...placement?.get(id), ...reachability?.get(id) };
     return result;
   }
@@ -118,7 +118,7 @@ export class InventoryReader {
         await ctx.pending;
       }
       if (ctx !== this.context || ctx.reader !== this.site.state.videoipath?.reader) return { failure: 'site_changed' };
-      return { snapshot: ctx.snapshot };
+      return { snapshot: ctx.snapshot, endpoint: ctx.origin };
     } catch { return { failure: 'trust_unavailable' }; }
   }
 
