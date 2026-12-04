@@ -22,7 +22,6 @@ function lab() {
     }
     assert.equal(options.headers.cookie, 'VipathSession=fixture; XSRF-TOKEN=fixture');
     const wrap = data => ({ json: { header: fixture.header, data } });
-    if (url.pathname.endsWith('/about/version')) return wrap({ status: { system: { about: { version: state.version ?? '2026.4.0' } } } });
     if (url.pathname === '/api/getCurrentUser') {
       assert.equal(options.headers['X-XSRF-TOKEN'], 'fixture');
       return wrap({ user: { name: reader.username, isAdmin: false,
@@ -220,12 +219,13 @@ test('the reader reports its own failure once, the same one every device is give
   const { state, site, service, observe } = lab();
   state.rows = records;
   assert.deepEqual(await service.status(), { state: 'reading', observedAt: new Date(state.time).toISOString() });
+  assert.ok(!state.calls.some(url => url.pathname.endsWith('/about/version')));
   state.time += 10_000;
-  state.version = '2025.1.0';
+  state.projected = [];
   const status = await service.status();
-  assert.deepEqual(status, { state: 'failing', reason: 'unsupported_version', observedAt: new Date(state.time).toISOString() });
+  assert.deepEqual(status, { state: 'failing', reason: 'invalid_response', observedAt: new Date(state.time).toISOString() });
   assert.equal((await observe()).approvalEvidence.reason, status.reason);
-  assert.equal(state.calls.filter(url => url.pathname.endsWith('/about/version')).length, 2);
+  assert.equal(state.calls.filter(url => url.pathname.endsWith('/config/driver/name')).length, 2);
   site.state.videoipath = { ...profile, url: 'ws://inventory.test/x-driver/v1', reader };
   assert.deepEqual(await service.status(), { state: 'failing', reason: 'https_required' });
   site.state.videoipath = { ...profile };
@@ -235,11 +235,11 @@ test('the reader reports its own failure once, the same one every device is give
 test('a fresh status reads VideoIPath again instead of returning the last few seconds\' reading', async () => {
   const { state, service } = lab();
   state.rows = records;
-  const versions = () => state.calls.filter(url => url.pathname.endsWith('/about/version')).length;
+  const profileReads = () => state.calls.filter(url => url.pathname === '/api/getCurrentUser').length;
   await service.status();
   await service.status();
-  assert.equal(versions(), 1);
-  state.version = '2025.1.0';
-  assert.equal((await service.status({ fresh: true })).reason, 'unsupported_version');
-  assert.equal(versions(), 2);
+  assert.equal(profileReads(), 1);
+  state.authorized = false;
+  assert.equal((await service.status({ fresh: true })).reason, 'insufficient_visibility');
+  assert.equal(profileReads(), 2);
 });

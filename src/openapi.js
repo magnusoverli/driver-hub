@@ -47,6 +47,7 @@ const deviceState = {
   replicaCount: { type: 'integer', minimum: 0, maximum: 3, description: 'Requested allocation count for a coordinated driver.' },
   lostAllocations: { type: 'integer', minimum: 0, description: 'Retired allocations reported lost; their exit was not confirmed.' },
   readyStandbys: { type: 'integer', minimum: 0, maximum: 2, description: 'Fresh standby-ready checks for this device alongside one communicating owner.' },
+  standbyAllocationIds: { ...array(str), description: 'Allocations confirmed passive by the same checks as readyStandbys.' },
   deviceConnection: object({ state: values('connected', 'disconnected', 'unknown'), observedAt: date,
     lastExchangeAt: date, detail: str }, ['state']),
   runtimeState: values('present', 'missing', 'unknown', 'conflict', 'other_target', 'access_denied'),

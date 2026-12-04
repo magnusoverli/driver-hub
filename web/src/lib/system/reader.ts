@@ -4,7 +4,6 @@ const reasons: Record<string, () => string> = {
 	authentication_failed: m.reader_reason_authentication_failed,
 	insufficient_visibility: m.reader_reason_insufficient_visibility,
 	timeout: m.reader_reason_timeout,
-	unsupported_version: m.reader_reason_unsupported_version,
 	inventory_unavailable: m.reader_unavailable,
 	trust_unavailable: m.reader_reason_trust_unavailable,
 	invalid_response: m.reader_reason_invalid_response,

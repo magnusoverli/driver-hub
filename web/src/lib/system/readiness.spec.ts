@@ -118,12 +118,12 @@ describe('site readiness', () => {
 		expect(reading.detail).toBe('Driver endpoint answered. Status reader is reading VideoIPath.');
 		const failing = siteReadiness(
 			input({
-				videoipath: { ...answered, reader: { state: 'failing', reason: 'unsupported_version' } }
+				videoipath: { ...answered, reader: { state: 'failing', reason: 'invalid_response' } }
 			})
 		)[1];
 		expect(failing.state).toBe('attention');
 		expect(failing.detail).toBe(
-			'Driver endpoint answered. Status reader: Hub does not support this VideoIPath version.'
+			'Driver endpoint answered. Status reader: VideoIPath sent an answer Hub cannot use.'
 		);
 	});
 

@@ -22,6 +22,7 @@
 	import { isApiError } from '#lib/api/errors.js';
 	import { retainedQuery } from '#lib/catalog/queries.js';
 	import AllocationsTable from '#lib/deployments/AllocationsTable.svelte';
+	import ReplicaPlacement from '#lib/deployments/ReplicaPlacement.svelte';
 	import DeleteDeploymentDialog from '#lib/deployments/DeleteDeploymentDialog.svelte';
 	import DeviceSecret from '#lib/deployments/DeviceSecret.svelte';
 	import { errorMessage } from '#lib/api/messages.js';
@@ -603,6 +604,9 @@
 	{#snippet overviewPanel()}
 		<div class="overview">
 			<div id="device-status" tabindex="-1"><StatusStrip {deployment} /></div>
+			{#if deployment.replicaCount !== undefined}
+				<ReplicaPlacement {deployment} />
+			{/if}
 			<div class="layout">
 				<div class="column">
 					<DetailSection title={m.deployment_configuration_title()}>
@@ -731,6 +735,9 @@
 			<AllocationsTable
 				allocations={deployment.allocations}
 				currentId={status?.allocation?.id}
+				standbyIds={deployment.replicaCount !== undefined
+					? (deployment.standbyAllocationIds ?? [])
+					: undefined}
 				logsFor={admin ? deployment.nodeId : undefined}
 			/>
 		{:else}

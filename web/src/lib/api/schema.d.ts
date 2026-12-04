@@ -1334,6 +1334,8 @@ export interface components {
             lostAllocations?: number;
             /** @description Fresh standby-ready checks for this device alongside one communicating owner. */
             readyStandbys?: number;
+            /** @description Allocations confirmed passive by the same checks as readyStandbys. */
+            standbyAllocationIds?: string[];
             deviceConnection?: {
                 /** @enum {string} */
                 state: "connected" | "disconnected" | "unknown";
@@ -1447,6 +1449,8 @@ export interface components {
             lostAllocations?: number;
             /** @description Fresh standby-ready checks for this device alongside one communicating owner. */
             readyStandbys?: number;
+            /** @description Allocations confirmed passive by the same checks as readyStandbys. */
+            standbyAllocationIds?: string[];
             deviceConnection?: {
                 /** @enum {string} */
                 state: "connected" | "disconnected" | "unknown";

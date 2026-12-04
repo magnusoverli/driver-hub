@@ -136,6 +136,7 @@ function freshObservation(row) {
   if (expired(row.deviceConnection?.observedAt)) row.deviceConnection = { state: 'unknown' };
   if (expired(row.communicationEvidence.observedAt)) {
     delete row.readyStandbys;
+    delete row.standbyAllocationIds;
     if (row.replicaCount !== undefined && 'allocation' in row) row.allocation = null;
     row.communication = 'unknown';
     row.communicationEvidence = { state: 'unknown', reason: 'stale_observation' };
@@ -178,7 +179,7 @@ async function checkEvidence(nomad, job, allocations) {
     const observedAt = timestamps.sort()[0];
     if (Date.now() - Date.parse(observedAt) >= 30000) return unknown('stale_observation');
     return { ...groupEvidence, ...owner, communicationEvidence: { ...owner.communicationEvidence, observedAt },
-      readyStandbys: readyStandbys.length };
+      readyStandbys: readyStandbys.length, standbyAllocationIds: readyStandbys.map(r => r.communicationEvidence.allocationId) };
   }
   if (active.length !== 1 || active[0].JobVersion !== job.Version ||
     allocations.some(a => a !== active[0] && !terminal(a))) return unknown('no_single_current_allocation');

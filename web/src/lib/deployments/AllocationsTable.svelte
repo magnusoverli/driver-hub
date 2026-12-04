@@ -12,8 +12,10 @@
 	let {
 		allocations,
 		currentId,
+		standbyIds,
 		logsFor
-	}: { allocations: Allocation[]; currentId?: string; logsFor?: string } = $props();
+	}: { allocations: Allocation[]; currentId?: string; standbyIds?: string[]; logsFor?: string } =
+		$props();
 	// Newest job version first, as operators read history.
 	const ordered = $derived(
 		[...allocations].sort((a, b) => (b.jobVersion ?? 0) - (a.jobVersion ?? 0))
@@ -47,8 +49,10 @@
 							</a>
 						{/if}
 						{#if allocation.id === currentId}<Badge tone="accent">
-								{m.allocations_current()}
-							</Badge>{/if}
+								{standbyIds ? m.replica_active() : m.allocations_current()}
+							</Badge>{:else if standbyIds?.includes(allocation.id)}
+							<Badge>{m.replica_passive()}</Badge>
+						{/if}
 					</span>
 				</td>
 				<td><span class="mono">{allocation.host ?? '—'}</span></td>

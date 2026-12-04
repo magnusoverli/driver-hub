@@ -21,6 +21,56 @@ function cellOf(page: Page, condition: 'desired' | 'allocation' | 'control' | 'i
 	return statusOf(page).locator(`[data-condition="${condition}"]`);
 }
 
+test('device overview identifies the active host and both passive standbys from fresh checks', async ({
+	page
+}) => {
+	let stale = false;
+	await page.route(`**/api/v1/deployments/${studio.nodeId}`, async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as ResponseBody<'/deployments/{nodeId}', 'get'>;
+		const allocations = ['nomad-1', 'nomad-2', 'nomad-3'].map((host) => ({
+			...body.allocations[0],
+			id: crypto.randomUUID(),
+			host,
+			desired: 'run',
+			status: 'running'
+		}));
+		const observedAt = new Date(Date.now() - (stale ? 60000 : 0)).toISOString();
+		await route.fulfill({
+			json: {
+				...body,
+				allocations,
+				replicaCount: 3,
+				readyStandbys: 2,
+				standbyAllocationIds: [allocations[0].id, allocations[2].id],
+				communication: 'driver-reports-connected',
+				communicationEvidence: {
+					state: 'driver-reports-connected',
+					reason: 'fresh_observation',
+					observedAt,
+					allocationId: allocations[1].id
+				},
+				asOf: new Date().toISOString()
+			}
+		});
+	});
+	await signIn(page, ADMIN, detail(studio.nodeId));
+	const placement = page.getByRole('region', { name: 'Driver nodes' });
+	await expect(placement).toContainText(/Active node\s*nomad-2/);
+	await expect(placement).toContainText(/Passive standby nodes\s*nomad-1\s*nomad-3/);
+	await expect(placement).toContainText('2 of 2 ready');
+	await page.getByRole('tab', { name: /Allocations/ }).click();
+	await expect(page.getByRole('row').filter({ hasText: 'nomad-1' })).toContainText(
+		'Passive standby'
+	);
+	await expect(page.getByRole('row').filter({ hasText: 'nomad-2' })).toContainText('Active');
+	stale = true;
+	await page.goto(detail(studio.nodeId));
+	await expect(placement).toContainText('No active node confirmed');
+	await expect(placement).toContainText('No standby confirmed');
+	await expect(placement).toContainText('Role unconfirmed: nomad-1, nomad-2, nomad-3');
+});
+
 async function openAction(page: Page, button: string) {
 	await page.getByRole('button', { name: button, exact: true }).click();
 	const dialog = page.getByRole('dialog');

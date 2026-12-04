@@ -97,4 +97,20 @@ test('manual rollout advances only the current deployment and only allocations w
   assert.equal(observation.lostAllocations, 1);
   assert.equal(observation.communicationEvidence.allocationId, allocation.ID);
   assert.equal(observation.readyStandbys, 0);
+  const second = { ...allocation, ID: randomUUID() };
+  const nodes = [allocation, second];
+  let ownerId = allocation.ID;
+  const passive = { control: { ...control, Status: 'failure' }, standby: { ...standby, Status: 'success' } };
+  nomad.checks = async id => id === ownerId ? { control, standby } : passive;
+  const hub = new Deployments({ nomad });
+  for (const owner of nodes) {
+    ownerId = owner.ID;
+    const observed = await hub.observe(current, nodes);
+    assert.equal(observed.communicationEvidence.allocationId, ownerId);
+    assert.deepEqual(observed.standbyAllocationIds, nodes.filter(a => a.ID !== ownerId).map(a => a.ID));
+  }
+  nomad.checks = async () => ({ control, standby });
+  const conflicting = await hub.observe(current, nodes);
+  assert.equal(conflicting.communication, 'unknown');
+  assert.equal(conflicting.standbyAllocationIds, undefined);
 });

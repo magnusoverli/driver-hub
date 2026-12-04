@@ -31,6 +31,7 @@ export type Observations = Pick<
 	| 'runtimeObservedAt'
 	| 'deviceConnection'
 	| 'readyStandbys'
+	| 'standbyAllocationIds'
 	| 'replicaCount'
 >;
 export type TimedObservations = Observations & { observationClockOffset: number };
@@ -74,6 +75,7 @@ export function freshStatus<T extends Observations>(
 			communication: 'unknown',
 			...(input.replicaCount !== undefined && 'allocation' in input && { allocation: null }),
 			readyStandbys: undefined,
+			standbyAllocationIds: undefined,
 			communicationEvidence: { state: 'unknown', reason: 'stale_observation' }
 		};
 	return result;

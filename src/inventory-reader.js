@@ -146,8 +146,6 @@ export class InventoryReader {
         requireEvidence(json.header?.ok === true && Array.isArray(json.header.errorCodes) && !json.header.errorCodes.length);
         return json.data;
       };
-      const about = await read(`${dataPath}status/system/about/version`);
-      requireEvidence(about?.status?.system?.about?.version === '2026.4.0', 'unsupported_version');
       const { user } = await read('/api/getCurrentUser', { body: JSON.stringify({ header: { id: 1 }, data: {} }),
         headers: { 'content-type': 'application/json', 'X-XSRF-TOKEN': ctx.xsrf ?? '' } });
       requireEvidence(user?.name === username, 'insufficient_visibility');
