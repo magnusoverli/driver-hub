@@ -5,8 +5,7 @@
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { resolve } from '$app/paths';
 	import { getApi } from '#lib/api/context.js';
-	import { unwrap } from '#lib/api/client.js';
-	import type { ResponseBody } from '#lib/api/types.js';
+	import { currentIntegration } from '#lib/system/videoipath-status.svelte.js';
 	import { ApiError } from '#lib/api/errors.js';
 	import { deploymentKeys, deploymentsQuery } from '#lib/deployments/queries.js';
 	import { freshObservations } from '#lib/deployments/observations.svelte.js';
@@ -27,12 +26,12 @@
 	import { getSession } from '#lib/session/session.svelte.js';
 	import {
 		capabilitiesQuery,
-		checkVideoIPathNow,
 		systemKeys,
 		videoIPathStatusKey,
 		videoIPathStatusQuery
 	} from '#lib/system/queries.js';
 	import { readerReason } from '#lib/system/reader.js';
+	import ReaderSources from '#lib/system/ReaderSources.svelte';
 	import DetailSection from '#lib/ui/DetailSection.svelte';
 	import DetailTabs from '#lib/ui/DetailTabs.svelte';
 	import Facts from '#lib/ui/Facts.svelte';
@@ -65,10 +64,12 @@
 	const deployments = createQuery(() => deploymentsQuery(api));
 	// The same status the dashboard reads, so both report the reader alike.
 	const status = createQuery(() => ({
-		...videoIPathStatusQuery(api, admin),
-		enabled: capabilities.data?.videoIPathConfigured === true
+		...videoIPathStatusQuery(api),
+		enabled: capabilities.data?.videoIPathConfigured === true || Boolean(site.data?.videoipath.url)
 	}));
-	const reader = $derived(status.data?.reader);
+	const integration = currentIntegration(() => (status.error ? undefined : status.data));
+	const check = $derived(integration());
+	const reader = $derived(check?.reader);
 	const readerFailing = $derived(reader?.state === 'failing');
 	let tab = $state<string>();
 	const devices = $derived(new Map((deployments.data ?? []).map((d) => [d.nodeId, d])));
@@ -87,11 +88,7 @@
 	let problem = $state<SiteProblem | null>(null);
 	/** Shows the field for more tokens; a new target or an empty pool always shows it. */
 	let addingTokens = $state(false);
-	type Check = ResponseBody<'/site/videoipath/check', 'post'>;
-	let check = $state<
-		Check | { endpoint: string; state: 'checking' | 'unknown'; httpStatus: null } | null
-	>(null);
-	let checkSequence = 0;
+	let checking = $state(false);
 	const checkMessage = {
 		checking: m.videoipath_check_pending,
 		auth_required: m.videoipath_check_auth,
@@ -108,20 +105,15 @@
 	 * Opening the page shares the pollers' recent probe. "Check again" probes and reads VideoIPath
 	 * now, and every view that shows VideoIPath status takes the answer at once.
 	 */
-	async function checkSavedTarget(endpoint: string, fresh = false) {
-		const sequence = ++checkSequence;
-		check = { endpoint, state: 'checking', httpStatus: null };
+	async function checkSavedTarget() {
+		checking = true;
 		try {
-			if (fresh) {
-				const result = await checkVideoIPathNow(api);
-				queryClient.setQueryData(videoIPathStatusKey(admin), result.status);
-				if (sequence === checkSequence) check = result.check;
-			} else {
-				const result = await unwrap(api.POST('/site/videoipath/check'));
-				if (sequence === checkSequence) check = result;
-			}
+			await queryClient.cancelQueries({ queryKey: videoIPathStatusKey });
+			await queryClient.fetchQuery({ ...videoIPathStatusQuery(api, true), staleTime: 0 });
 		} catch {
-			if (sequence === checkSequence) check = { endpoint, state: 'unknown', httpStatus: null };
+			// The shared query exposes the failure to every observer.
+		} finally {
+			checking = false;
 		}
 	}
 
@@ -176,13 +168,6 @@
 	});
 
 	const current = $derived(site.data?.videoipath);
-	$effect(() => {
-		const url = current?.url;
-		if (url)
-			untrack(() => {
-				if (check?.endpoint !== url) void checkSavedTarget(url);
-			});
-	});
 	const endpointResponded = $derived(
 		check?.state === 'auth_required' || check?.state === 'upgrade_required'
 	);
@@ -273,25 +258,17 @@
 	const listed = $derived(rows.filter((row) => row.approval === 'verified').length);
 	const targetState = $derived.by((): { tone: IndicatorTone; label: string } => {
 		if (!configured) return { tone: 'muted', label: m.videoipath_state_not_configured() };
-		if (!current?.url || !check || check.endpoint !== current.url) {
-			if (!admin && status.data && !status.error && status.data.state !== 'unverified') {
-				const answered = ['auth_required', 'upgrade_required'].includes(status.data.state);
-				return {
-					tone: answered ? 'ok' : 'warn',
-					label: answered ? m.videoipath_status_reachable() : m.videoipath_status_problem()
-				};
-			}
-			return { tone: 'neutral', label: m.videoipath_state_configured() };
-		}
-		if (check.state === 'checking')
+		if (checking || status.isPending)
 			return { tone: 'progress', label: m.videoipath_status_checking() };
+		if (!check || check.state === 'unverified' || check.state === 'not_configured')
+			return { tone: 'neutral', label: m.state_unknown() };
 		return endpointResponded
 			? { tone: 'ok', label: m.videoipath_status_reachable() }
 			: { tone: 'fail', label: m.videoipath_status_problem() };
 	});
 	/** An answering endpoint is not enough: a failing reader leaves every device's status unknown. */
 	const headerState = $derived(
-		readerFailing && targetState.tone === 'ok'
+		(readerFailing || reader?.state === 'partial') && targetState.tone === 'ok'
 			? { tone: 'warn' as const, label: m.videoipath_status_reader_problem() }
 			: targetState
 	);
@@ -299,6 +276,8 @@
 		const sub = current?.inventoryReaderUsername ?? undefined;
 		if (readerConfigured === undefined) return { tone: 'neutral', state: m.state_unknown() };
 		if (!readerConfigured) return { tone: 'muted', state: m.status_not_read() };
+		if (reader?.state === 'partial')
+			return { tone: 'warn', state: m.reader_partial(), at: reader.observedAt };
 		if (reader?.state === 'failing')
 			return {
 				tone: 'warn',
@@ -308,7 +287,7 @@
 			};
 		if (reader?.state === 'reading')
 			return { tone: 'ok', state: m.videoipath_reader_reading(), sub, at: reader.observedAt };
-		return { tone: 'neutral', state: m.environment_saved(), sub };
+		return { tone: 'neutral', state: m.state_unknown(), sub };
 	});
 	const cells = $derived.by((): StatusCell[] => {
 		const result: StatusCell[] = [
@@ -317,7 +296,8 @@
 				label: m.videoipath_connection_title(),
 				tone: targetState.tone,
 				state: targetState.label,
-				sub: current?.url ?? undefined
+				sub: current?.url ?? undefined,
+				at: check?.observedAt
 			}
 		];
 		// Only a per-device pool has a state: it runs out as devices are added. The token mode
@@ -339,7 +319,9 @@
 				tone: 'neutral',
 				state: readerFailing
 					? m.state_unknown()
-					: reader?.state === 'reading' && deployments.data && !deployments.error
+					: (reader?.state === 'reading' || reader?.state === 'partial') &&
+						  deployments.data &&
+						  !deployments.error
 						? m.videoipath_added_count({ added: listed, total: rows.length })
 						: '—'
 			}
@@ -368,7 +350,7 @@
 			toast.success(added > 0 ? m.videoipath_saved_tokens({ count: added }) : m.videoipath_saved());
 			void queryClient.invalidateQueries({ queryKey: systemKeys.all });
 			void queryClient.invalidateQueries({ queryKey: deploymentKeys.all });
-			if (result.videoipath.url) await checkSavedTarget(result.videoipath.url);
+			if (result.videoipath.url) await checkSavedTarget();
 		} catch (error) {
 			problem = siteProblem(error);
 			if (problem.kind === 'conflict') {
@@ -390,10 +372,7 @@
 	{/snippet}
 	{#snippet actions()}
 		{#if admin && current?.url}
-			<Button
-				disabled={busy || check?.state === 'checking'}
-				onclick={() => current?.url && checkSavedTarget(current.url, true)}
-			>
+			<Button disabled={busy || checking} onclick={checkSavedTarget}>
 				{m.videoipath_check_again()}
 			</Button>
 		{/if}
@@ -405,9 +384,9 @@
 
 {#if site.error}
 	<Callout tone="fail" title={m.site_error_title()} live>{site.error.message}</Callout>
-{:else if current?.url && check && check.endpoint === current.url && check.state !== 'checking' && !endpointResponded}
+{:else if current?.url && check && check.state !== 'unverified' && check.state !== 'not_configured' && !endpointResponded}
 	<Callout tone="warn" title={m.videoipath_status_problem()} live>
-		{checkMessage[check.state]({ endpoint: check.endpoint, code: check.httpStatus ?? '—' })}
+		{checkMessage[check.state]({ endpoint: current.url, code: check.httpStatus ?? '—' })}
 	</Callout>
 {:else if current?.url && current.tokenMode === 'per-device' && current.availableTokens === 0}
 	<Callout tone="warn" title={m.videoipath_pool_empty_title()}>
@@ -450,6 +429,9 @@
 {#snippet overviewPanel()}
 	<div class="overview">
 		<StatusStrip {cells} />
+		{#if reader?.sources && Object.keys(reader.sources).length}
+			<ReaderSources sources={reader.sources} />
+		{/if}
 		{#if current}
 			<DetailSection title={m.videoipath_connection_title()}>
 				<Facts>

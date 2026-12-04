@@ -120,7 +120,7 @@ test('deployment detail says whether the device takes its VideoIPath target from
   assert.equal((await detail(ids[1])).inheritsSite, true);
 });
 
-test('viewers see a recent VideoIPath endpoint check without triggering one or reading the target', async t => {
+test('viewers share an endpoint observation without admin traffic or disclosure of the saved target', async t => {
   let probes = 0;
   const upstream = await listen(t, createServer((_req, res) => { probes++; res.writeHead(401).end(); }));
   const url = `${upstream.replace('http:', 'ws:')}/x-driver/v1`;
@@ -132,8 +132,8 @@ test('viewers see a recent VideoIPath endpoint check without triggering one or r
   const probe = token => fetch(`${base}/api/v1/site/videoipath/check`,
     { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
   assert.equal((await probe(viewer)).status, 403);
-  assert.deepEqual(await status(), { state: 'unverified', readerConfigured: false });
-  assert.equal(probes, 0);
+  assert.equal((await status()).state, 'auth_required');
+  assert.equal(probes, 1);
   assert.equal((await probe(admin)).status, 200);
   const checked = await status();
   assert.equal(checked.state, 'auth_required');
@@ -141,7 +141,8 @@ test('viewers see a recent VideoIPath endpoint check without triggering one or r
   assert.equal(checked.endpoint, undefined);
   assert.equal(probes, 1);
   site.state.videoipath = { url: `${url}/different` };
-  assert.equal((await status()).state, 'unverified');
+  assert.equal((await status()).state, 'auth_required');
+  assert.equal(probes, 2);
 });
 
 test('a fresh check probes again and reads the reader again, but only for administrators', async t => {

@@ -131,5 +131,17 @@ test('manual rollout advances only the current deployment and only allocations w
   nomad.checks = async () => ({ control, standby });
   const conflicting = await hub.observe(current, nodes);
   assert.equal(conflicting.communication, 'unknown');
+  assert.equal(conflicting.communicationEvidence.reason, 'conflicting_active_reports');
   assert.equal(conflicting.standbyAllocationIds, undefined);
+  const retiring = { ...allocation, ID: randomUUID(), DesiredStatus: 'stop', NodeName: 'nomad-3' };
+  current.TaskGroups[0].Count = 3;
+  nomad.checks = async id => id === retiring.ID ? null : id === second.ID ? { control, standby } : passive;
+  const handoff = await hub.observe(current, [...nodes, retiring]);
+  assert.equal(handoff.communicationEvidence.allocationId, second.ID);
+  assert.equal(handoff.runningReplicas, 2);
+  assert.equal(handoff.replicaCount, 3);
+  assert.deepEqual(handoff.standbyAllocationIds, [allocation.ID]);
+  assert.deepEqual(handoff.retiringAllocations.map(a => a.host), ['nomad-3']);
+  nomad.checks = async id => id === allocation.ID ? passive : { control, standby };
+  assert.equal((await hub.observe(current, [...nodes, retiring])).communicationEvidence.reason, 'conflicting_active_reports');
 });

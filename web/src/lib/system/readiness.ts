@@ -126,7 +126,7 @@ export function siteReadiness(input: ReadinessInput): ReadinessItem[] {
 			const reader = videoipath.reader;
 			target = {
 				state:
-					reader?.state === 'failing'
+					reader?.state === 'failing' || reader?.state === 'partial'
 						? 'attention'
 						: unverified
 							? 'unverified'
@@ -145,11 +145,13 @@ export function siteReadiness(input: ReadinessInput): ReadinessItem[] {
 								}),
 					reader?.state === 'failing'
 						? m.readiness_reader_problem({ reason: readerReason(reader.reason ?? 'unknown') })
-						: reader?.state === 'reading'
-							? m.readiness_reader_reading()
-							: videoipath.readerConfigured
-								? m.readiness_reader_configured()
-								: m.readiness_reader_missing()
+						: reader?.state === 'partial'
+							? m.reader_partial()
+							: reader?.state === 'reading'
+								? m.readiness_reader_reading()
+								: videoipath.readerConfigured
+									? m.readiness_reader_configured()
+									: m.readiness_reader_missing()
 				].join(' ')
 			};
 		}

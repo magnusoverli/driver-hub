@@ -84,10 +84,10 @@ test('per-device tokens are added to a pool, and assignments show which device h
 	await expect(form.getByText('3 token(s) to add.')).toBeVisible();
 	await form.getByLabel('Reader username').fill('test-reader');
 	await form.getByLabel('Reader password').fill('test-reader-credential');
-	await page.route('**/api/v1/site/videoipath/check', (route) =>
+	await page.route('**/api/v1/integrations/videoipath*', (route) =>
 		route.fulfill({
 			json: {
-				endpoint: 'wss://vip.site.example/x-driver/v1',
+				observedAt: new Date().toISOString(),
 				state: 'unreachable',
 				httpStatus: null
 			}

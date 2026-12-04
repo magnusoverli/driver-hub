@@ -33,6 +33,8 @@ export type Observations = Pick<
 	| 'readyStandbys'
 	| 'standbyAllocationIds'
 	| 'replicaCount'
+	| 'standbyReports'
+	| 'runningReplicas'
 >;
 export type TimedObservations = Observations & { observationClockOffset: number };
 
@@ -70,7 +72,10 @@ export function freshStatus<T extends Observations>(
 			}
 		};
 	}
-	if (input.communication !== 'unknown' && !fresh(input.communicationEvidence.observedAt))
+	if (
+		(input.communication !== 'unknown' || input.communicationEvidence.observedAt) &&
+		!fresh(input.communicationEvidence.observedAt)
+	)
 		result = {
 			...result,
 			communication: 'unknown',
@@ -79,13 +84,28 @@ export function freshStatus<T extends Observations>(
 			standbyAllocationIds: undefined,
 			communicationEvidence: { state: 'unknown', reason: 'stale_observation' }
 		};
+	if (input.standbyReports) {
+		const reports = input.standbyReports.filter((r) => fresh(r.observedAt));
+		result = {
+			...result,
+			standbyReports: reports,
+			standbyAllocationIds: reports.map((r) => r.allocationId),
+			readyStandbys: reports.length
+		};
+	}
 	return result;
 }
 
 /** What the status path is derived from, as both the list and the detail report it. */
 export type StatusInput = Pick<
 	DeploymentSummary,
-	'requested' | 'allocation' | 'communication' | 'approval' | 'approvalEvidence' | 'runtimeState'
+	| 'requested'
+	| 'allocation'
+	| 'communication'
+	| 'approval'
+	| 'approvalEvidence'
+	| 'runtimeState'
+	| 'runningReplicas'
 >;
 
 const failedClientStates = new Set(['failed', 'lost']);
@@ -98,6 +118,7 @@ export function statusPath({
 	requested,
 	runtimeState,
 	allocation,
+	runningReplicas,
 	communication,
 	approval: membership
 }: StatusInput): StatusPath {
@@ -117,7 +138,7 @@ export function statusPath({
 		return { requested: 'inactive', allocation: 'inactive', control: 'inactive', approval };
 	}
 	const allocationState: HopState =
-		allocation?.status === 'running'
+		allocation?.status === 'running' || (runningReplicas ?? 0) > 0
 			? 'verified'
 			: allocation && failedClientStates.has(allocation.status)
 				? 'failed'
@@ -152,6 +173,7 @@ export function detailStatusInput(deployment: Deployment): StatusInput {
 	return {
 		requested: deployment.requested,
 		runtimeState: deployment.runtimeState,
+		runningReplicas: deployment.runningReplicas,
 		communication: deployment.communication,
 		approval: deployment.approval,
 		approvalEvidence: deployment.approvalEvidence,

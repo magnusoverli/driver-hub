@@ -141,6 +141,11 @@ function freshObservation(row) {
     row.communication = 'unknown';
     row.communicationEvidence = { state: 'unknown', reason: 'stale_observation' };
   }
+  if (row.standbyReports) {
+    row.standbyReports = row.standbyReports.filter(report => !expired(report.observedAt));
+    row.standbyAllocationIds = row.standbyReports.map(report => report.allocationId);
+    row.readyStandbys = row.standbyReports.length;
+  }
   return row;
 }
 
@@ -150,7 +155,7 @@ function unknownChecks(reason, combined, deviceCheck) {
   }, ...(deviceCheck && { deviceConnection: { state: 'unknown' } }) };
 }
 
-async function checkEvidence(nomad, job, allocations) {
+async function checkEvidence(nomad, job, allocations, { verifyRollout = false } = {}) {
   const group = job.TaskGroups[0];
   const declared = group.Tasks[0].Services?.flatMap(service => service.Checks ?? []) ?? [];
   const deviceCheck = declared.some(check => check.Name === 'device-connection');
@@ -162,20 +167,44 @@ async function checkEvidence(nomad, job, allocations) {
   if (!group.Tasks[0].Services?.length) return unknown('no_control_check');
   const active = allocations.filter(a => a.DesiredStatus === 'run' && a.ClientStatus === 'running');
   if (coordinated(job)) {
-    if (allocations.some(a => !terminal(a) && !retiredLost(a) &&
+    if (verifyRollout && allocations.some(a => !terminal(a) && !retiredLost(a) &&
       (a.JobVersion !== job.Version || a.DesiredStatus !== 'run')))
       return unknown('no_single_current_allocation');
-    const reports = await Promise.all(active.map(a => allocationEvidence(nomad, a, { combined, deviceCheck, afterStart: true })));
+    const current = a => a.JobVersion === job.Version && a.DesiredStatus === 'run';
+    const retiring = allocations.filter(a => !terminal(a) && !current(a));
+    const candidates = allocations.filter(a => a.ClientStatus === 'running');
+    // Retiring processes can still report communication. Include such observations in
+    // conflict detection, but never attribute current placement or standby readiness to them.
+    const reports = await Promise.all(candidates.map(a => allocationEvidence(nomad, a, { combined, deviceCheck, afterStart: true })));
+    const currentReports = reports.filter((_, i) => current(candidates[i]));
+    if (!verifyRollout) {
+      groupEvidence.runningReplicas = candidates.filter(current).length;
+      groupEvidence.retiringAllocations = retiring.map(allocationView);
+    }
     const connected = reports.filter(r => r.communication === 'driver-reports-connected');
     // A passive process deliberately fails /control. Do not attribute its check to the owner.
-    if (connected.length !== 1 || !readyRole(connected[0]) || reports.some(r => r.communication === 'unknown'))
+    const readyStandbys = currentReports.filter(r => readyRole(r) === 'standby');
+    if (!verifyRollout && readyStandbys.length) {
+      groupEvidence.standbyReports = readyStandbys.map(r => ({
+        allocationId: r.communicationEvidence.allocationId,
+        observedAt: [r.communicationEvidence.observedAt, r.standbyCheck.observedAt].sort()[0]
+      }));
+      groupEvidence.readyStandbys = readyStandbys.length;
+      groupEvidence.standbyAllocationIds = readyStandbys.map(r => r.communicationEvidence.allocationId);
+    }
+    if (connected.length > 1) {
+      const conflict = unknown('conflicting_active_reports');
+      conflict.communicationEvidence.observedAt = connected.map(r => r.communicationEvidence.observedAt).sort()[0];
+      return conflict;
+    }
+    if (connected.length !== 1 || !currentReports.includes(connected[0]) || readyRole(connected[0]) !== 'owner' ||
+      (verifyRollout && reports.some(r => r.communication === 'unknown')))
       return unknown('no_single_current_allocation');
     const { standbyCheck, ...owner } = connected[0];
-    const readyStandbys = reports.filter(r => readyRole(r) === 'standby');
     // The aggregate is only as fresh as the checks that established it. Fleet
     // reads and the browser cache can outlive an individual probe's remaining TTL.
-    const timestamps = reports.map(r => r.communicationEvidence.observedAt);
-    timestamps.push(standbyCheck.observedAt, ...readyStandbys.map(r => r.standbyCheck.observedAt));
+    const timestamps = [owner.communicationEvidence.observedAt, standbyCheck.observedAt];
+    if (verifyRollout) timestamps.push(...readyStandbys.flatMap(r => [r.communicationEvidence.observedAt, r.standbyCheck.observedAt]));
     const observedAt = timestamps.sort()[0];
     if (Date.now() - Date.parse(observedAt) >= 30000) return unknown('stale_observation');
     return { ...groupEvidence, ...owner, communicationEvidence: { ...owner.communicationEvidence, observedAt },
@@ -380,7 +409,7 @@ export class Deployments {
     const allocation = job && coordinated(job) ? (owner ? allocationView(owner) : null) :
       currentAllocation(allocations, job && !running(job));
     const missingReplica = job && coordinated(job) && allocations.filter(a =>
-      a.DesiredStatus === 'run' && a.ClientStatus === 'running').length < job.TaskGroups[0].Count;
+      a.JobVersion === job.Version && a.DesiredStatus === 'run' && a.ClientStatus === 'running').length < job.TaskGroups[0].Count;
     if (job && running(job) && (!allocation || allocation.status === 'pending' || missingReplica)) {
       try {
         const evaluations = await this.nomad.evaluations(job.ID);
@@ -762,7 +791,7 @@ export class Deployments {
     const checks = coordinated(version) || (action === 'update' && version.Meta?.hub_handoff)
       ? version.TaskGroups[0].Tasks[0].Services?.flatMap(s => s.Checks ?? []) ?? [] : [];
     if (running && (coordinated(version) || checks.length)) {
-      const evidence = await checkEvidence(this.nomad, version, allocations);
+      const evidence = await checkEvidence(this.nomad, version, allocations, { verifyRollout: true });
       const waiting = checks.some(check => (check.Name === 'driver-communication' && evidence.communication !== 'driver-reports-connected') ||
         (check.Name === 'device-connection' && evidence.deviceConnection?.state !== 'connected'));
       if (waiting || (coordinated(version) && evidence.readyStandbys !== version.TaskGroups[0].Count - 1))

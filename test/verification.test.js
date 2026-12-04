@@ -122,6 +122,9 @@ test('an HA rollout requires one communicating owner and all requested standbys 
   assert.equal((await verify()).state, 'applied');
   state.allocations.push(allocation(1, 'lost', { DesiredStatus: 'stop' }));
   assert.equal((await verify()).state, 'applied', 'retired losses do not erase current role evidence');
+  state.allocations.push(allocation(2, 'running', { ID: 'retiring', DesiredStatus: 'stop' }));
+  assert.equal(await verify(), null, 'monitoring a successor does not prove the previous process exited');
+  state.allocations.pop();
   standby.a = 'success';
   assert.equal(await verify(), null, 'one allocation reporting both roles cannot confirm an owner');
   standby.a = 'failure';

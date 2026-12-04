@@ -82,6 +82,12 @@ export class InventoryReader {
     if (id === null) return approvalResult('unknown', 'duplicate_match', observedAt, endpoint);
     const result = approvalResult('verified', 'inventory_match', observedAt, endpoint);
     result.approvalEvidence.device = { id, ...statuses?.get(id), ...sync?.get(id), ...placement?.get(id), ...reachability?.get(id) };
+    const maps = { reachability, sync, placement, deviceStatus: statuses };
+    result.approvalEvidence.sources = Object.fromEntries(Object.entries(snapshot.sources).map(([name, source]) => {
+      if (maps[name]?.get(id)) return [name, { lastReadAt: source.lastReadAt }];
+      return [name, { ...source, reason: source.reason === 'incomplete_coverage' || !source.reason
+        ? 'no_device_report' : source.reason }];
+    }));
     return result;
   }
 
@@ -96,7 +102,10 @@ export class InventoryReader {
     const { failure, snapshot } = await this.read(current, fresh);
     if (failure === 'site_changed') return { state: 'unknown' };
     const reason = failure ?? snapshot.reason;
-    return { state: reason ? 'failing' : 'reading', ...(reason && { reason }),
+    const sources = snapshot?.sources;
+    const partial = sources && Object.values(sources).some(s => s.reason);
+    return { state: reason ? 'failing' : partial ? 'partial' : 'reading', ...(reason && { reason }),
+      ...(sources && { sources }),
       ...(snapshot && { observedAt: new Date(snapshot.time).toISOString() }) };
   }
 
@@ -185,7 +194,20 @@ export class InventoryReader {
       const time = this.now();
       const ids = new Set([...deviceIds.values()].filter(id => id !== null));
       let statuses, sync, placement, reachability;
+      const sources = {};
       if (ids.size) {
+        const readSource = async (name, fn) => {
+          try {
+            const value = await fn();
+            const missing = [...ids].some(id => !value.get(id));
+            sources[name] = { lastReadAt: new Date(this.now()).toISOString(),
+              ...(missing && { reason: 'incomplete_coverage' }) };
+            return value;
+          } catch (error) {
+            sources[name] = { lastReadAt: ctx.lastReads?.[name], reason: error instanceof ObservationError
+              ? error.message : signal.aborted ? 'timeout' : 'inventory_unavailable' };
+          }
+        };
         // An optional field may suppress a row in a projection. Read Inspect's sync
         // state independently of reachability, and never infer absence from either.
         const inspect = async (field, valid) => {
@@ -200,26 +222,21 @@ export class InventoryReader {
           }
           return matched;
         };
-        const [severity, reachable, topology] = await Promise.allSettled([
-          inspect('syncSeverity', value => [0, 1, 2, 3].includes(value)),
-          inspect('reachable', value => typeof value === 'boolean'),
-          read(`${dataPath}${topologyDevices}`)
-        ]);
-        if (severity.status === 'fulfilled') sync = severity.value;
-        if (reachable.status === 'fulfilled') reachability = reachable.value;
-        const rows = topology.status === 'fulfilled' && topology.value?.config?.network?.nGraphElements?._items;
-        if (Array.isArray(rows)) {
-          placement = new Map();
+        const readPlacement = async () => {
+          const rows = (await read(`${dataPath}${topologyDevices}`))?.config?.network?.nGraphElements?._items;
+          requireEvidence(Array.isArray(rows));
+          const matched = new Map();
           for (const row of rows) {
             if (row?.type !== 'baseDevice' || row.isVirtual !== false || !ids.has(row._id)) continue;
             // Integrated devices can already have a baseDevice before they are placed on the map.
             const maps = Array.isArray(row.maps) ? row.maps : row.maps?._items;
             if (Array.isArray(maps)) {
-              placement.set(row._id, { inTopology: maps.some(map => map?.cType === 'Topology' && map.visible === true) });
+              matched.set(row._id, { inTopology: maps.some(map => map?.cType === 'Topology' && map.visible === true) });
             }
           }
-        }
-        try {
+          return matched;
+        };
+        const readStatuses = async () => {
           const data = await read(`${dataPath}${deviceStatus}`);
           const rows = data?.status?.devices?._items;
           requireEvidence(Array.isArray(rows));
@@ -233,17 +250,21 @@ export class InventoryReader {
               state: row.state, connectivity: row.connectivity, alarms: row.alarms
             });
           }
-          statuses = matched;
-        } catch {
-          // Membership was independently verified. Missing status must not imply healthy or absent.
-          statuses = undefined;
-        }
+          return matched;
+        };
+        [sync, reachability, placement, statuses] = await Promise.all([
+          readSource('sync', () => inspect('syncSeverity', value => [0, 1, 2, 3].includes(value))),
+          readSource('reachability', () => inspect('reachable', value => typeof value === 'boolean')),
+          readSource('placement', readPlacement), readSource('deviceStatus', readStatuses)
+        ]);
         // A device may be removed and its key reused while these separate reads run.
         let after;
         try { after = inventoryRows(await read(`${dataPath}${configuredDrivers}`)); }
         catch {
           // The initial identity snapshot still stands; don't attach status from an unconfirmed join.
-          return { deviceIds, time };
+          for (const name of Object.keys(sources))
+            sources[name] = { reason: sources[name].reason ?? 'identity_recheck_failed', lastReadAt: ctx.lastReads?.[name] };
+          return { deviceIds, time, sources };
         }
         const revisions = new Map(inventoryRows(identities).map(row => [row._id, row._rev]));
         for (const row of after) {
@@ -251,8 +272,9 @@ export class InventoryReader {
           revisions.delete(row._id);
         }
         requireEvidence(!revisions.size, 'site_changed');
+        ctx.lastReads = Object.fromEntries(Object.entries(sources).map(([name, s]) => [name, s.lastReadAt]));
       }
-      return { deviceIds, statuses, sync, placement, reachability, time };
+      return { deviceIds, statuses, sync, placement, reachability, time, sources };
     } catch (error) {
       ctx.cookie = ctx.xsrf = undefined;
       const reason = error instanceof ObservationError ? error.message :

@@ -175,6 +175,27 @@
 						tone={runtimeIssue(row) ? 'warn' : runTone[run]}
 						label={runtimeIssue(row) ?? runStateLabel(run)}
 					/>
+					{#if row.runtimeState === 'present' && row.runningReplicas !== undefined && row.replicaCount !== undefined}
+						<span class="meta">
+							{m.replica_running_requested({
+								running: row.runningReplicas,
+								requested: row.replicaCount
+							})}
+						</span>
+						{#if row.readyStandbys !== undefined}
+							<span class="meta">{m.facts_ready_standbys()}: {row.readyStandbys}</span>
+						{/if}
+						{#if row.communicationEvidence.reason === 'conflicting_active_reports'}<span
+								class="issue-reason"
+							>
+								{m.replica_conflict()}
+							</span>{/if}
+						{#each row.retiringAllocations ?? [] as a (a.id)}
+							<span class="meta">
+								{m.replica_retiring({ host: a.host ?? m.hop_unknown_host() })}
+							</span>
+						{/each}
+					{/if}
 				</td>
 				<td data-column="device-connection">
 					<StateIndicator {...deviceContact(row)} title={row.deviceConnection?.detail} />
@@ -193,13 +214,17 @@
 					<td data-column="vip-connectivity">
 						{#if row.requested === 'stopped'}—{:else}<StateIndicator
 								{...videoIPathConnectivity(row)}
+								title={m.inspect_evidence_scope()}
 							/>{/if}
 					</td>
 				{/if}
 				{#if !compact}
 					<td>
 						<div class="client">
-							<span class="mono host">{row.allocation?.host ?? '—'}</span>
+							<span class="mono host">
+								{#if row.replicaCount !== undefined && row.allocation}{m.replica_active()}:
+								{/if}{row.allocation?.host ?? '—'}
+							</span>
 							{#if started}
 								<time class="uptime" datetime={started} title={formatTimestamp(started)}>
 									{m.conditions_up({ age: formatAge(started, clock.now) })}

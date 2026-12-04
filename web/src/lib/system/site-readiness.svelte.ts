@@ -1,6 +1,6 @@
 import { createQuery } from '@tanstack/svelte-query';
 import { getApi } from '#lib/api/context.js';
-import { getSession } from '#lib/session/session.svelte.js';
+import { currentIntegration } from './videoipath-status.svelte';
 import {
 	capabilitiesQuery,
 	imageDistributionQuery,
@@ -16,7 +16,6 @@ import { siteReadiness, type ReadinessItem } from './readiness';
  */
 export function useSiteReadiness(): { readonly items: ReadinessItem[] } {
 	const api = getApi();
-	const session = getSession();
 	const capabilities = createQuery(() => capabilitiesQuery(api));
 	const nomad = createQuery(() => nomadConnectionQuery(api));
 	const images = createQuery(() => imageDistributionQuery(api));
@@ -25,9 +24,10 @@ export function useSiteReadiness(): { readonly items: ReadinessItem[] } {
 		enabled: capabilities.data?.nomadConfigured === true
 	}));
 	const vip = createQuery(() => ({
-		...videoIPathStatusQuery(api, session.isAdmin),
+		...videoIPathStatusQuery(api),
 		enabled: capabilities.data?.videoIPathConfigured === true
 	}));
+	const integration = currentIntegration(() => vip.data);
 	const items = $derived(
 		siteReadiness({
 			capabilities: capabilities.data,
@@ -37,7 +37,7 @@ export function useSiteReadiness(): { readonly items: ReadinessItem[] } {
 			imagesError: images.error,
 			clients: clients.data,
 			clientsError: clients.error,
-			videoipath: vip.data,
+			videoipath: integration(),
 			videoipathError: vip.error
 		})
 	);

@@ -142,7 +142,7 @@ test('Inspect sync severity, reachability and addition are independent observati
 });
 
 test('an integrated and reachable device is only in topology after placement on the map', async () => {
-  const { state, observe } = lab();
+  const { state, observe, service } = lab();
   const id = records[1]._id;
   state.rows = records;
   const device = async () => {
@@ -162,7 +162,11 @@ test('an integrated and reachable device is only in topology after placement on 
   assert.deepEqual(await device(), { ...integrated, inTopology: true });
   assert.ok(state.calls.some(url => url.pathname.endsWith('/_id,type,isVirtual,maps/**')));
   state.noTopologyAccess = true;
+  const lastPlacementRead = (await observe()).approvalEvidence.sources.placement.lastReadAt;
   assert.deepEqual(await device(), integrated);
+  assert.equal((await service.status()).state, 'partial');
+  assert.deepEqual((await observe()).approvalEvidence.sources.placement,
+    { reason: 'inventory_unavailable', lastReadAt: lastPlacementRead });
   state.rows = [];
   assert.equal((await device()), undefined);
 });
@@ -264,7 +268,14 @@ test('device status is joined by Inventory key, independent of allocation state 
 test('the reader reports its own failure once, the same one every device is given', async () => {
   const { state, site, service, observe } = lab();
   state.rows = records;
-  assert.deepEqual(await service.status(), { state: 'reading', observedAt: new Date(state.time).toISOString() });
+  state.syncSeverity = records.map(r => ({ deviceId: r._id, syncSeverity: 1 }));
+  state.reachable = records.map(r => ({ deviceId: r._id, reachable: true }));
+  state.topology = records.map(r => ({ _id: r._id, type: 'baseDevice', isVirtual: false, maps: [] }));
+  state.statusRows = records.map(r => ({ _id: r._id, stateName: 'normal' }));
+  const healthy = await service.status();
+  assert.equal(healthy.state, 'reading');
+  assert.equal(healthy.observedAt, new Date(state.time).toISOString());
+  assert.equal(healthy.sources.placement.lastReadAt, healthy.observedAt);
   assert.ok(!state.calls.some(url => url.pathname.endsWith('/about/version')));
   state.time += 10_000;
   state.projected = [];

@@ -71,6 +71,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { getSession } from '#lib/session/session.svelte.js';
 	import { readerReason } from '#lib/system/reader.js';
+	import ReaderSources from '#lib/system/ReaderSources.svelte';
 	import { toast } from 'svelte-sonner';
 	import { siteKeys } from '#lib/site/settings.js';
 	import { imageDistributionSummary } from '#lib/system/image-distribution.js';
@@ -681,6 +682,9 @@
 									<dd class="vip-detail">{displayStatus(vip.alarms)}</dd>
 								{/if}
 							</Facts>
+							{#if deployment.approvalEvidence.sources}
+								<ReaderSources sources={deployment.approvalEvidence.sources} />
+							{/if}
 							{#if deployment.approval === 'unknown'}
 								{@const missing = deployment.approvalEvidence.reason === 'reader_not_configured'}
 								<p class="muted">

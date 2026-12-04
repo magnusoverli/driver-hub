@@ -52,6 +52,10 @@ export function deploymentQuery(api: ApiClient, nodeId: string) {
 			return { ...deployment, observationClockOffset: observationClockOffset(deployment.asOf) };
 		},
 		...polledStatus(POLL_INTERVAL_MS),
+		refetchInterval: (query) =>
+			query.state.data?.requested === 'running' && query.state.data.replicaCount !== undefined
+				? 4_000
+				: POLL_INTERVAL_MS,
 		refetchOnWindowFocus: 'always'
 	});
 }

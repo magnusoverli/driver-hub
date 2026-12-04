@@ -25,6 +25,7 @@ test('device overview identifies the active host and both passive standbys from 
 	page
 }) => {
 	let stale = false;
+	let promoted = false;
 	await page.route(`**/api/v1/deployments/${studio.nodeId}`, async (route) => {
 		const response = await route.fetch();
 		const body = (await response.json()) as ResponseBody<'/deployments/{nodeId}', 'get'>;
@@ -36,19 +37,24 @@ test('device overview identifies the active host and both passive standbys from 
 			status: 'running'
 		}));
 		const observedAt = new Date(Date.now() - (stale ? 60000 : 0)).toISOString();
+		const retiring = promoted ? [{ ...allocations[1], desired: 'stop' }] : [];
+		const passive = promoted ? [allocations[0]] : [allocations[0], allocations[2]];
 		await route.fulfill({
 			json: {
 				...body,
-				allocations,
+				allocations: promoted ? [allocations[0], retiring[0], allocations[2]] : allocations,
+				retiringAllocations: retiring,
+				runningReplicas: promoted ? 2 : 3,
 				replicaCount: 3,
-				readyStandbys: 2,
-				standbyAllocationIds: [allocations[0].id, allocations[2].id],
+				readyStandbys: passive.length,
+				standbyAllocationIds: passive.map((a) => a.id),
+				standbyReports: passive.map((a) => ({ allocationId: a.id, observedAt })),
 				communication: 'driver-reports-connected',
 				communicationEvidence: {
 					state: 'driver-reports-connected',
 					reason: 'fresh_observation',
 					observedAt,
-					allocationId: allocations[1].id
+					allocationId: allocations[promoted ? 2 : 1].id
 				},
 				asOf: new Date().toISOString()
 			}
@@ -64,6 +70,13 @@ test('device overview identifies the active host and both passive standbys from 
 		'Passive standby'
 	);
 	await expect(page.getByRole('row').filter({ hasText: 'nomad-2' })).toContainText('Active');
+	await page.goto(detail(studio.nodeId));
+	await expect(placement).toContainText('2 of 2 ready');
+	promoted = true;
+	await expect(placement).toContainText(/Active node\s*nomad-3/, { timeout: 9000 });
+	await expect(placement).toContainText('1 of 2 ready');
+	await expect(placement).toContainText('nomad-2: retiring · exit unconfirmed');
+	promoted = false;
 	stale = true;
 	await page.goto(detail(studio.nodeId));
 	await expect(placement).toContainText('No active node confirmed');
@@ -161,7 +174,7 @@ test('VideoIPath placement stays separate from connectivity and the combined che
 		page.getByRole('columnheader', { name: 'VideoIPath status', exact: true })
 	).toBeVisible();
 	await expect(
-		page.getByRole('columnheader', { name: 'VideoIPath connectivity', exact: true })
+		page.getByRole('columnheader', { name: 'VideoIPath Inspect reachability', exact: true })
 	).toBeVisible();
 	const meter = page.getByRole('row', { name: /Studio 3 meter/ });
 	await expect(meter.locator('[data-column="inventory"]')).toHaveText('In topology');

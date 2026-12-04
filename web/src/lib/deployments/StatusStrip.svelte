@@ -104,7 +104,8 @@
 				label: m.integration_connectivity_title(),
 				tone: connectivity.tone,
 				state: connectivity.label,
-				at: deployment.approvalEvidence?.observedAt
+				at: deployment.approvalEvidence.sources?.reachability?.lastReadAt,
+				explanation: m.inspect_evidence_scope()
 			});
 		}
 		return result;

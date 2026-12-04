@@ -36,18 +36,23 @@ const allocation = object({ id: str, host: str, desired: str, status: str, jobVe
   events: { ...array(object({ type: str, message: str, time: date, exitCode: integer, failsTask: bool }, ['type'])),
     description: 'Recent driver task events from Nomad, oldest first.' } },
   ['id', 'desired', 'status']);
+const readerSource = object({ lastReadAt: { ...date, description: 'Last successful Hub read of this source, not an upstream device timestamp.' }, reason: str }, []);
+const readerSources = object({ reachability: readerSource, sync: readerSource, placement: readerSource, deviceStatus: readerSource }, []);
 const observation = {
   communication: values('unknown', 'driver-reports-connected', 'check-failed'), approval: values('verified', 'not-added', 'unknown'),
-  approvalEvidence: object({ reason: str, observedAt: date, endpoint: str, device: object({
+  approvalEvidence: object({ reason: str, observedAt: date, endpoint: str, sources: readerSources, device: object({
     id: str, label: str, stateName: str, state: {}, connectivity: {}, alarms: {},
     syncSeverity: { type: 'integer', minimum: 0, maximum: 3 }, reachable: bool, inTopology: bool
   }, ['id']) }, ['reason']),
   communicationEvidence: object({ state: str, reason: str, allocationId: str, observedAt: date }, ['state', 'reason'])
 };
 const deviceState = {
+  runningReplicas: { type: 'integer', minimum: 0, description: 'Current-version allocations Nomad wants running and reports running; independent of role.' },
+  retiringAllocations: array(allocation),
+  standbyReports: array(object({ allocationId: str, observedAt: date })),
   replicaCount: { type: 'integer', minimum: 0, maximum: 3, description: 'Requested allocation count for a coordinated driver.' },
   lostAllocations: { type: 'integer', minimum: 0, description: 'Retired allocations reported lost; their exit was not confirmed.' },
-  readyStandbys: { type: 'integer', minimum: 0, maximum: 2, description: 'Fresh standby-ready checks for this device alongside one communicating owner.' },
+  readyStandbys: { type: 'integer', minimum: 0, description: 'Current allocations reporting passive readiness; independent of owner and exit confirmation.' },
   standbyAllocationIds: { ...array(str), description: 'Allocations confirmed passive by the same checks as readyStandbys.' },
   deviceConnection: object({ state: values('connected', 'disconnected', 'unknown'), observedAt: date,
     lastExchangeAt: date, detail: str }, ['state']),
@@ -262,8 +267,8 @@ const paths = {
     description: 'The image service Hub runs on every eligible Nomad client, from which drivers pull their images.' } },
   '/integrations/videoipath': { get: endpoint('getVideoIPathStatus', object({
     state: values('not_configured', 'unverified', 'auth_required', 'upgrade_required', 'not_found', 'unexpected', 'unreachable', 'tls_failed', 'timeout'),
-    readerConfigured: bool, observedAt: date, httpStatus: { type: ['integer', 'null'] },
-    reader: { ...object({ state: values('reading', 'failing', 'unknown'), reason: str, observedAt: date }, ['state']),
+    readerConfigured: bool, observedAt: date, asOf, httpStatus: { type: ['integer', 'null'] },
+    reader: { ...object({ state: values('reading', 'partial', 'failing', 'unknown'), sources: readerSources, reason: str, observedAt: date }, ['state']),
       description: 'Whether the saved status reader can read VideoIPath. Absent when no reader is saved. ' +
         'A failure applies to every device, so device status is unknown until it is fixed.' }
   }, ['state', 'readerConfigured']), { parameters: [{ ...freshQuery,

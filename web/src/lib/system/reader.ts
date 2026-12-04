@@ -1,6 +1,9 @@
 import { m } from '#lib/paraglide/messages.js';
 
 const reasons: Record<string, () => string> = {
+	no_device_report: m.reader_no_device_report,
+	incomplete_coverage: m.reader_incomplete_coverage,
+	identity_recheck_failed: m.reader_identity_recheck_failed,
 	authentication_failed: m.reader_reason_authentication_failed,
 	insufficient_visibility: m.reader_reason_insufficient_visibility,
 	timeout: m.reader_reason_timeout,

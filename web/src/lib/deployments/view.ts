@@ -51,6 +51,7 @@ export function runState(input: StatusInput): RunState {
 		return 'running';
 	}
 	if (input.requested === 'stopped') return 'stopped';
+	if ((input.runningReplicas ?? 0) > 0) return 'running';
 	if (!allocation || allocation.status === 'pending') return 'starting';
 	if (allocation.status === 'failed' || allocation.status === 'lost') return 'failed';
 	return 'unknown';
@@ -380,6 +381,7 @@ const evidenceReasons: Record<string, () => string> = {
 	stopped: m.evidence_stopped,
 	no_control_check: m.evidence_no_control_check,
 	no_single_current_allocation: m.evidence_no_single_current_allocation,
+	conflicting_active_reports: m.replica_conflict,
 	check_unavailable: m.evidence_check_unavailable,
 	no_observation: m.evidence_no_observation,
 	stale_observation: m.evidence_stale_observation,

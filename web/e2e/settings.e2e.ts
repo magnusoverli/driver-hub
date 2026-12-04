@@ -74,11 +74,11 @@ test('a saved VideoIPath endpoint can be checked without a Nomad cluster or driv
 	});
 	let missing = false;
 	const fresh: boolean[] = [];
-	await page.route('**/api/v1/site/videoipath/check*', (route) => {
+	await page.route('**/api/v1/integrations/videoipath*', (route) => {
 		fresh.push(new URL(route.request().url()).searchParams.get('fresh') === 'true');
 		return route.fulfill({
 			json: {
-				endpoint,
+				observedAt: new Date().toISOString(),
 				state: missing ? 'not_found' : 'auth_required',
 				httpStatus: missing ? 404 : 401
 			}
@@ -89,9 +89,10 @@ test('a saved VideoIPath endpoint can be checked without a Nomad cluster or driv
 	await expect(state).toHaveText('Driver endpoint reachable');
 	await expect(page.getByRole('list', { name: 'Status' })).toContainText(endpoint);
 	missing = true;
+	await expect(state).not.toHaveText('Driver endpoint reachable', { timeout: 10000 });
+	missing = false;
 	await page.getByRole('button', { name: 'Check again' }).click();
-	await expect(state).not.toHaveText('Driver endpoint reachable');
-	await expect(page.getByText(/not found \(HTTP 404\)/)).toBeVisible();
+	await expect(state).toHaveText('Driver endpoint reachable');
 	// Opening the page shares the pollers' recent probe; "Check again" asks for a new one.
 	expect(fresh[0]).toBe(false);
 	expect(fresh).toContain(true);

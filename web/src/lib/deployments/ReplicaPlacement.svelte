@@ -9,7 +9,10 @@
 	const active = $derived(detailStatusInput(deployment).allocation);
 	const nodes = $derived(
 		deployment.allocations.filter(
-			(a) => a.desired === 'run' && (a.status === 'running' || a.status === 'pending')
+			(a) =>
+				a.desired === 'run' &&
+				(a.status === 'running' || a.status === 'pending') &&
+				!deployment.retiringAllocations?.some((r) => r.id === a.id)
 		)
 	);
 	const standby = $derived(nodes.filter((a) => deployment.standbyAllocationIds?.includes(a.id)));
@@ -24,6 +27,17 @@
 	{:else if deployment.runtimeState && deployment.runtimeState !== 'present'}
 		<p class="note">{m.runtime_diagnostics_unavailable()}</p>
 	{:else}
+		{#if deployment.runningReplicas !== undefined}
+			<p class="note">
+				{m.replica_running_requested({
+					running: deployment.runningReplicas,
+					requested: deployment.replicaCount ?? 0
+				})}
+			</p>
+		{/if}
+		{#if deployment.communicationEvidence.reason === 'conflicting_active_reports'}
+			<p>{m.replica_conflict()}</p>
+		{/if}
 		<div class="roles">
 			<div class="role" class:confirmed={active}>
 				<h3>{m.replica_active_node()}</h3>
@@ -40,7 +54,7 @@
 				{:else}
 					<span class="note">{m.replica_standby_unknown()}</span>
 				{/each}
-				{#if deployment.readyStandbys !== undefined && deployment.replicaCount}
+				{#if active && deployment.readyStandbys !== undefined && deployment.replicaCount}
 					<span>
 						<Badge tone={deployment.readyStandbys >= deployment.replicaCount - 1 ? 'ok' : 'warn'}>
 							{m.replica_ready_count({
@@ -59,6 +73,9 @@
 					.join(', ')}
 			</p>
 		{/if}
+		{#each deployment.retiringAllocations ?? [] as a (a.id)}
+			<p class="note">{m.replica_retiring({ host: a.host ?? m.hop_unknown_host() })}</p>
+		{/each}
 	{/if}
 </DetailSection>
 

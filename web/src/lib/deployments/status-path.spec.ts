@@ -24,6 +24,24 @@ const base: DeploymentSummary = {
 };
 
 describe('status path', () => {
+	it('expires passive and active reports independently', () => {
+		const now = Date.now();
+		const row = {
+			...base,
+			replicaCount: 3,
+			communication: 'driver-reports-connected' as const,
+			communicationEvidence: {
+				state: 'driver-reports-connected',
+				reason: 'fresh_observation',
+				observedAt: new Date(now - 20_000).toISOString()
+			},
+			standbyReports: [{ allocationId: 'b', observedAt: new Date(now).toISOString() }]
+		};
+		const partial = freshStatus(row, now + 10_000);
+		expect(partial.communication).toBe('unknown');
+		expect(partial.standbyAllocationIds).toEqual(['b']);
+		expect(freshStatus(row, now + 30_000).standbyAllocationIds).toEqual([]);
+	});
 	it('expires cached success and failure without a successful refresh', () => {
 		const now = Date.now();
 		for (const communication of ['driver-reports-connected', 'check-failed'] as const) {

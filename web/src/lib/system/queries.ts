@@ -6,34 +6,23 @@ import { POLL_INTERVAL_MS, polledStatus } from '#lib/query/client.js';
 export type Capabilities = ResponseBody<'/capabilities', 'get'>;
 export type NomadConnection = ResponseBody<'/integrations/nomad', 'get'>;
 export type VideoIPathStatus = ResponseBody<'/integrations/videoipath', 'get'>;
-export type VideoIPathCheck = ResponseBody<'/site/videoipath/check', 'post'>;
 
-export const videoIPathStatusKey = (checkEndpoint: boolean) =>
-	['system', 'videoipath-status', checkEndpoint] as const;
+export const videoIPathStatusKey = ['system', 'videoipath-status'] as const;
 
-/** Administrators' polls also probe the driver endpoint; viewers see the latest probe. */
-export function videoIPathStatusQuery(api: ApiClient, checkEndpoint = false) {
+export function videoIPathStatusQuery(api: ApiClient, fresh = false) {
 	return queryOptions({
-		queryKey: videoIPathStatusKey(checkEndpoint),
-		queryFn: async () => {
-			if (checkEndpoint) await unwrap(api.POST('/site/videoipath/check'));
-			return unwrap(api.GET('/integrations/videoipath'));
+		queryKey: videoIPathStatusKey,
+		queryFn: async ({ signal }) => {
+			const status = await unwrap(
+				api.GET('/integrations/videoipath', { signal, params: { query: { fresh } } })
+			);
+			return {
+				...status,
+				clockOffset: Date.parse(status.asOf ?? new Date().toISOString()) - performance.now()
+			};
 		},
 		...polledStatus()
 	});
-}
-
-/**
- * Probes the endpoint and reads VideoIPath now, instead of sharing the answer the pollers got
- * in the last few seconds. For an administrator's "Check again".
- */
-export async function checkVideoIPathNow(
-	api: ApiClient
-): Promise<{ check: VideoIPathCheck; status: VideoIPathStatus }> {
-	const fresh = { params: { query: { fresh: true } } };
-	const check = await unwrap(api.POST('/site/videoipath/check', fresh));
-	const status = await unwrap(api.GET('/integrations/videoipath', fresh));
-	return { check, status };
 }
 
 export const systemKeys = {

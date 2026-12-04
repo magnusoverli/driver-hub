@@ -198,14 +198,7 @@ async function route(request, catalog, store, services, access, coordinator) {
     const target = site?.state.videoipath;
     expect(target?.url, 'Configure the VideoIPath target first', 409);
     // An administrator asking again gets a new probe, not the answer shared with the pollers.
-    if (searchParams.get('fresh') === 'true') coordinator.forget('videoipath-check');
-    return coordinator.read('videoipath-check', async () => {
-      const { caBundle } = await withSiteTrust({ url: target.url });
-      const result = await checkVideoIPathEndpoint(target.url, undefined, caBundle);
-      coordinator.endpointChecks.set(target, { state: result.state, httpStatus: result.httpStatus,
-        observedAt: new Date().toISOString() });
-      return result;
-    });
+    return coordinator.endpointCheck(target, searchParams.get('fresh') === 'true');
   }
   const sitePath = /^\/api\/v1\/site(?:\/(nomad|videoipath|deployment|manager))?$/.exec(pathname);
   if (sitePath) {
@@ -254,11 +247,11 @@ async function route(request, catalog, store, services, access, coordinator) {
     expect(request.method === 'GET', 'Expected GET', 405);
     const target = site?.state.videoipath;
     if (!target?.url) return { state: 'not_configured', readerConfigured: false };
-    const check = coordinator.endpointChecks.get(target);
-    const recent = check && Date.now() - Date.parse(check.observedAt) < 30_000;
     const fresh = access === 'admin' && searchParams.get('fresh') === 'true';
-    const reader = await services.inventory?.status({ fresh });
-    return { state: 'unverified', ...(recent && check), readerConfigured: Boolean(target.reader), ...(reader && { reader }) };
+    const [check, reader] = await Promise.all([coordinator.endpointCheck(target, fresh), services.inventory?.status({ fresh })]);
+    if (site.state.videoipath !== target) return { state: 'unverified', readerConfigured: Boolean(site.state.videoipath?.reader) };
+    return { state: check.state, httpStatus: check.httpStatus, observedAt: check.observedAt,
+      asOf: new Date().toISOString(), readerConfigured: Boolean(target.reader), ...(reader && { reader }) };
   }
   if (pathname === '/api/v1/integrations/nomad/clients') {
     expect(request.method === 'GET', 'Expected GET', 405);
@@ -494,8 +487,16 @@ export function createApi(catalog, store, services = {}) {
   const writers = new Map();
   const reads = new Map();
   const coordinator = {
-    // Viewers can see a recent check of the same saved target but cannot initiate one.
-    endpointChecks: new WeakMap(),
+    // Only the server chooses the target. All viewers share a bounded, credential-free read.
+    endpointCheck(target, fresh) {
+      return this.read(target, async () => {
+        let caBundle;
+        try { ({ caBundle } = await withSiteTrust({ url: target.url })); }
+        catch { return { endpoint: target.url, state: 'tls_failed', httpStatus: null, observedAt: new Date().toISOString() }; }
+        const result = await checkVideoIPathEndpoint(target.url, undefined, caBundle);
+        return { ...result, observedAt: new Date().toISOString() };
+      }, { fresh, ttlMs: 4000 });
+    },
     write(fn, keys = []) {
       const pending = keys.length ? keys.map(key => writers.get(key)) : [...writers.values()];
       const run = Promise.all([tail, ...pending]).then(async () => {
@@ -514,17 +515,17 @@ export function createApi(catalog, store, services = {}) {
       }
       return run;
     },
-    forget(key) { reads.delete(key); },
-    read(key, fn) {
+    read(key, fn, { fresh = false, ttlMs = 1000 } = {}) {
       const cached = reads.get(key);
-      if (cached && Date.now() < cached.expires) return cached.promise;
+      if (cached && (!fresh || cached.expires === Infinity) && Date.now() < cached.expires) return cached.promise;
       const entry = { expires: Infinity };
       const discard = () => { if (reads.get(key) === entry) reads.delete(key); };
       entry.promise = fn().then(result => {
         // Never extend a check's validity by caching its response.
-        let ttl = key === 'videoipath-check' ? 4000 : 1000;
+        let ttl = ttlMs;
         if (key === 'overview') for (const row of result) {
-          for (const at of [row.communicationEvidence?.observedAt, row.approvalEvidence?.observedAt, row.deviceConnection?.observedAt]) {
+          for (const at of [row.communicationEvidence?.observedAt, row.approvalEvidence?.observedAt, row.deviceConnection?.observedAt,
+            ...(row.standbyReports ?? []).map(report => report.observedAt)]) {
             if (at) ttl = Math.min(ttl, Date.parse(at) + 30000 - Date.now());
           }
         }

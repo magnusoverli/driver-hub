@@ -22,7 +22,8 @@ export function freshObservations<T extends TimedObservations>(read: () => T[]) 
 			if (row.runtimeState && row.runtimeState !== 'unknown' && row.runtimeState !== 'other_target')
 				schedule(row.runtimeObservedAt);
 			if (row.approval !== 'unknown') schedule(row.approvalEvidence?.observedAt);
-			if (row.communication !== 'unknown') schedule(row.communicationEvidence.observedAt);
+			schedule(row.communicationEvidence.observedAt);
+			for (const report of row.standbyReports ?? []) schedule(report.observedAt);
 		}
 		if (!Number.isFinite(next)) return;
 		const timer = setTimeout(

@@ -1312,6 +1312,40 @@ export interface components {
                 /** Format: date-time */
                 observedAt?: string;
                 endpoint?: string;
+                sources?: {
+                    reachability?: {
+                        /**
+                         * Format: date-time
+                         * @description Last successful Hub read of this source, not an upstream device timestamp.
+                         */
+                        lastReadAt?: string;
+                        reason?: string;
+                    };
+                    sync?: {
+                        /**
+                         * Format: date-time
+                         * @description Last successful Hub read of this source, not an upstream device timestamp.
+                         */
+                        lastReadAt?: string;
+                        reason?: string;
+                    };
+                    placement?: {
+                        /**
+                         * Format: date-time
+                         * @description Last successful Hub read of this source, not an upstream device timestamp.
+                         */
+                        lastReadAt?: string;
+                        reason?: string;
+                    };
+                    deviceStatus?: {
+                        /**
+                         * Format: date-time
+                         * @description Last successful Hub read of this source, not an upstream device timestamp.
+                         */
+                        lastReadAt?: string;
+                        reason?: string;
+                    };
+                };
                 device?: {
                     id: string;
                     label?: string;
@@ -1331,11 +1365,50 @@ export interface components {
                 /** Format: date-time */
                 observedAt?: string;
             };
+            /** @description Current-version allocations Nomad wants running and reports running; independent of role. */
+            runningReplicas?: number;
+            retiringAllocations?: {
+                id: string;
+                host?: string;
+                desired: string;
+                status: string;
+                jobVersion?: number;
+                taskState?: string;
+                restarts?: number;
+                lastEvent?: string;
+                logsUrl?: string;
+                /**
+                 * Format: date-time
+                 * @description When the driver task last started in this allocation.
+                 */
+                startedAt?: string;
+                /**
+                 * Format: date-time
+                 * @description When the driver task last stopped or failed in this allocation.
+                 */
+                finishedAt?: string;
+                /** @description Nomad's summary of the allocation, such as "Failed tasks". */
+                description?: string;
+                /** @description Recent driver task events from Nomad, oldest first. */
+                events?: {
+                    type: string;
+                    message?: string;
+                    /** Format: date-time */
+                    time?: string;
+                    exitCode?: number;
+                    failsTask?: boolean;
+                }[];
+            }[];
+            standbyReports?: {
+                allocationId: string;
+                /** Format: date-time */
+                observedAt: string;
+            }[];
             /** @description Requested allocation count for a coordinated driver. */
             replicaCount?: number;
             /** @description Retired allocations reported lost; their exit was not confirmed. */
             lostAllocations?: number;
-            /** @description Fresh standby-ready checks for this device alongside one communicating owner. */
+            /** @description Current allocations reporting passive readiness; independent of owner and exit confirmation. */
             readyStandbys?: number;
             /** @description Allocations confirmed passive by the same checks as readyStandbys. */
             standbyAllocationIds?: string[];
@@ -1428,6 +1501,40 @@ export interface components {
                 /** Format: date-time */
                 observedAt?: string;
                 endpoint?: string;
+                sources?: {
+                    reachability?: {
+                        /**
+                         * Format: date-time
+                         * @description Last successful Hub read of this source, not an upstream device timestamp.
+                         */
+                        lastReadAt?: string;
+                        reason?: string;
+                    };
+                    sync?: {
+                        /**
+                         * Format: date-time
+                         * @description Last successful Hub read of this source, not an upstream device timestamp.
+                         */
+                        lastReadAt?: string;
+                        reason?: string;
+                    };
+                    placement?: {
+                        /**
+                         * Format: date-time
+                         * @description Last successful Hub read of this source, not an upstream device timestamp.
+                         */
+                        lastReadAt?: string;
+                        reason?: string;
+                    };
+                    deviceStatus?: {
+                        /**
+                         * Format: date-time
+                         * @description Last successful Hub read of this source, not an upstream device timestamp.
+                         */
+                        lastReadAt?: string;
+                        reason?: string;
+                    };
+                };
                 device?: {
                     id: string;
                     label?: string;
@@ -1447,11 +1554,50 @@ export interface components {
                 /** Format: date-time */
                 observedAt?: string;
             };
+            /** @description Current-version allocations Nomad wants running and reports running; independent of role. */
+            runningReplicas?: number;
+            retiringAllocations?: {
+                id: string;
+                host?: string;
+                desired: string;
+                status: string;
+                jobVersion?: number;
+                taskState?: string;
+                restarts?: number;
+                lastEvent?: string;
+                logsUrl?: string;
+                /**
+                 * Format: date-time
+                 * @description When the driver task last started in this allocation.
+                 */
+                startedAt?: string;
+                /**
+                 * Format: date-time
+                 * @description When the driver task last stopped or failed in this allocation.
+                 */
+                finishedAt?: string;
+                /** @description Nomad's summary of the allocation, such as "Failed tasks". */
+                description?: string;
+                /** @description Recent driver task events from Nomad, oldest first. */
+                events?: {
+                    type: string;
+                    message?: string;
+                    /** Format: date-time */
+                    time?: string;
+                    exitCode?: number;
+                    failsTask?: boolean;
+                }[];
+            }[];
+            standbyReports?: {
+                allocationId: string;
+                /** Format: date-time */
+                observedAt: string;
+            }[];
             /** @description Requested allocation count for a coordinated driver. */
             replicaCount?: number;
             /** @description Retired allocations reported lost; their exit was not confirmed. */
             lostAllocations?: number;
-            /** @description Fresh standby-ready checks for this device alongside one communicating owner. */
+            /** @description Current allocations reporting passive readiness; independent of owner and exit confirmation. */
             readyStandbys?: number;
             /** @description Allocations confirmed passive by the same checks as readyStandbys. */
             standbyAllocationIds?: string[];
@@ -2629,11 +2775,50 @@ export interface operations {
                         readerConfigured: boolean;
                         /** Format: date-time */
                         observedAt?: string;
+                        /**
+                         * Format: date-time
+                         * @description Hub time when this response was prepared, for measuring the age of observations.
+                         */
+                        asOf?: string;
                         httpStatus?: number | null;
                         /** @description Whether the saved status reader can read VideoIPath. Absent when no reader is saved. A failure applies to every device, so device status is unknown until it is fixed. */
                         reader?: {
                             /** @enum {string} */
-                            state: "reading" | "failing" | "unknown";
+                            state: "reading" | "partial" | "failing" | "unknown";
+                            sources?: {
+                                reachability?: {
+                                    /**
+                                     * Format: date-time
+                                     * @description Last successful Hub read of this source, not an upstream device timestamp.
+                                     */
+                                    lastReadAt?: string;
+                                    reason?: string;
+                                };
+                                sync?: {
+                                    /**
+                                     * Format: date-time
+                                     * @description Last successful Hub read of this source, not an upstream device timestamp.
+                                     */
+                                    lastReadAt?: string;
+                                    reason?: string;
+                                };
+                                placement?: {
+                                    /**
+                                     * Format: date-time
+                                     * @description Last successful Hub read of this source, not an upstream device timestamp.
+                                     */
+                                    lastReadAt?: string;
+                                    reason?: string;
+                                };
+                                deviceStatus?: {
+                                    /**
+                                     * Format: date-time
+                                     * @description Last successful Hub read of this source, not an upstream device timestamp.
+                                     */
+                                    lastReadAt?: string;
+                                    reason?: string;
+                                };
+                            };
                             reason?: string;
                             /** Format: date-time */
                             observedAt?: string;
