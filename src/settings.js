@@ -68,6 +68,7 @@ function valueErrors(field, value) {
 }
 
 const v2Keys = new Set(['schemaVersion', 'inputs', 'controlHealth', 'deviceHealth', 'nodeIdInput', 'videoIPathInputs']);
+export const standbyProtocols = ['nomad-lock-v1', 'nomad-cas-v2'];
 const urlKeys = ['schemes', 'path', 'allowCredentials', 'allowQuery', 'allowFragment'];
 const schemePattern = /^[a-z][a-z0-9+.-]*$/;
 // An absolute path without dot segments (also not as %2E), percent-escapes in uppercase hex.
@@ -81,7 +82,7 @@ export function checkDeclaration(declaration) {
     (declaration.schemaVersion === 3 && key === 'standby')), 'Unsupported declaration property');
   if (declaration.standby !== undefined) {
     const replicas = declaration.inputs.find(f => f?.name === 'replicas');
-    requireRelease(declaration.schemaVersion === 3 && declaration.standby === 'nomad-lock-v1' &&
+    requireRelease(declaration.schemaVersion === 3 && standbyProtocols.includes(declaration.standby) &&
       declaration.controlHealth && replicas?.env === 'DRIVER_REPLICAS' && replicas.type === 'integer' &&
       replicas.required === false && replicas.default === 1 && replicas.minimum === 1 && replicas.maximum === 3,
     'Invalid standby capability or replicas input');

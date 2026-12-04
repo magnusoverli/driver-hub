@@ -1,5 +1,6 @@
 // One export for the authenticated HTTP endpoint and offline client generation.
 import { eventActions, eventOutcomes, resultStates } from './events.js';
+import { standbyProtocols } from './settings.js';
 
 const str = { type: 'string' };
 const bool = { type: 'boolean' };
@@ -124,7 +125,7 @@ const schemas = {
   Error: object({ error: str, code: str, details: anyObject }, ['error', 'code']),
   Validation: object({ valid: bool, errors: fieldErrors }),
   Declaration: object({
-    schemaVersion: { type: 'integer', enum: [1, 2, 3] }, standby: values('nomad-lock-v1'), nodeIdInput: str, videoIPathInputs: object({ url: str, token: str }, []), controlHealth: object({ port: integer, path: str }),
+    schemaVersion: { type: 'integer', enum: [1, 2, 3] }, standby: values(...standbyProtocols), nodeIdInput: str, videoIPathInputs: object({ url: str, token: str }, []), controlHealth: object({ port: integer, path: str }),
     deviceHealth: object({ port: integer, path: str }),
     inputs: array(object(fieldProperties, ['name', 'type', 'required']))
   }, ['schemaVersion', 'inputs']),

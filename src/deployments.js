@@ -10,13 +10,13 @@ import { observationDeadline, placementIssues, requireSecureNomad } from './noma
 import { fingerprint, uuidPattern } from './request-key.js';
 import { selectProfile, validateNodeId } from './deployment-inputs.js';
 import { normalizeLabel } from './labels.js';
-import { isObject } from './settings.js';
+import { isObject, standbyProtocols } from './settings.js';
 import { backupImageClient, IMAGE_HOST, IMAGE_JOB } from './image-distribution.js';
 import { awaitExit, awaitPlacement, handoff, prepareDestination, previewPreparation, unpin, updateSource } from './prewarm.js';
 
 const managed = job => job?.Meta?.managed_by === 'driver-hub';
 const running = job => !job.Stop && job.TaskGroups[0].Count > 0;
-const coordinated = job => job.Meta?.standby === 'nomad-lock-v1';
+const coordinated = job => standbyProtocols.includes(job.Meta?.standby);
 const terminal = a => ['complete', 'failed'].includes(a.ClientStatus);
 const retiredLost = a => a.ClientStatus === 'lost' && a.DesiredStatus === 'stop';
 const releaseRef = spec => `${spec.driverId}/${spec.version}`;
@@ -865,7 +865,7 @@ export class Deployments {
     const image = `${this.registry}/driverhub/${key}@${release.record.image.digest}`;
     const job = createJob({ spec, previous, running, migrated, image, release, label,
       namespace: this.nomad.namespace, datacenters: this.datacenters, architectures: this.imageArchitectures });
-    const requiresExitConfirmation = currentJob && coordinated(job) !== coordinated(currentJob) &&
+    const requiresExitConfirmation = currentJob && job.Meta.standby !== currentJob.Meta?.standby &&
       await this.needsExitConfirmation(currentJob);
     expect(preview || !requiresExitConfirmation || replicasStopped === true,
       'Confirm on the old clients that every driver process has exited before changing standby mode',

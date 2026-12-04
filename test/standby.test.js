@@ -47,6 +47,25 @@ test('changing mode distinguishes a never-started job from missing or partial ex
   assert.equal(current.Meta.standby, undefined);
 });
 
+test('updating a coordinated deployment to another protocol requires stop and confirmed exit', async () => {
+  const current = job({ replicas: 3 }, true);
+  const nextRelease = { ...release, configuration: { ...release.configuration, standby: 'nomad-cas-v2' } };
+  const nomad = { namespace: 'default', get: async () => current, allocations: async () => [{ ClientStatus: 'complete' }],
+    plan: async next => {
+      assert.equal(next.Meta.standby, 'nomad-cas-v2');
+      assert.equal(next.TaskGroups[0].Update.HealthCheck, 'manual');
+      return { currentRevision: current.JobModifyIndex, schedulable: true };
+    } };
+  const hub = new Deployments({ nomad, datacenters: ['dc1'], registry: 'images.test',
+    store: { load: async () => nextRelease }, images: {} });
+  const update = preview => hub.change(spec.nodeId, 'update',
+    { revision: current.JobModifyIndex, version: '1.1.0', settings: { replicas: 3 } }, preview);
+  await assert.rejects(update(true), { code: 'standby_transition' });
+  current.TaskGroups[0].Count = 0;
+  assert.equal((await update(true)).requiresExitConfirmation, true);
+  await assert.rejects(update(false), { code: 'standby_exit_unconfirmed' });
+});
+
 test('manual rollout advances only the current deployment and only allocations with fresh, complementary checks', async () => {
   const current = job({ replicas: 2 }, true);
   const rollout = { ID: randomUUID(), JobID: current.ID, JobVersion: current.Version,
