@@ -3,9 +3,8 @@
 // or from the copies on other clients, so a driver can start while the manager is down.
 import { readFile } from 'node:fs/promises';
 import { distributionServer } from './distribution.js';
-import { ImageCopies, parseWanted } from './image-copies.js';
-import { copyReceipt, prunePackages } from './image-distribution.js';
-import { Images } from './images.js';
+import { copyReceipt, ImageCopies, parseWanted, prunePackages } from './image-copies.js';
+import { ImageStore } from './image-store.js';
 
 const root = process.env.DRIVER_HUB_IMAGES_DIR;
 if (!root) throw new Error('Set DRIVER_HUB_IMAGES_DIR to the directory for image copies');
@@ -15,7 +14,7 @@ const wantedFile = process.env.DRIVER_HUB_WANTED_FILE;
 // This copy's own address, so it does not try to fetch from itself.
 const self = process.env.NOMAD_ADDR_http && `http://${process.env.NOMAD_ADDR_http}`;
 
-const images = new Images(root);
+const images = new ImageStore(root);
 const copies = new ImageCopies(images);
 await prunePackages(process.env.NOMAD_TASK_DIR, process.env.DRIVER_HUB_PACKAGE_FILE)
   .catch(error => console.error('Could not remove an old image service archive:', error.code));

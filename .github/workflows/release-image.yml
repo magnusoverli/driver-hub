@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/release-image.yml'
       - '.github/tests/compose-smoke.mjs'
+      - '.github/tests/image-service-packaging.sh'
       - '.github/tests/updater-migration.py'
       - '.dockerignore'
       - 'Dockerfile'
@@ -55,6 +56,8 @@ jobs:
           docker run --rm -v "$PWD:/app" -w /app node:22-alpine sh -ec 'npm ci && npm test'
       - name: Build the runtime image
         run: docker build --target runtime --tag driver-hub:verify .
+      - name: Verify manager-only changes preserve both Nomad image-service packages
+        run: bash .github/tests/image-service-packaging.sh
       - name: Use the release's Compose plugin for the test installation
         run: |
           docker compose version

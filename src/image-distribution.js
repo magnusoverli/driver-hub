@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { readFile, readdir, stat, unlink } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
 import { pipeline } from 'node:stream/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect } from './errors.js';
+import { copyReceipt } from './image-copies.js';
+
+export { copyReceipt, prunePackages } from './image-copies.js';
 
 // Driver Hub distributes driver images itself. It runs an image service on every eligible Nomad
 // client (a system job), and driver jobs pull from the copy on their own machine. Docker accepts
@@ -17,10 +20,6 @@ export const IMAGE_HOST = `127.0.0.1:${IMAGE_PORT}`;
 export const IMAGE_JOB = 'driverhub-images';
 export const IMAGE_VARIABLE = `nomad/jobs/${IMAGE_JOB}`;
 const CHECK = 'images-copied';
-// A passing check for yesterday's list must not confirm a newly deployed image.
-export const copyReceipt = images => `images-v1:${createHash('sha256').update(JSON.stringify(
-  images.map(({ key, digest }) => [key, digest]).sort(([a], [b]) => a.localeCompare(b))
-)).digest('hex')}`;
 
 export async function backupImageClient(nomad, job, active, now = Date.now()) {
   const group = job.TaskGroups[0];
@@ -50,19 +49,6 @@ const failureEvents = new Set(['Failed Artifact Download', 'Driver Failure', 'Se
   'Not Restarting', 'Template Failure', 'Killing', 'Restarting']);
 const second = 1e9;
 const packageFilename = pkg => `image-service-${pkg.sha256}.tar.gz`;
-const versionedPackage = /^image-service-[0-9a-f]{64}\.tar\.gz$/;
-
-// The task's local directory survives upgrades. Keep the loaded archive for restarts, but
-// don't accumulate a full archive per release alongside the retained driver images.
-export async function prunePackages(directory, current) {
-  if (!directory || !versionedPackage.test(current)) return;
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name !== current &&
-      (entry.name === 'image-service.tar.gz' || versionedPackage.test(entry.name))) {
-      await unlink(join(directory, entry.name));
-    }
-  }
-}
 
 async function readPackageAt(directory) {
   try {
