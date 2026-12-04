@@ -6,8 +6,9 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import tar from 'tar-stream';
 import { InvalidRelease, parseJson, requireRelease, softwareVersion } from './release.js';
+import { digestPattern, ImageStore } from './image-store.js';
 
-export const digestPattern = /^sha256:[0-9a-f]{64}$/;
+export { digestPattern };
 const oci = 'application/vnd.oci.image.';
 const manifestType = `${oci}manifest.v1+json`;
 const indexType = `${oci}index.v1+json`;
@@ -174,9 +175,7 @@ export async function inspectArchive(archive, workspace, signal, retainedImage) 
   } finally { await rm(staging, { recursive: true, force: true }); }
 }
 
-export class Images {
-  constructor(root) { this.root = root; }
-
+export class Images extends ImageStore {
   // Every published image, as the keys and root digests that copies on Nomad clients must hold.
   async list() {
     let names;
@@ -190,16 +189,6 @@ export class Images {
       if (digestPattern.test(info?.digest)) listed.push({ key, digest: info.digest });
     }
     return listed;
-  }
-
-  async info(key) {
-    if (!/^[0-9a-f]{64}$/.test(key)) return null;
-    try {
-      return JSON.parse(await readFile(join(this.root, key, 'verified.json'), 'utf8'));
-    } catch (error) {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    }
   }
 
   // Only for a release no deployment uses: serving replicas then have nothing to pull.

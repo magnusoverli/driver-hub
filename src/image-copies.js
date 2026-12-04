@@ -1,15 +1,34 @@
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { digestPattern } from './images.js';
+import { digestPattern } from './image-store.js';
 
 const keyPattern = /^[0-9a-f]{64}$/;
 const roles = new Set(['manifest', 'config', 'layer']);
 const maxObjects = 4096;
 const maxObject = 8 * 1024 ** 3;
+
+// A passing check for yesterday's list must not confirm a newly deployed image.
+export const copyReceipt = images => `images-v1:${createHash('sha256').update(JSON.stringify(
+  images.map(({ key, digest }) => [key, digest]).sort(([a], [b]) => a.localeCompare(b))
+)).digest('hex')}`;
+
+const versionedPackage = /^image-service-[0-9a-f]{64}\.tar\.gz$/;
+
+// The task's local directory survives upgrades. Keep the loaded archive for restarts, but
+// don't accumulate a full archive per release alongside the retained driver images.
+export async function prunePackages(directory, current) {
+  if (!directory || !versionedPackage.test(current)) return;
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name !== current &&
+      (entry.name === 'image-service.tar.gz' || versionedPackage.test(entry.name))) {
+      await unlink(join(directory, entry.name));
+    }
+  }
+}
 
 // The verified index an image was published with, as another copy or the manager serves it. The
 // root digest comes from Hub's own list, so a source can never substitute another image.

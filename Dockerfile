@@ -1,3 +1,5 @@
+# Pin the client runtime independently of the manager. Bump deliberately for Node/Alpine updates.
+ARG IMAGE_SERVICE_NODE=node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
 FROM docker:29-cli AS docker-tools
 
 # The web frontend is built separately with the toolchain its lockfile was made with (npm >= 11);
@@ -11,30 +13,26 @@ ARG VITE_DRIVER_HUB_VERSION
 ARG VITE_DRIVER_HUB_REVISION
 RUN npm run build
 
-# The image service Driver Hub runs on every Nomad client: Node.js, Hub's code and its
-# dependencies, nothing else. It is built for every client architecture Hub supports, whatever
-# the manager's own. The dependencies are plain JavaScript, so they are installed once and
-# copied, and the other architecture's file system is assembled without running anything in it.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS image-service-deps
-WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+# The Nomad registry uses Node built-ins only. Keep its deployable inputs identical across
+# manager-only releases: no manager source tree, lockfile, dependencies or build identity.
+FROM scratch AS image-service-files
+COPY src/image-service.js src/image-copies.js src/image-store.js src/distribution.js /app/src/
+COPY <<EOF /app/package.json
+{"type":"module"}
+EOF
 
-FROM --platform=linux/amd64 node:22-alpine AS image-service-amd64
-WORKDIR /app
-COPY --from=image-service-deps /app/package.json /app/package-lock.json ./
-COPY --from=image-service-deps /app/node_modules ./node_modules
-COPY src ./src
+FROM --platform=linux/amd64 ${IMAGE_SERVICE_NODE} AS image-service-amd64
+COPY --from=image-service-files /app /app
 
-FROM --platform=linux/arm64 node:22-alpine AS image-service-arm64
-WORKDIR /app
-COPY --from=image-service-deps /app/package.json /app/package-lock.json ./
-COPY --from=image-service-deps /app/node_modules ./node_modules
-COPY src ./src
+FROM --platform=linux/arm64 ${IMAGE_SERVICE_NODE} AS image-service-arm64
+COPY --from=image-service-files /app /app
 
 # Each packed as a `docker save` archive. The manager hands them to the clients through Nomad, so
 # they need no registry or internet access to start the image service.
-FROM image-service-deps AS image-service-package
+FROM --platform=$BUILDPLATFORM ${IMAGE_SERVICE_NODE} AS image-service-package
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY --from=image-service-amd64 / /rootfs/amd64/
 COPY --from=image-service-arm64 / /rootfs/arm64/
 COPY tools/pack-image-service.js ./tools/
