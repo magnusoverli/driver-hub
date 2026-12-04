@@ -2,6 +2,7 @@ import { expect } from './errors.js';
 import { caPath, nodeEnv, resolveDeploymentInputs } from './deployment-inputs.js';
 import { publicCaBundle } from './videoipath-trust.js';
 import { softwareVersion } from './release.js';
+import { standbyProtocols } from './settings.js';
 
 const second = 1e9; // Nomad JSON durations are nanoseconds.
 
@@ -72,7 +73,7 @@ export function createJob({ spec, previous, running, migrated, image, release, n
   expect(arch.length, `The release is built for ${offered.join(', ')}, but Hub's image service runs only on ` +
     `${architectures?.join(', ')} clients`, 422, 'no_image_service_architecture');
   const { controlHealth, deviceHealth } = release.configuration;
-  const replicas = release.configuration.standby === 'nomad-lock-v1' ? spec.settings.replicas ?? 1 : 1;
+  const replicas = standbyProtocols.includes(release.configuration.standby) ? spec.settings.replicas ?? 1 : 1;
   const task = {
     Name: 'driver', Driver: 'docker', Config: { image, volumes, force_pull: false },
     Env: { [nodeEnv]: spec.nodeId }, Templates: templates,
@@ -105,7 +106,7 @@ export function createJob({ spec, previous, running, migrated, image, release, n
     Namespace: namespace, Type: 'service', Datacenters: datacenters,
     Meta: {
       managed_by: 'driver-hub', hub_schema: '1', spec: JSON.stringify(spec), previous: JSON.stringify(previous),
-      ...(replicas > 1 && { standby: 'nomad-lock-v1' }),
+      ...(replicas > 1 && { standby: release.configuration.standby }),
       migrated: String(migrated)
     },
     TaskGroups: [{

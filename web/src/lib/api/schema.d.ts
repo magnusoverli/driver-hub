@@ -1051,7 +1051,7 @@ export interface components {
             /** @enum {integer} */
             schemaVersion: 1 | 2 | 3;
             /** @enum {string} */
-            standby?: "nomad-lock-v1";
+            standby?: "nomad-lock-v1" | "nomad-cas-v2";
             nodeIdInput?: string;
             videoIPathInputs?: {
                 url?: string;
