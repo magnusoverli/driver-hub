@@ -90,6 +90,30 @@ test('Inventory credentials stay in encrypted site settings and are cleared on t
   assert.equal(site.state.videoipath.reader, undefined);
 });
 
+for (const tokenMode of ['shared', 'per-device']) {
+  test(`Nomad namespace changes preserve the ${tokenMode} VideoIPath integration across restarts`, async t => {
+    const root = await temporary(t);
+    const site = await Site.open(root, {}, { client: () => ({ connection: async () => ({ state: 'connected' }) }) });
+    const call = await serve(t, { site });
+    const put = (part, fields) => call('PUT', `/site/${part}`, { revision: site.state.revision, ...fields });
+    assert.equal((await put('nomad', { address: 'nomad.example' })).status, 200);
+    const credentials = tokenMode === 'shared' ? { token: 'fixture-shared' } : { tokens: ['fixture-one', 'fixture-two'] };
+    assert.equal((await put('videoipath', { address: 'vip.example', tokenMode, ...credentials,
+      inventoryReader: { username: 'reader', password: 'fixture-password' } })).status, 200);
+    await site.claim(site.state.videoipath.id, 'device-one');
+    const profile = structuredClone(site.state.videoipath);
+    const assignments = site.describe().videoipath;
+    const switched = await put('nomad', { address: 'https://nomad.example:4646', namespace: 'driverhub' });
+    assert.equal(switched.status, 200);
+    assert.equal(switched.body.nomad.namespace, 'driverhub');
+    assert.deepEqual(switched.body.videoipath, assignments);
+    const reopened = await Site.open(root);
+    assert.deepEqual(reopened.state.videoipath, profile);
+    assert.deepEqual(reopened.describe().videoipath, assignments);
+    assert.equal((await put('nomad', { address: 'other-nomad.example' })).body.videoipath.url, null);
+  });
+}
+
 test('deployment and manager settings are validated, saved with the site and used by deployments', async t => {
   const root = await temporary(t);
   const open = () => Site.open(root, {}, { client: () => ({ address: null, namespace: 'default' }) });

@@ -103,6 +103,8 @@ test('post-start site setup assigns separate durable registration tokens without
     }
     if (path === '/v1/jobs') {
       const { Job, JobModifyIndex } = JSON.parse(req.body);
+      assert.equal(url.searchParams.get('namespace'), 'driverhub');
+      assert.equal(Job.Namespace, 'driverhub');
       jobs.set(Job.ID, { ...Job, JobModifyIndex: JobModifyIndex + 1 });
       return Response.json({ JobModifyIndex: JobModifyIndex + 1, EvalID: randomUUID() });
     }
@@ -119,8 +121,11 @@ test('post-start site setup assigns separate durable registration tokens without
   const put = (part, body) => fetch(`${base}/site/${part}`, { method: 'PUT', headers, body: JSON.stringify(body) });
   assert.equal((await fetch(`${base}/site`, { headers: { Authorization: 'Bearer reader' } })).status, 403);
   assert.equal((await put('nomad', { revision: 0, address: 'nomad.example', token: 'sample-acl' })).status, 200);
+  const switched = await put('nomad', { revision: 1, address: 'nomad.example', namespace: 'driverhub' });
+  assert.equal(switched.status, 200);
+  assert.equal((await switched.json()).nomad.namespace, 'driverhub');
   const values = [randomUUID(), randomUUID()];
-  const plain = await put('videoipath', { revision: 1, address: 'ws://vip.example', tokens: [values[0]] });
+  const plain = await put('videoipath', { revision: 2, address: 'ws://vip.example', tokens: [values[0]] });
   assert.equal(plain.status, 200);
   const refused = await fetch(`${base}/deployments`, { method: 'POST',
     headers: { ...headers, 'Idempotency-Key': randomUUID() }, body: JSON.stringify({

@@ -115,10 +115,8 @@
 	$effect(() => {
 		if (!keepAvailable && tokenChoice === 'keep') untrack(() => (tokenChoice = 'replace'));
 	});
-	const targetChanges = $derived(
-		Boolean(site.data?.nomad.address) &&
-			origin !== null &&
-			(origin !== site.data?.nomad.address || namespace.trim() !== site.data?.nomad.namespace)
+	const addressChanges = $derived(
+		Boolean(site.data?.nomad.address) && origin !== null && origin !== site.data?.nomad.address
 	);
 
 	const addressError = $derived(attempted && !origin ? m.nomad_error_address() : null);
@@ -291,7 +289,7 @@
 			);
 			queryClient.setQueryData(siteKeys.settings(), result);
 			fill(result);
-			toast.success(m.nomad_saved());
+			toast.success(m.nomad_saved({ namespace: result.nomad.namespace }));
 			void queryClient.invalidateQueries({ queryKey: systemKeys.all });
 			void queryClient.invalidateQueries({ queryKey: deploymentKeys.all });
 		} catch (error) {
@@ -547,7 +545,7 @@
 							</Checkbox>
 							{#if plainHttpError}<Callout tone="fail" live>{plainHttpError}</Callout>{/if}
 						{/if}
-						{#if targetChanges && site.data.videoipath.url}
+						{#if addressChanges && site.data.videoipath.url}
 							<Callout tone="warn" title={m.nomad_target_change_title()}>
 								{m.nomad_target_change_body()}
 							</Callout>

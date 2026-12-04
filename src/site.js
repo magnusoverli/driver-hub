@@ -250,10 +250,10 @@ export class Site {
       if (token) requireSecureNomad(address, plainHttp);
       const status = await this.client(next.nomad).connection();
       expect(status.state === 'connected', 'Nomad has no elected leader', 409, 'nomad_not_ready');
-      // Never carry the VideoIPath credential to a different configured cluster/namespace.
+      // A namespace switch changes where jobs run, not the site's VideoIPath integration.
       if (old.nomad.address && !sameTarget) {
         await beforeSwitch?.();
-        next.videoipath = null;
+        if (!sameAddress) next.videoipath = null;
       }
     } else if (service === 'videoipath') {
       next.videoipath = videoProfile(old, input, address);

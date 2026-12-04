@@ -57,13 +57,19 @@
 	const uiOriginError = $derived(
 		attempted && customUi && !nomadUiOrigin(uiOrigin) ? m.nomad_error_ui_origin() : null
 	);
+	const changed = $derived(
+		basis !== null &&
+			(sharedWriters !== basis.deployment.sharedWriters ||
+				customUi !== Boolean(basis.deployment.nomadUiOrigin) ||
+				(customUi && uiOrigin.trim() !== basis.deployment.nomadUiOrigin))
+	);
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		attempted = true;
 		problem = null;
 		if (customUi && !nomadUiOrigin(uiOrigin)) return;
-		if (!basis) return;
+		if (!basis || !changed) return;
 		busy = true;
 		try {
 			const result = await configureDeployment(
@@ -115,7 +121,9 @@
 			{m.nomad_shared_writers()}
 		</Checkbox>
 		<div class="submit">
-			<Button variant="primary" type="submit" {busy}>{m.nomad_jobs_submit()}</Button>
+			<Button variant="primary" type="submit" {busy} disabled={!changed}>
+				{m.nomad_jobs_submit()}
+			</Button>
 			<span class="note">{m.nomad_jobs_note()}</span>
 		</div>
 	</form>

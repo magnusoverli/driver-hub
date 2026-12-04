@@ -38,20 +38,26 @@ test('the Nomad page reports the connection and saves only after reaching the le
 	await expect(form.getByText('Enter a host name, IP address or http(s) URL')).toBeVisible();
 
 	await form.getByLabel('Address', { exact: true }).fill(FAKE_NOMAD_URL);
+	await form.getByLabel('Namespace', { exact: true }).fill('driverhub');
+	await expect(page.getByRole('button', { name: 'Save job settings' })).toBeDisabled();
 	await form.getByLabel('Hub download address').fill('hub.site.example');
 	await form.getByLabel('Datacenters').fill('dc1, dc2');
 	await form.getByRole('button', { name: 'Check and save' }).click();
 	const saved = page
 		.getByRole('region', { name: /Notifications/ })
-		.getByText('Saved. Hub reached the Nomad leader.');
+		.getByText('Connection saved. New driver jobs use namespace driverhub.');
 	await expect(saved).toBeVisible();
 	await page.reload();
+	await expect(form.getByLabel('Namespace', { exact: true })).toHaveValue('driverhub');
 	await expect(form.getByLabel('Datacenters')).toHaveValue('dc1, dc2');
 	await expect(form.getByLabel('Hub download address')).toHaveValue('hub.site.example');
 
+	await form.getByLabel('Namespace', { exact: true }).fill('default');
 	await form.getByLabel('Datacenters').fill('dc1');
 	await form.getByRole('button', { name: 'Check and save' }).click();
-	await expect(saved).toBeVisible();
+	await expect(
+		page.getByText('Connection saved. New driver jobs use namespace default.')
+	).toBeVisible();
 	await expect(form.getByLabel('Datacenters')).toHaveValue('dc1');
 });
 

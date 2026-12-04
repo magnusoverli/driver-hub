@@ -37,7 +37,7 @@ test('Nomad settings distinguish the Hub download address from the optional Noma
 	await override.check();
 	const saved = page
 		.getByRole('region', { name: /Notifications/ })
-		.getByText('Saved. New jobs and device pages use these values.');
+		.getByText('Nomad job settings saved.');
 	await ui.fill('http://nomad.site.example/ui');
 	await jobs.getByRole('button', { name: 'Save' }).click();
 	await expect(jobs.getByText('Enter an HTTP or HTTPS address without a path')).toBeVisible();
