@@ -1344,7 +1344,7 @@ export interface components {
                 detail?: string;
             };
             /** @enum {string} */
-            runtimeState?: "present" | "missing" | "unknown" | "conflict" | "other_target";
+            runtimeState?: "present" | "missing" | "unknown" | "conflict" | "other_target" | "access_denied";
             /** Format: date-time */
             runtimeObservedAt?: string;
             /** @description Hub device revision, independent of the Nomad job modify index. */
@@ -1404,6 +1404,7 @@ export interface components {
             asOf: string;
         };
         DeploymentSummary: {
+            namespace?: string;
             driverId: string;
             version: string;
             /** Format: uuid */
@@ -1456,7 +1457,7 @@ export interface components {
                 detail?: string;
             };
             /** @enum {string} */
-            runtimeState?: "present" | "missing" | "unknown" | "conflict" | "other_target";
+            runtimeState?: "present" | "missing" | "unknown" | "conflict" | "other_target" | "access_denied";
             /** Format: date-time */
             runtimeObservedAt?: string;
             /** @description Hub device revision, independent of the Nomad job modify index. */

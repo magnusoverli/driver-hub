@@ -49,7 +49,7 @@ const deviceState = {
   readyStandbys: { type: 'integer', minimum: 0, maximum: 2, description: 'Fresh standby-ready checks for this device alongside one communicating owner.' },
   deviceConnection: object({ state: values('connected', 'disconnected', 'unknown'), observedAt: date,
     lastExchangeAt: date, detail: str }, ['state']),
-  runtimeState: values('present', 'missing', 'unknown', 'conflict', 'other_target'),
+  runtimeState: values('present', 'missing', 'unknown', 'conflict', 'other_target', 'access_denied'),
   runtimeObservedAt: date,
   deviceRevision: { ...integer, description: 'Hub device revision, independent of the Nomad job modify index.' },
   pendingDeletion: bool
@@ -182,6 +182,7 @@ const schemas = {
   }, [...Object.keys(identity), 'nodeId', 'label', 'settings', 'revision', 'image', 'requiresOriginalStopped',
     'inheritsSite', 'previousVersion', ...Object.keys(observation), 'requested', 'allocations', 'asOf']),
   DeploymentSummary: object({
+    namespace: str,
     ...identity, nodeId: uuid, label: deviceLabel, status: str, revision: integer, requiresOriginalStopped: bool, ...observation, ...deviceState,
     requested: { type: ['string', 'null'], enum: ['stopped', 'running', null],
       description: 'Null when Nomad could not report this deployment; see communicationEvidence.reason.' },

@@ -84,7 +84,8 @@ export async function settleEvents(events, deployments, now = Date.now()) {
   const results = {};
   await Promise.all(open.map(async event => {
     try {
-      const result = await deployments.verify(event);
+      const manager = deployments.forDevice ? deployments.forDevice(event.nodeId) : deployments;
+      const result = await manager.verify(event);
       if (result) results[event.id] = result;
       else if (now - Date.parse(event.at) > SETTLE_DEADLINE_MS) results[event.id] = { state: 'failed', detail: 'timeout' };
     } catch { /* Nomad did not answer; the next read tries again. */ }
@@ -125,11 +126,15 @@ const STATUS_BUDGET_MS = 5000;
 const statusRead = fn => observationDeadline.run(AbortSignal.timeout(STATUS_BUDGET_MS), fn);
 
 async function route(request, catalog, store, services, access, coordinator) {
-  const { deployments, builds, operations, site, localUsers, imports, images, apiTokens, events } = services;
-  // A change may add, use or drop an image, so the copies on the Nomad clients are updated after it.
-  const write = (fn, keys) => coordinator.write(() => fn(services.deployments), keys)
-    .finally(() => { services.distribution?.trigger(); });
+  const { builds, operations, site, localUsers, imports, images, apiTokens, events } = services;
   const { pathname, searchParams } = new URL(request.url, 'http://localhost');
+  const deployment = /^\/api\/v1\/deployments\/([^/]+)(?:\/(start|stop|restart|update|rollback|evaluations|history|label|rollout|recreate|secret|logs))?$/.exec(pathname);
+  const forRoute = manager => deployment && uuidPattern.test(deployment[1]) && manager?.forDevice
+    ? manager.forDevice(deployment[1]) : manager;
+  const deployments = forRoute(services.deployments);
+  // A change may add, use or drop an image, so the copies on the Nomad clients are updated after it.
+  const write = (fn, keys) => coordinator.write(() => fn(forRoute(services.deployments)), keys)
+    .finally(() => { services.distribution?.trigger(); });
   if (pathname === '/api/v1/hub-updates' || pathname.startsWith('/api/v1/hub-updates/')) {
     expect(access === 'admin', 'Updates require administrator access', 403, 'admin_required');
     const updates = services.updates, user = request.operator?.username ?? 'api-admin';
@@ -312,7 +317,6 @@ async function route(request, catalog, store, services, access, coordinator) {
       label: typeof input.label === 'string' ? input.label.trim() : null, driverId: input.driverId, version: input.version },
     () => write(stage));
   }
-  const deployment = /^\/api\/v1\/deployments\/([^/]+)(?:\/(start|stop|restart|update|rollback|evaluations|history|label|rollout|recreate|secret|logs))?$/.exec(pathname);
   if (deployment) {
     expect(deployments, 'Deployments are not configured', 503);
     const [, nodeId, action] = deployment;

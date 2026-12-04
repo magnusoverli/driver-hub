@@ -15,6 +15,7 @@
 	"attention_runtime_unknown": "Nomad could not report the current driver state",
 	"runtime_expired": "Last status observation expired",
 	"runtime_other_target": "Different Nomad target selected",
+	"runtime_namespace_denied": "Nomad denied access to the device namespace",
 	"runtime_conflict": "Job changed outside Hub",
 	"runtime_unknown": "Runtime unavailable",
 	"runtime_pending_delete": "Deletion needs cleanup",

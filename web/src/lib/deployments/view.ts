@@ -111,6 +111,8 @@ export function runtimeIssue(
 			return m.runtime_missing();
 		case 'other_target':
 			return m.runtime_other_target();
+		case 'access_denied':
+			return m.runtime_namespace_denied();
 		case 'conflict':
 			return m.runtime_conflict();
 		case 'unknown':

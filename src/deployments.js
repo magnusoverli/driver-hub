@@ -250,6 +250,29 @@ export class Deployments {
 
   record(nodeId) { return this.journal?.find(nodeId); }
 
+  // Only the namespace comes from the device. Credentials always belong to the current API origin.
+  forRecord(record) {
+    const binding = record?.binding, settings = this.site?.state?.nomad;
+    if (!binding || !settings?.address || binding.address !== settings.address ||
+      binding.address !== this.nomad.address || binding.namespace === this.nomad.namespace ||
+      typeof binding.namespace !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(binding.namespace) ||
+      record.target !== fingerprint('nomad', [binding.address, binding.namespace])) return this;
+    return new Deployments({ ...this, nomad: this.site.client({ ...settings, namespace: binding.namespace }) });
+  }
+
+  forDevice(nodeId) { return this.forRecord(this.record(nodeId)); }
+
+  // Recovery checks the default namespace plus namespaces known from this Hub's own journal.
+  namespaceManagers() {
+    const managers = new Map([[this.nomad.namespace, this]]);
+    for (const record of this.journal?.records.values() ?? []) {
+      if (managers.has(record.binding?.namespace)) continue;
+      const manager = this.forRecord(record);
+      managers.set(manager.nomad.namespace, manager);
+    }
+    return [...managers.values()];
+  }
+
   bound(record) { return record.target === this.identity(record.nodeId).target; }
 
   checkBinding(record) {
@@ -327,6 +350,7 @@ export class Deployments {
     } catch (error) {
       if (!(error instanceof RequestError)) throw error;
       if (error.code === 'job_drift') state = 'conflict';
+      if (error.code === 'nomad_access_denied') state = 'access_denied';
     }
     const { device, nodeId } = record, { spec } = device;
     const reason = `runtime_${state}`;
@@ -342,7 +366,7 @@ export class Deployments {
     const view = detail ? { ...spec, ...base, ...placement, binding: record.binding, image: device.image, inheritsSite: Boolean(spec.videoIPath),
       previousVersion: device.previous?.version ?? null, ...(backup && { backupImageClient: backup }),
       allocations: this.allocationDetails(allocations) } :
-      { ...base, ...placement, allocation };
+      { ...base, ...placement, namespace: record.binding?.namespace, allocation };
     return { view, profile: spec.videoIPath };
   }
 
@@ -407,7 +431,7 @@ export class Deployments {
       // A slow status reader must not consume the Nomad observation budget for the next batch of devices.
       const records = [...this.journal.records.values()].filter(r => r.device);
       const runtimes = await observationDeadline.run(AbortSignal.timeout(3000), () =>
-        mapLimited(records, 8, record => this.savedRuntime(record, false)));
+        mapLimited(records, 8, record => this.forRecord(record).savedRuntime(record, false)));
       const rows = await mapLimited(runtimes, 8, runtime => this.withIntegration(runtime));
       return rows.map(freshObservation);
     }
@@ -546,6 +570,10 @@ export class Deployments {
   }
 
   async restoreRecords() {
+    for (const manager of this.namespaceManagers()) await manager.restoreNamespace();
+  }
+
+  async restoreNamespace() {
     try { await this.checkpointTarget(); }
     catch { console.warn('Some device records could not be reconciled with Nomad; their saved state and release pins are preserved.'); }
     for (const record of this.journal.records.values()) {
@@ -623,7 +651,7 @@ export class Deployments {
       const ref = `${driverId}/${version}`;
       const pins = [...this.journal.records.values()].filter(record => record.refs.includes(ref)).map(record => {
         let use = 'unconfirmed';
-        if (record.device && this.bound(record) && !record.pending && record.deleting === undefined)
+        if (record.device && this.forRecord(record).bound(record) && !record.pending && record.deleting === undefined)
           use = releaseRef(record.device.spec) === ref ? 'current' : 'previous';
         return { nodeId: record.nodeId, use };
       });
@@ -662,6 +690,12 @@ export class Deployments {
   // current deployment and its unmarked allocations, never from a saved write request.
   async advanceStandbyRollouts() {
     if (!this.nomad.address) return;
+    const results = await Promise.allSettled(this.namespaceManagers().map(manager => manager.advanceNamespaceRollouts()));
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+  }
+
+  async advanceNamespaceRollouts() {
     if (this.journal && ![...this.journal.records.values()].some(r => this.bound(r) &&
       [r.device, r.next].some(d => d?.running && d.spec.settings?.replicas > 1))) return;
     const query = new URLSearchParams({ filter: 'Status == "running" and JobID matches "^driverhub-"' });
@@ -698,6 +732,8 @@ export class Deployments {
   // failed, `superseded` when a newer change replaced it first. Null while there is no answer
   // yet, including when Nomad's reply is not what Hub expects.
   async verify({ nodeId, revision, action }) {
+    const record = this.record(nodeId);
+    if (record) this.checkBinding(record);
     const id = jobId(nodeId);
     const history = await this.nomad.call(`job/${id}/versions`, { allowMissing: true });
     if (history === null) return { state: 'superseded', detail: 'job_missing' };
@@ -931,6 +967,9 @@ export class Deployments {
   }
 
   async stage(input, preview = false, key) {
+    // Replays refer to the original device even if the default namespace has since changed.
+    const manager = this.forDevice(input.nodeId ?? key);
+    if (manager !== this) return manager.stage(input, preview, key);
     const label = normalizeLabel(input.label);
     expect(label === undefined || this.journal || this.labels, 'Deployment labels are not configured', 503);
     const result = await this.register(input, preview, key, label);

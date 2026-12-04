@@ -98,9 +98,12 @@ test('device identity, desired state, pins and token survive purge, outage, rest
     secret: true, env: 'DEVICE_PASSWORD' }] };
   for (const version of ['1.0.0', '2.0.0']) await retain(store, version, declaration);
   const fake = fakeNomad(), nodeId = randomUUID(), jobId = `driverhub-${nodeId}`, allocation = randomUUID();
-  let offline = false;
+  const studio = fakeNomad();
+  let offline = false, denyDefault = false;
   const client = n => new Nomad(n.address, n.token, n.namespace, async (url, init) => {
     if (offline) return new Response('', { status: 503 });
+    if (url.searchParams.get('namespace') === 'studio') return studio.request(url, init);
+    if (denyDefault) return new Response(null, { status: 403 });
     if (url.pathname === `/v1/client/fs/logs/${allocation}`) {
       assert.equal(url.searchParams.get('task'), 'driver');
       return new Response('runtime output');
@@ -115,10 +118,10 @@ test('device identity, desired state, pins and token survive purge, outage, rest
     images, get deployments() { return manager(); } }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const call = async (method, path, data, viewer = false) => {
+  const call = async (method, path, data, viewer = false, requestKey = nodeId) => {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`, {
       method, headers: { authorization: `Bearer ${viewer ? 'reader' : 'admin'}`, 'content-type': 'application/json',
-        'idempotency-key': nodeId }, body: data && JSON.stringify(data) });
+        'idempotency-key': requestKey }, body: data && JSON.stringify(data) });
     return { status: res.status, body: await res.json() };
   };
   const path = `/deployments/${nodeId}`;
@@ -132,6 +135,21 @@ test('device identity, desired state, pins and token survive purge, outage, rest
   assert.equal(device.runtimeState, 'missing');
   const repair = revision => call('POST', `${path}/recreate`, { deviceRevision: revision });
   assert.equal((await repair(device.deviceRevision)).status, 200);
+  // The default for new jobs changes; the existing device, its secrets and its lifecycle do not move.
+  assert.equal((await call('PUT', '/site/nomad', {
+    address: 'https://one.example', namespace: 'studio', revision: site.state.revision
+  })).status, 200);
+  const newId = randomUUID();
+  assert.equal((await call('POST', '/deployments', { ...input, inheritSite: false }, false, newId)).status, 200);
+  assert.equal(studio.jobs.get(`driverhub-${newId}`).Namespace, 'studio');
+  assert.ok(!studio.jobs.has(jobId));
+  const both = (await call('GET', '/deployments')).body.deployments;
+  assert.ok(both.some(d => d.nodeId === nodeId && d.namespace === 'default' && d.runtimeState === 'present'));
+  assert.ok(both.some(d => d.nodeId === newId && d.namespace === 'studio' && d.runtimeState === 'present'));
+  denyDefault = true;
+  assert.equal((await call('GET', path)).body.runtimeState, 'access_denied');
+  assert.equal((await call('POST', `${path}/start`, { revision: 0 })).body.code, 'nomad_access_denied');
+  denyDefault = false;
   device = (await call('GET', path)).body;
   const secret = { key: 'pw', value: 'never-in-the-record', deviceRevision: device.deviceRevision };
   assert.equal((await call('PUT', `${path}/secret`, secret, true)).status, 403);
@@ -156,7 +174,7 @@ test('device identity, desired state, pins and token survive purge, outage, rest
   assert.equal(device.previousVersion, '1.0.0');
   assert.equal(device.image, original.TaskGroups[0].Tasks[0].Config.image);
   assert.deepEqual(device.settings, input.settings);
-  assert.equal((await call('GET', '/deployments')).body.deployments[0].runtimeState, 'missing');
+  assert.equal((await call('GET', '/deployments')).body.deployments.find(d => d.nodeId === nodeId).runtimeState, 'missing');
   assert.equal((await call('POST', '/deployments', input)).body.replayed, true);
   assert.equal(fake.jobs.size, 0);
   assert.equal((await call('DELETE', '/retained/meter/1.0.0')).body.code, 'release_in_use');
@@ -181,6 +199,10 @@ test('device identity, desired state, pins and token survive purge, outage, rest
   assert.equal((await call('POST', `${path}/start`, { revision: recovered.body.revision })).body.code, 'original_stop_required');
   assert.equal((await call('POST', `${path}/start`, { revision: recovered.body.revision, originalStopped: true })).status, 200);
   assert.equal((await call('GET', path)).body.label, 'New name');
+  const stopped = await call('POST', `${path}/stop`, { revision: (await call('GET', path)).body.revision });
+  assert.equal((await call('DELETE', `${path}?revision=${stopped.body.revision}`)).status, 200);
+  assert.ok(!fake.jobs.has(jobId));
+  assert.ok(studio.jobs.has(`driverhub-${newId}`));
 });
 
 test('deployments, VideoIPath tokens and retained releases are removed only when nothing depends on them', async t => {

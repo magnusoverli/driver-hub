@@ -145,6 +145,9 @@
 						{/if}
 						<span class="meta">
 							<span class="mono" title={row.nodeId}>{shortId(row.nodeId)}</span>
+							{#if row.namespace}
+								<span>{m.nomad_namespace()}: <span class="mono">{row.namespace}</span></span>
+							{/if}
 							{#if row.requiresOriginalStopped}
 								<Badge tone="warn">{m.deployments_badge_migration()}</Badge>
 							{/if}

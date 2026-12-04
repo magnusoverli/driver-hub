@@ -46,6 +46,7 @@ test('the list shows each device with what Hub can verify, and keeps the view in
 	const row = (name: string | RegExp) => page.getByRole('row', { name });
 	const cell = (name: RegExp, column: string) => row(name).locator(`[data-column="${column}"]`);
 	await expect(cell(/Studio 3 meter/, 'state')).toHaveText('Running');
+	await expect(row(/Studio 3 meter/)).toContainText('Namespace: default');
 	await expect(cell(/Studio 3 meter/, 'control')).toHaveText('Passing');
 	await expect(cell(/Studio 3 meter/, 'device-connection')).toHaveText(
 		'Not supported by this driver'
