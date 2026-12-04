@@ -5,7 +5,6 @@ import { checkDeclaration, validateSettings } from '../src/settings.js';
 
 // The cases the external drivers repository and Hub agreed on (see fixtures/driver-config).
 const read = name => JSON.parse(readFileSync(new URL(`fixtures/driver-config/${name}`, import.meta.url), 'utf8'));
-const declarations = read('driver-config-v2.cases.json');
 const values = read('driver-config-values.cases.json');
 
 /** JSON Merge Patch (RFC 7386): objects merge, anything else (arrays included) replaces. */
@@ -19,7 +18,8 @@ function merge(target, patch) {
   return result;
 }
 
-test('declarations are valid or refused exactly as the shared cases say', () => {
+for (const version of [2, 3]) test(`v${version} declarations match the shared contract`, () => {
+  const declarations = read(`driver-config-v${version}.cases.json`);
   for (const item of declarations.cases) {
     const document = structuredClone(merge(declarations.base, item.patch ?? {}));
     let valid = true;

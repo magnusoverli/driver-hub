@@ -70,7 +70,20 @@
 <div class="fields">
 	{#each fields as field (field.name)}
 		{@const problem = showProblems ? (problems.get(field.name) ?? null) : null}
-		{#if field.type === 'boolean'}
+		{#if form.standby && field.name === 'replicas'}
+			<div>
+				<RadioGroup
+					legend={m.configuration_redundancy()}
+					options={[
+						{ value: '1', label: m.configuration_single_instance() },
+						{ value: '2', label: m.configuration_one_standby() },
+						{ value: '3', label: m.configuration_two_standbys() }
+					]}
+					bind:value={() => values[field.name] || '1', (value: string) => set(field.name, value)}
+				/>
+				{#if problem}<p class="problem">{problem}</p>{/if}
+			</div>
+		{:else if field.type === 'boolean'}
 			<div>
 				<RadioGroup
 					inline

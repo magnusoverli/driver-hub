@@ -95,5 +95,5 @@ export function deployForm(configuration, input, siteProfile) {
     if (field.source !== 'operator') delete field.default;
     else if (field.secret) field.secretRefPattern = secretKey.source;
   }
-  return { inheritsSite: Boolean(profile), fields, validation };
+  return { inheritsSite: Boolean(profile), ...(configuration.standby && { standby: configuration.standby }), fields, validation };
 }

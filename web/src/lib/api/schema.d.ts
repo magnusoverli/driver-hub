@@ -1051,7 +1051,7 @@ export interface components {
             /** @enum {integer} */
             schemaVersion: 1 | 2 | 3;
             /** @enum {string} */
-            standby?: "nomad-lock-v1" | "nomad-cas-v2";
+            standby?: "nomad-cas-v2" | "nomad-lock-v1";
             nodeIdInput?: string;
             videoIPathInputs?: {
                 url?: string;
@@ -1092,6 +1092,8 @@ export interface components {
         };
         DeployForm: {
             inheritsSite: boolean;
+            /** @enum {string} */
+            standby?: "nomad-cas-v2" | "nomad-lock-v1";
             fields: {
                 name: string;
                 /** @enum {string} */

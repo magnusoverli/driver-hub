@@ -29,11 +29,16 @@ const site = { id: 'site1', url: 'wss://vip.site.example/x-driver/v1', mode: 'pe
 const nodeId = '087aa0f0-8ee9-49f0-aa74-127014499fc1';
 
 test('standby is opted into by the release and enabled by the deployment', () => {
-  const config = { ...declaration(), schemaVersion: 3, standby: 'nomad-lock-v1' };
+  const config = { ...declaration(), schemaVersion: 3, standby: 'nomad-cas-v2' };
+  assert.throws(() => checkDeclaration({ ...config, standby: 'future-v4' }), /Unsupported standby protocol: future-v4/);
+  assert.throws(() => checkDeclaration({ ...config, controlHealth: undefined }), /requires a controlHealth/);
   assert.throws(() => checkDeclaration(config), /replicas/);
   config.inputs.push({ name: 'replicas', type: 'integer', required: false, env: 'DRIVER_REPLICAS',
     default: 1, minimum: 1, maximum: 3 });
   const configuration = checkDeclaration(config);
+  assert.equal(deployForm(configuration, {}, null).standby, 'nomad-cas-v2');
+  assert.equal(deployForm(declaration(), {}, null).standby, undefined);
+  assert.equal(checkDeclaration({ ...config, standby: 'nomad-lock-v1' }).standby, 'nomad-lock-v1');
   assert.throws(() => checkDeclaration({ ...config, schemaVersion: 2 }));
   assert.throws(() => checkDeclaration({ ...config, controlHealth: { port: 80, path: '/standby' } }));
   const group = (replicas, running = true) => createJob({
