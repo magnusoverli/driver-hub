@@ -166,17 +166,9 @@ export function tokenProblem(token: string): string | null {
 /** How the saved Nomad ACL token is treated when the connection is saved. */
 export type NomadTokenChoice = 'keep' | 'replace' | 'none';
 
-/**
- * The manager keeps a saved token only for the same address and namespace, so a token for one
- * cluster is never sent to another. Elsewhere the operator enters one or chooses none.
- */
-export function canKeepNomadToken(site: Site, origin: string | null, namespace: string): boolean {
-	return (
-		site.nomad.tokenConfigured &&
-		origin !== null &&
-		origin === site.nomad.address &&
-		namespace.trim() === site.nomad.namespace
-	);
+/** Nomad checks the token's policies in the selected namespace on the same API origin. */
+export function canKeepNomadToken(site: Site, origin: string | null): boolean {
+	return site.nomad.tokenConfigured && origin !== null && origin === site.nomad.address;
 }
 
 /** A plain-HTTP address on another machine: the manager sends a token there only when allowed. */

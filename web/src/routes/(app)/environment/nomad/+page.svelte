@@ -111,10 +111,7 @@
 	// Only a token on its way to another machine over plain HTTP needs the operator's permission.
 	const remotePlain = $derived(isRemotePlainHttp(origin));
 	const sendsToken = $derived(tokenChoice !== 'none');
-	const keepAvailable = $derived(
-		site.data ? canKeepNomadToken(site.data, origin, namespace) : false
-	);
-	// A token is only kept for the cluster and namespace it was saved for.
+	const keepAvailable = $derived(site.data ? canKeepNomadToken(site.data, origin) : false);
 	$effect(() => {
 		if (!keepAvailable && tokenChoice === 'keep') untrack(() => (tokenChoice = 'replace'));
 	});

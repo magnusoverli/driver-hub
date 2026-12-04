@@ -152,6 +152,30 @@ test('a token goes to a remote Nomad over plain HTTP only once an administrator 
   assert.equal((await call('PUT', '/site/nomad', { revision: 2, address: cluster.address, plainHttp: false })).status, 422);
 });
 
+test('namespace changes use the saved Nomad token, check access before saving and never forward it to another origin', async t => {
+  const root = await temporary(t);
+  const sent = [];
+  const client = settings => new Nomad(settings.address, settings.token, settings.namespace, async (url, request) => {
+    sent.push([url.origin, url.searchParams.get('namespace'), request.headers['X-Nomad-Token']]);
+    if (url.pathname === '/v1/status/leader') return Response.json('test-leader');
+    return url.searchParams.get('namespace') === 'denied' ? new Response(null, { status: 403 }) : Response.json([]);
+  });
+  const site = await Site.open(root, {}, { client });
+  const call = await serve(t, { site });
+  const put = (address, fields) => call('PUT', '/site/nomad', { address, revision: site.state.revision, ...fields });
+  const address = 'https://nomad.example:4646';
+  assert.equal((await put(address, { token: 'fixture-acl' })).status, 200);
+  assert.equal((await put(address, { namespace: 'denied' })).body.code, 'nomad_access_denied');
+  assert.deepEqual(sent.at(-1), [address, 'denied', 'fixture-acl']);
+  assert.equal(site.describe().nomad.namespace, 'default');
+  assert.equal((await put('nomad.example', { namespace: 'studio' })).body.nomad.tokenConfigured, true);
+  assert.deepEqual(sent.at(-1), [address, 'studio', 'fixture-acl']);
+  assert.equal((await Site.open(root)).state.nomad.token, 'fixture-acl');
+  const other = 'https://nomad.example:8443';
+  assert.equal((await put(other, {})).body.nomad.tokenConfigured, false);
+  assert.ok(sent.filter(([origin]) => origin === other).every(([, , token]) => token === undefined));
+});
+
 test('the Hub download address is validated, saved across restarts and preserved when omitted', async t => {
   const root = await temporary(t);
   const open = () => Site.open(root, {}, { client: () => ({ connection: async () => ({ state: 'connected' }) }) });

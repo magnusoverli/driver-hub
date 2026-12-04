@@ -239,18 +239,19 @@ export class Site {
       expect(typeof namespace === 'string' && /^[a-zA-Z0-9_-]+$/.test(namespace), 'Invalid Nomad namespace');
       expect(Array.isArray(datacenters) && datacenters.length && datacenters.every(dc =>
         typeof dc === 'string' && /^[\w.*-]+$/.test(dc)), 'Expected Nomad datacenters');
-      const same = address === old.nomad.address && namespace === old.nomad.namespace;
-      const token = input.token === undefined && same ? old.nomad.token : input.token == null ? null : credential(input.token);
+      const sameAddress = address === old.nomad.address;
+      const sameTarget = sameAddress && namespace === old.nomad.namespace;
+      const token = input.token === undefined && sameAddress ? old.nomad.token : input.token == null ? null : credential(input.token);
       const plainHttp = choose(input, { plainHttp: Boolean(old.nomad.plainHttp) }, 'plainHttp', flag);
       const { distributionAddress = old.nomad.distributionAddress ?? null } = input;
       if (distributionAddress !== null) parseAddress(distributionAddress);
       next.nomad = { address, namespace, datacenters, token, plainHttp, distributionAddress,
-        setupHost: setupHost ?? (same ? old.nomad.setupHost : null) ?? null };
+        setupHost: setupHost ?? (sameTarget ? old.nomad.setupHost : null) ?? null };
       if (token) requireSecureNomad(address, plainHttp);
       const status = await this.client(next.nomad).connection();
       expect(status.state === 'connected', 'Nomad has no elected leader', 409, 'nomad_not_ready');
       // Never carry the VideoIPath credential to a different configured cluster/namespace.
-      if (old.nomad.address && !same) {
+      if (old.nomad.address && !sameTarget) {
         await beforeSwitch?.();
         next.videoipath = null;
       }

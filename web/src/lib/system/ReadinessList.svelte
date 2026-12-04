@@ -5,8 +5,6 @@
 	import { resolve } from '$app/paths';
 	import { m } from '#lib/paraglide/messages.js';
 	import Spinner from '#lib/ui/Spinner.svelte';
-	import { clock } from '#lib/time/clock.svelte.js';
-	import { formatRelative, formatTimestamp } from '#lib/time/format.js';
 	import type { ReadinessItem, ReadinessState } from './readiness';
 
 	let { items, showSettings }: { items: ReadinessItem[]; showSettings: boolean } = $props();
@@ -43,11 +41,6 @@
 			<span class="text">
 				<span class="label">{item.label}</span>
 				<span class="detail">{item.detail}</span>
-				{#if item.observedAt}
-					<time class="detail" datetime={item.observedAt} title={formatTimestamp(item.observedAt)}>
-						{m.deployments_updated({ time: formatRelative(item.observedAt, clock.now) })}
-					</time>
-				{/if}
 			</span>
 			{#if showSettings && item.settingsRoute}
 				<a class="settings" href={resolve(item.settingsRoute)}>{m.readiness_open_settings()}</a>

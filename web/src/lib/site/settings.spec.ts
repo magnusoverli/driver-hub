@@ -67,17 +67,13 @@ describe('site addresses', () => {
 });
 
 describe('Nomad connection form', () => {
-	it('keeps a saved token only for the same address and namespace', () => {
+	it('can keep a saved token for any namespace on the same Nomad origin', () => {
 		const same = nomadOrigin('nomad.site.example');
-		expect(canKeepNomadToken(site, same, 'driverhub')).toBe(true);
-		expect(canKeepNomadToken(site, same, 'other')).toBe(false);
-		expect(canKeepNomadToken(site, nomadOrigin('other.example'), 'driverhub')).toBe(false);
+		expect(canKeepNomadToken(site, same)).toBe(true);
+		expect(canKeepNomadToken(site, nomadOrigin('other.example'))).toBe(false);
+		expect(canKeepNomadToken(site, nomadOrigin('http://nomad.site.example:4646'))).toBe(false);
 		expect(
-			canKeepNomadToken(
-				{ ...site, nomad: { ...site.nomad, tokenConfigured: false } },
-				same,
-				'driverhub'
-			)
+			canKeepNomadToken({ ...site, nomad: { ...site.nomad, tokenConfigured: false } }, same)
 		).toBe(false);
 	});
 

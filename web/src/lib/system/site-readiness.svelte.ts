@@ -38,8 +38,7 @@ export function useSiteReadiness(): { readonly items: ReadinessItem[] } {
 			clients: clients.data,
 			clientsError: clients.error,
 			videoipath: vip.data,
-			videoipathError: vip.error,
-			updatedAt: { nomad: nomad.dataUpdatedAt, images: images.dataUpdatedAt }
+			videoipathError: vip.error
 		})
 	);
 	return {

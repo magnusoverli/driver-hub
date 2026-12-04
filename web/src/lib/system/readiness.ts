@@ -27,7 +27,6 @@ export interface ReadinessItem {
 	label: string;
 	state: ReadinessState;
 	detail: string;
-	observedAt?: string;
 	/** Where an administrator changes it in Hub. */
 	settingsRoute?: '/(app)/environment/nomad' | '/(app)/environment/videoipath';
 }
@@ -42,8 +41,6 @@ export interface ReadinessInput {
 	clientsError?: unknown;
 	videoipath?: VideoIPathStatus;
 	videoipathError?: unknown;
-	/** When Hub last answered about Nomad and image distribution, in epoch milliseconds. */
-	updatedAt?: { nomad?: number; images?: number };
 }
 
 function imagesItem({ images, imagesError }: ReadinessInput): ReadinessItem {
@@ -118,7 +115,7 @@ function nomadItem({ nomad, nomadError, clients, clientsError }: ReadinessInput)
 export function siteReadiness(input: ReadinessInput): ReadinessItem[] {
 	const { capabilities, videoipath, videoipathError } = input;
 	const checking = { state: 'checking' as const, detail: m.readiness_checking() };
-	let target: Pick<ReadinessItem, 'state' | 'detail' | 'observedAt'> = checking;
+	let target: Pick<ReadinessItem, 'state' | 'detail'> = checking;
 	if (capabilities && !capabilities.videoIPathConfigured) {
 		target = { state: 'optional', detail: m.readiness_videoipath_missing() };
 	} else if (capabilities) {
@@ -136,7 +133,6 @@ export function siteReadiness(input: ReadinessInput): ReadinessItem[] {
 							: answered
 								? 'ready'
 								: 'attention',
-				observedAt: videoipath.observedAt,
 				detail: [
 					unverified
 						? m.readiness_videoipath_configured()
@@ -158,16 +154,14 @@ export function siteReadiness(input: ReadinessInput): ReadinessItem[] {
 			};
 		}
 	}
-	const at = (item: ReadinessItem, time?: number) =>
-		time ? { ...item, observedAt: new Date(time).toISOString() } : item;
 	return [
-		at(nomadItem(input), input.updatedAt?.nomad),
+		nomadItem(input),
 		{
 			id: 'videoipath',
 			label: m.readiness_videoipath(),
 			settingsRoute: '/(app)/environment/videoipath',
 			...target
 		},
-		at(imagesItem(input), input.updatedAt?.images)
+		imagesItem(input)
 	];
 }
