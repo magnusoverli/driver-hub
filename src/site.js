@@ -2,23 +2,25 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
-import { expect } from './errors.js';
-import { Nomad, requireSecureNomad } from './nomad.js';
+import { expect, RequestError } from './errors.js';
+import { Nomad, relocatedNomadRequest, requireSecureNomad } from './nomad.js';
 import { DeploymentJournal } from './deployment-journal.js';
 import { parseAddress } from './image-distribution.js';
 
-function endpoint(value, service) {
+function endpoint(value, service, previousAddress) {
   expect(typeof value === 'string' && value.length > 0 && value.length <= 2048 &&
     !/[\s\\?#@]/.test(value), 'Expected a site IP address or hostname');
   const explicit = value.includes('://');
   const host = isIP(value) === 6 ? `[${value}]` : value;
   let url;
   const vip = service === 'videoipath';
-  try { url = new URL(explicit ? value : `${vip ? 'wss' : 'https'}://${host}`); } catch { expect(false, 'Invalid endpoint address'); }
+  const previous = previousAddress && new URL(previousAddress);
+  const protocol = previous?.protocol ?? (vip ? 'wss:' : 'https:');
+  try { url = new URL(explicit ? value : `${protocol}//${host}`); } catch { expect(false, 'Invalid endpoint address'); }
   expect((vip ? ['ws:', 'http:', 'wss:', 'https:'] : ['http:', 'https:']).includes(url.protocol) &&
     (url.pathname === '/' || (vip && url.pathname === '/x-driver/v1')), 'Invalid endpoint protocol or path');
   if (vip) return `${['https:', 'wss:'].includes(url.protocol) ? 'wss' : 'ws'}://${url.host}/x-driver/v1`;
-  if (!explicit && !url.port && !host.endsWith(':443')) url.port = '4646';
+  if (!explicit && !/:\d+\/?$/.test(host)) url.port = previous ? previous.port : '4646';
   return url.origin;
 }
 
@@ -40,7 +42,7 @@ const initialState = () => ({
 
 // The fields each part of the site settings accepts, besides the revision.
 const fields = {
-  nomad: ['address', 'token', 'namespace', 'datacenters', 'plainHttp', 'distributionAddress'],
+  nomad: ['address', 'token', 'namespace', 'datacenters', 'plainHttp', 'distributionAddress', 'sameCluster', 'saveOnly'],
   videoipath: ['address', 'token', 'tokenMode', 'tokens', 'inventoryReader'],
   deployment: ['nomadUiOrigin', 'sharedWriters'],
   manager: ['buildsEnabled', 'timings']
@@ -122,15 +124,16 @@ async function keyFor(directory, mountedKey, create) {
 export class Site {
   // `initial` overrides parts of the state of a site that has never been saved.
   // `buildsAvailable` says whether this manager's image can run source builds at all.
-  static async open(directory, initial = {}, { keyFile, buildsAvailable = false, client = settings =>
-    new Nomad(settings.address, settings.token, settings.namespace, fetch, { plainHttp: settings.plainHttp }) } = {}) {
+  static async open(directory, initial = {}, { keyFile, buildsAvailable = false, clusterOrigins = '', client = (settings, request) =>
+    new Nomad(settings.address, settings.token, settings.namespace, request, { plainHttp: settings.plainHttp }) } = {}) {
     const site = new Site();
     site.directory = directory;
     site.journal = await DeploymentJournal.open(join(directory, 'deployments'));
     site.file = join(directory, 'site.enc');
     site.keyFile = keyFile;
-    site.client = client;
+    site.makeClient = client;
     site.buildsAvailable = buildsAvailable;
+    site.clusterOrigins = new Set(clusterOrigins.split(/[\s,]+/).filter(Boolean).map(uiOrigin));
     site.pending = Promise.resolve();
     let bytes;
     try { bytes = await readFile(site.file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
@@ -144,6 +147,25 @@ export class Site {
         [part, { ...fresh[part], ...values }])) };
     }
     return site;
+  }
+
+  client(settings, authority = this.state.nomadClusters?.[settings.address]) {
+    const { address, token, namespace, plainHttp } = settings;
+    try {
+      if (token) requireSecureNomad(address, plainHttp);
+      if (authority && authority !== address && !(this.clusterOrigins.has(authority) && this.clusterOrigins.has(address))) {
+        const previous = new URL(authority), target = new URL(address);
+        expect(previous.protocol === 'https:' && target.protocol === 'https:' && previous.port === target.port,
+          'To connect at this address, authorize both Nomad API origins in DRIVER_HUB_NOMAD_CLUSTER_ORIGINS on the Hub host', 422);
+        return this.makeClient(settings, relocatedNomadRequest(authority));
+      }
+      return this.makeClient(settings, fetch);
+    } catch (error) {
+      if (!(error instanceof RequestError)) throw error;
+      // Settings can be saved offline. Surface the reason on connection/status reads
+      // without giving this client a credential or a transport to the unverified host.
+      return new Nomad(address, null, namespace, async () => { throw error; });
+    }
   }
 
   describe() {
@@ -232,30 +254,48 @@ export class Site {
       next.manager = { buildsEnabled: choose(input, old.manager, 'buildsEnabled', flag),
         timings: choose(input, old.manager, 'timings', flag) };
     }
-    const address = ['nomad', 'videoipath'].includes(service) && endpoint(input.address, service);
     if (service === 'nomad') {
+      const sameCluster = input.sameCluster !== undefined && flag(input.sameCluster);
+      const saveOnly = input.saveOnly !== undefined && flag(input.saveOnly);
+      const address = endpoint(input.address === undefined ? old.nomad.address : input.address, service,
+        sameCluster ? old.nomad.address : null);
       const namespace = input.namespace ?? old.nomad.namespace;
       const datacenters = input.datacenters ?? old.nomad.datacenters;
       expect(typeof namespace === 'string' && /^[a-zA-Z0-9_-]+$/.test(namespace), 'Invalid Nomad namespace');
       expect(Array.isArray(datacenters) && datacenters.length && datacenters.every(dc =>
         typeof dc === 'string' && /^[\w.*-]+$/.test(dc)), 'Expected Nomad datacenters');
       const sameAddress = address === old.nomad.address;
-      const sameTarget = sameAddress && namespace === old.nomad.namespace;
-      const token = input.token === undefined && sameAddress ? old.nomad.token : input.token == null ? null : credential(input.token);
+      const move = sameCluster && !sameAddress;
+      const keepCluster = sameAddress || move;
+      const sameTarget = keepCluster && namespace === old.nomad.namespace;
+      const token = input.token === undefined && keepCluster ? old.nomad.token : input.token == null ? null : credential(input.token);
       const plainHttp = choose(input, { plainHttp: Boolean(old.nomad.plainHttp) }, 'plainHttp', flag);
       const { distributionAddress = old.nomad.distributionAddress ?? null } = input;
       if (distributionAddress !== null) parseAddress(distributionAddress);
+      // Journal keys include the original cluster address. Keep that identity across IP
+      // moves without rewriting device files, including legacy and multi-namespace records.
+      const clusters = old.nomadClusters ?? {};
+      if (move) {
+        expect(old.nomad.address, 'Configure a Nomad cluster before editing its address');
+        const binding = clusters[old.nomad.address] ?? old.nomad.address;
+        expect(!((clusters[address] && clusters[address] !== binding) ||
+          (address !== binding && [...this.journal.records.values()].some(r => r.binding?.address === address))),
+        'This address already belongs to a different saved cluster', 409);
+        next.nomadClusters = { ...clusters, [old.nomad.address]: binding, [address]: binding };
+      }
       next.nomad = { address, namespace, datacenters, token, plainHttp, distributionAddress,
-        setupHost: setupHost ?? (sameTarget ? old.nomad.setupHost : null) ?? null };
-      if (token) requireSecureNomad(address, plainHttp);
-      const status = await this.client(next.nomad).connection();
-      expect(status.state === 'connected', 'Nomad has no elected leader', 409, 'nomad_not_ready');
+        setupHost: keepCluster ? old.nomad.setupHost ?? null : setupHost ?? null };
+      if (!saveOnly) {
+        const status = await this.client(next.nomad, next.nomadClusters?.[address]).connection();
+        expect(status.state === 'connected', 'Nomad has no elected leader', 409, 'nomad_not_ready');
+      }
       // A namespace switch changes where jobs run, not the site's VideoIPath integration.
       if (old.nomad.address && !sameTarget) {
         await beforeSwitch?.();
-        if (!sameAddress) next.videoipath = null;
+        if (!keepCluster) next.videoipath = null;
       }
     } else if (service === 'videoipath') {
+      const address = endpoint(input.address, service);
       next.videoipath = videoProfile(old, input, address);
       const reader = inventoryReader(input.inventoryReader, old.videoipath, address);
       if (reader) next.videoipath.reader = reader;

@@ -260,15 +260,16 @@ export class Deployments {
     const { nomad, videoipath, deployment } = site.state;
     // Only this non-secret snapshot is safe to carry in Nomad job metadata.
     const profile = videoipath && { id: videoipath.id, url: videoipath.url, mode: videoipath.mode };
-    return new Deployments({ ...services, site, profile, nomad: site.client(nomad), datacenters: nomad.datacenters,
+    return new Deployments({ ...services, site, profile, nomad: site.client(nomad),
+      bindingAddress: site.state.nomadClusters?.[nomad.address] ?? nomad.address, datacenters: nomad.datacenters,
       registry: IMAGE_HOST, nomadUi: deployment.nomadUiOrigin ?? nomad.address, sharedWriters: deployment.sharedWriters });
   }
 
   // `imageArchitectures`: client architectures Hub's image service runs on; unset, any the image has.
   constructor({ nomad, store, images, registry, datacenters, site, profile, labels, nomadUi, sharedWriters,
-    imageArchitectures, inventory }) {
+    imageArchitectures, inventory, bindingAddress = nomad.address }) {
     Object.assign(this, { nomad, store, images, registry, datacenters, site, profile, labels, nomadUi, sharedWriters,
-      imageArchitectures, inventory });
+      imageArchitectures, inventory, bindingAddress });
   }
 
   label(nodeId) {
@@ -283,8 +284,8 @@ export class Deployments {
   // Only the namespace comes from the device. Credentials always belong to the current API origin.
   forRecord(record) {
     const binding = record?.binding, settings = this.site?.state?.nomad;
-    if (!binding || !settings?.address || binding.address !== settings.address ||
-      binding.address !== this.nomad.address || binding.namespace === this.nomad.namespace ||
+    if (!binding || !settings?.address || settings.address !== this.nomad.address ||
+      binding.address !== this.bindingAddress || binding.namespace === this.nomad.namespace ||
       typeof binding.namespace !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(binding.namespace) ||
       record.target !== fingerprint('nomad', [binding.address, binding.namespace])) return this;
     return new Deployments({ ...this, nomad: this.site.client({ ...settings, namespace: binding.namespace }) });
@@ -397,7 +398,9 @@ export class Deployments {
       pendingDeletion: record.deleting !== undefined, status: state === 'present' ? job.Status : state };
     const { allocation, ...placement } = await this.summaryPlacement(state === 'present' ? job : null,
       allocations, evidence?.communicationEvidence?.allocationId);
-    const view = detail ? { ...spec, ...base, ...placement, binding: record.binding, image: device.image, inheritsSite: Boolean(spec.videoIPath),
+    const view = detail ? { ...spec, ...base, ...placement,
+      binding: this.bound(record) ? { ...record.binding, address: this.nomad.address } : record.binding,
+      image: device.image, inheritsSite: Boolean(spec.videoIPath),
       previousVersion: device.previous?.version ?? null, ...(backup && { backupImageClient: backup }),
       allocations: this.allocationDetails(allocations) } :
       { ...base, ...placement, namespace: record.binding?.namespace, allocation };
@@ -428,7 +431,7 @@ export class Deployments {
   }
 
   identity(nodeId) {
-    return { nodeId, target: fingerprint('nomad', [this.nomad.address, this.nomad.namespace]) };
+    return { nodeId, target: fingerprint('nomad', [this.bindingAddress, this.nomad.namespace]) };
   }
 
   validate(job) {
@@ -987,7 +990,7 @@ export class Deployments {
     return { ...result, image: job.TaskGroups[0].Tasks[0].Config.image };
   }
 
-  binding() { return { address: this.nomad.address, namespace: this.nomad.namespace }; }
+  binding() { return { address: this.bindingAddress, namespace: this.nomad.namespace }; }
 
   async beginSubmission(job, prior, next, label) {
     if (!this.journal) return null;

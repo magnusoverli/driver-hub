@@ -44,6 +44,8 @@ services:
       # passwords and sessions cross the network unencrypted: use it on trusted networks only.
       # Behind an HTTPS reverse proxy, set 'false' so the session cookie is Secure.
       DRIVER_HUB_ALLOW_PLAIN_HTTP: ${DRIVER_HUB_ALLOW_PLAIN_HTTP:-true}
+      # Optional: exact API origins the host operator trusts as addresses of the same Nomad cluster.
+      DRIVER_HUB_NOMAD_CLUSTER_ORIGINS: ${DRIVER_HUB_NOMAD_CLUSTER_ORIGINS:-}
 
       # --- Image distribution --------------------------------------------------------------------
       # Hub runs an image service on every Nomad client by itself, once the Nomad cluster is set up

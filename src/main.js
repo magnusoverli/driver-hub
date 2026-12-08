@@ -37,7 +37,7 @@ const store = new ReleaseStore(join(dataDir, 'releases'));
 const imports = await Imports.open(store);
 const web = await WebApp.open(environment.webDir);
 const site = await Site.open(environment.siteDir, {},
-  { keyFile: environment.siteKeyFile, buildsAvailable: await buildxAvailable() });
+  { keyFile: environment.siteKeyFile, clusterOrigins: environment.clusterOrigins, buildsAvailable: await buildxAvailable() });
 const deploymentServices = { store, inventory: new InventoryReader(site), images: new Images(environment.imagesDir),
   labels: await DeploymentLabels.open(join(dataDir, 'labels')) };
 const localUsers = await LocalUsers.open(join(dataDir, 'auth'));

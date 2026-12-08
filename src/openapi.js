@@ -228,8 +228,10 @@ const paths = {
   '/site': { get: endpoint('getSiteSettings', ref('Site')) },
   '/site/nomad': { put: endpoint('configureNomad', ref('Site'), { body: object({ revision: integer,
     address: str, distributionAddress, token: { type: ['string', 'null'], writeOnly: true }, namespace: str, datacenters: array(str),
-    plainHttp: { type: 'boolean', description: 'Allow sending the token over plain HTTP. Only for trusted networks.' }
-  }, ['revision', 'address']) }) },
+    plainHttp: { type: 'boolean', description: 'Allow sending the token over plain HTTP. Only for trusted networks.' },
+    sameCluster: { type: 'boolean', description: 'Edit the address of the existing cluster, retaining its credentials and device bindings.' },
+    saveOnly: { type: 'boolean', description: 'Save without requiring a successful connection check. Transport and credential protections still apply.' }
+  }, ['revision']) }) },
   '/site/videoipath': { put: endpoint('configureVideoIPath', ref('Site'), { body: object({
     revision: integer, address: str, tokenMode, token: secret, tokens: array(secret),
     inventoryReader: nullable(object({ username: str, password: secret }))

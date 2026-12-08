@@ -143,6 +143,13 @@ test('device identity, desired state, pins and token survive purge, outage, rest
   assert.equal((await call('POST', '/deployments', { ...input, inheritSite: false }, false, newId)).status, 200);
   assert.equal(studio.jobs.get(`driverhub-${newId}`).Namespace, 'studio');
   assert.ok(!studio.jobs.has(jobId));
+  const moved = await call('PUT', '/site/nomad', {
+    address: 'https://192.0.2.15', sameCluster: true, revision: site.state.revision
+  });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.videoipath.pool[0].nodeId, nodeId);
+  site = await open();
+  assert.deepEqual((await call('GET', path)).body.binding, { address: 'https://192.0.2.15', namespace: 'default' });
   const both = (await call('GET', '/deployments')).body.deployments;
   assert.ok(both.some(d => d.nodeId === nodeId && d.namespace === 'default' && d.runtimeState === 'present'));
   assert.ok(both.some(d => d.nodeId === newId && d.namespace === 'studio' && d.runtimeState === 'present'));

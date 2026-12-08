@@ -210,7 +210,7 @@ async function route(request, catalog, store, services, access, coordinator) {
     const setupHost = sitePath[1] === 'nomad' ? setupDownloadHost(request.headers.host, true) : null;
     return write(async () => {
       const configured = await site.configure(sitePath[1], input, undefined, setupHost);
-      if (sitePath[1] === 'nomad') await services.deployments?.restoreRecords();
+      if (sitePath[1] === 'nomad' && !input.saveOnly) await services.deployments?.restoreRecords();
       return configured;
     });
   }

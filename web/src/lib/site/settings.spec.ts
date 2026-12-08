@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-	canKeepNomadToken,
 	datacentersProblem,
 	deploymentInput,
 	isRemotePlainHttp,
@@ -43,6 +42,9 @@ describe('site addresses', () => {
 		expect(nomadOrigin('nomad.site.example')).toBe('https://nomad.site.example:4646');
 		expect(nomadOrigin('10.0.0.5')).toBe('https://10.0.0.5:4646');
 		expect(nomadOrigin('fd00::5')).toBe('https://[fd00::5]:4646');
+		expect(nomadOrigin('192.0.2.4', 'http://old.example:8443')).toBe('http://192.0.2.4:8443');
+		expect(nomadOrigin('[fd00::5]:80', 'http://old.example:8443')).toBe('http://[fd00::5]');
+		expect(nomadOrigin('fd00::443', 'https://old.example')).toBe('https://[fd00::443]');
 		expect(nomadOrigin('http://127.0.0.1:4183')).toBe('http://127.0.0.1:4183');
 		expect(nomadOrigin('https://nomad.site.example')).toBe('https://nomad.site.example');
 		expect(nomadOrigin('https://nomad.site.example/ui')).toBeNull();
@@ -67,36 +69,34 @@ describe('site addresses', () => {
 });
 
 describe('Nomad connection form', () => {
-	it('can keep a saved token for any namespace on the same Nomad origin', () => {
-		const same = nomadOrigin('nomad.site.example');
-		expect(canKeepNomadToken(site, same)).toBe(true);
-		expect(canKeepNomadToken(site, nomadOrigin('other.example'))).toBe(false);
-		expect(canKeepNomadToken(site, nomadOrigin('http://nomad.site.example:4646'))).toBe(false);
-		expect(
-			canKeepNomadToken({ ...site, nomad: { ...site.nomad, tokenConfigured: false } }, same)
-		).toBe(false);
-	});
-
-	it('omits the token to keep it, sends null for none, and the value to replace it', () => {
+	it('sends only the edited fields, with explicit choices for relocation, token replacement and removal', () => {
 		const form = {
 			address: ' nomad.site.example ',
 			namespace: 'driverhub',
-			datacenters: 'dc1, dc2',
+			datacenters: 'dc1',
 			token: ' secret ',
 			plainHttp: false
 		};
-		expect(nomadInput(4, { ...form, tokenChoice: 'keep' })).toEqual({
+		const edit = (changes: Partial<Parameters<typeof nomadInput>[1]>) =>
+			nomadInput(4, { ...form, tokenChoice: 'keep', ...changes }, site.nomad);
+		expect(edit({})).toEqual({ revision: 4 });
+		expect(edit({ address: '192.0.2.11' })).toEqual({
 			revision: 4,
-			address: 'nomad.site.example',
-			namespace: 'driverhub',
-			datacenters: ['dc1', 'dc2'],
-			plainHttp: false
+			address: '192.0.2.11',
+			sameCluster: true
 		});
-		expect(nomadInput(4, { ...form, tokenChoice: 'none' }).token).toBeNull();
-		expect(nomadInput(4, { ...form, tokenChoice: 'replace' }).token).toBe('secret');
-		expect(
-			nomadInput(4, { ...form, tokenChoice: 'keep', distributionAddress: ' hub.site ' })
-		).toHaveProperty('distributionAddress', 'hub.site');
+		expect(edit({ address: 'other.example', switchCluster: true, tokenChoice: 'replace' })).toEqual(
+			{
+				revision: 4,
+				address: 'other.example',
+				token: 'secret'
+			}
+		);
+		expect(edit({ tokenChoice: 'none' })).toEqual({ revision: 4, token: null });
+		expect(edit({ distributionAddress: ' hub.site ' })).toEqual({
+			revision: 4,
+			distributionAddress: 'hub.site'
+		});
 	});
 
 	it('asks for permission only to send a token to another machine over plain HTTP', () => {

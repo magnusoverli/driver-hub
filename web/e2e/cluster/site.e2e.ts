@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { ADMIN, FAKE_NOMAD_URL } from '../environment.mjs';
+import { ADMIN, FAKE_NOMAD_URL, SERVICE_TOKEN } from '../environment.mjs';
+import type { Site } from '../../src/lib/site/settings';
 import { signIn } from '../support';
 import { deleteDeployment, stageWithSite } from './fixture';
 
@@ -59,6 +60,48 @@ test('the Nomad page reports the connection and saves only after reaching the le
 		page.getByText('Connection saved. New driver jobs use namespace default.')
 	).toBeVisible();
 	await expect(form.getByLabel('Datacenters')).toHaveValue('dc1');
+});
+
+test('Save changes just the Nomad IP without requesting a token or a reachable cluster', async ({
+	page,
+	request
+}) => {
+	const headers = { Authorization: `Bearer ${SERVICE_TOKEN}` };
+	const settings = async () =>
+		(await (await request.get('/api/v1/site', { headers })).json()) as Site;
+	const update = async (fields: Record<string, unknown>) => {
+		const response = await request.put('/api/v1/site/nomad', {
+			headers,
+			data: { revision: (await settings()).revision, ...fields }
+		});
+		expect(response.ok()).toBe(true);
+	};
+	await update({ token: 'e2e-acl' });
+	try {
+		const before = await settings();
+		await signIn(page, ADMIN, '/environment/nomad?tab=configuration');
+		const address = page.getByLabel('Address', { exact: true });
+		await address.fill('192.0.2.14');
+		await expect(page.getByLabel('Keep the saved token')).toBeChecked();
+		const saved = page.waitForResponse(
+			(r) => r.request().method() === 'PUT' && r.url().endsWith('/site/nomad')
+		);
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		const response = await saved;
+		expect(response.ok()).toBe(true);
+		expect(response.request().postDataJSON()).toEqual({
+			address: '192.0.2.14',
+			revision: before.revision,
+			sameCluster: true,
+			saveOnly: true
+		});
+		const moved = FAKE_NOMAD_URL.replace('127.0.0.1', '192.0.2.14');
+		await page.reload();
+		await expect(address).toHaveValue(moved);
+		expect((await settings()).nomad).toEqual({ ...before.nomad, address: moved });
+	} finally {
+		await update({ address: FAKE_NOMAD_URL, sameCluster: true, token: null });
+	}
 });
 
 test('per-device tokens are added to a pool, and assignments show which device holds one', async ({

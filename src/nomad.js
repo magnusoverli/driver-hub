@@ -1,5 +1,9 @@
 import { RequestError, expect } from './errors.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { request as httpsRequest } from 'node:https';
+import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
+import { checkServerIdentity } from 'node:tls';
 
 // Optional request-level counters; never record paths, tokens or request/response bodies.
 export const nomadTiming = new AsyncLocalStorage();
@@ -16,6 +20,27 @@ export function requireSecureNomad(address, plainHttp = false) {
     (plainHttp || ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))),
   'Use HTTPS to send credentials to a remote Nomad endpoint, or allow plain HTTP for a trusted network', 422,
   'nomad_plain_http');
+}
+
+// After an IP move, connect to the new address but authenticate the original HTTPS
+// authority on every connection, before sending any headers or job/Variable data.
+export function relocatedNomadRequest(authority) {
+  const original = new URL(authority);
+  const hostname = original.hostname.replace(/^\[|\]$/g, '');
+  return (url, { method, headers, signal, body }) => new Promise((resolve, reject) => {
+    const req = httpsRequest(url, { method, signal, headers: { ...headers, host: original.host },
+      servername: isIP(hostname) ? '' : hostname, rejectUnauthorized: true, agent: false,
+      checkServerIdentity: (_, cert) => checkServerIdentity(hostname, cert) }, res => {
+      const empty = [204, 205, 304].includes(res.statusCode);
+      if (empty) res.resume();
+      resolve(new Response(empty ? null : Readable.toWeb(res), { status: res.statusCode, headers: res.headers }));
+    });
+    req.on('error', error => reject(error.code === 'ERR_TLS_CERT_ALTNAME_INVALID'
+      ? new RequestError(422, 'The certificate at the new address does not identify the original Nomad cluster. ' +
+        'If its identity has changed, authorize the two origins in DRIVER_HUB_NOMAD_CLUSTER_ORIGINS on the Hub host.')
+      : error));
+    req.end(body);
+  });
 }
 
 export class Nomad {

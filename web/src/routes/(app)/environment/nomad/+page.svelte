@@ -8,7 +8,6 @@
 	import { imageDistributionSummary } from '#lib/system/image-distribution.js';
 	import { siteProblem, type SiteProblem } from '#lib/site/problems.js';
 	import {
-		canKeepNomadToken,
 		configureNomad,
 		datacentersProblem,
 		environmentQuery,
@@ -77,9 +76,10 @@
 	let distributionAddress = $state('');
 	let namespace = $state('default');
 	let datacenters = $state('dc1');
-	let tokenChoice = $state<NomadTokenChoice>('replace');
+	let requestedTokenChoice = $state<NomadTokenChoice>('none');
 	let token = $state('');
 	let plainHttp = $state(false);
+	let switchCluster = $state(false);
 	/** The settings the form was filled from; saving against them detects concurrent changes. */
 	let basis = $state<Site | null>(null);
 	let attempted = $state(false);
@@ -91,13 +91,10 @@
 		distributionAddress = settings.nomad.distributionAddress ?? '';
 		namespace = settings.nomad.namespace;
 		datacenters = settings.nomad.datacenters.join(', ');
-		tokenChoice = settings.nomad.tokenConfigured
-			? 'keep'
-			: settings.nomad.address
-				? 'none'
-				: 'replace';
+		requestedTokenChoice = settings.nomad.tokenConfigured ? 'keep' : 'none';
 		token = '';
 		plainHttp = settings.nomad.plainHttp;
+		switchCluster = false;
 		basis = settings;
 		attempted = false;
 	}
@@ -107,24 +104,23 @@
 		if (settings && basis === null) untrack(() => fill(settings));
 	});
 
-	const origin = $derived(nomadOrigin(address));
+	const origin = $derived(nomadOrigin(address, switchCluster ? null : basis?.nomad.address));
 	// Only a token on its way to another machine over plain HTTP needs the operator's permission.
 	const remotePlain = $derived(isRemotePlainHttp(origin));
-	const sendsToken = $derived(tokenChoice !== 'none');
-	const keepAvailable = $derived(site.data ? canKeepNomadToken(site.data, origin) : false);
-	$effect(() => {
-		if (!keepAvailable && tokenChoice === 'keep') untrack(() => (tokenChoice = 'replace'));
-	});
 	const addressChanges = $derived(
-		Boolean(site.data?.nomad.address) && origin !== null && origin !== site.data?.nomad.address
+		Boolean(basis?.nomad.address) && origin !== null && origin !== basis?.nomad.address
 	);
+	const keepAvailable = $derived(
+		Boolean(basis?.nomad.tokenConfigured) && !(addressChanges && switchCluster)
+	);
+	const tokenChoice = $derived(
+		requestedTokenChoice === 'keep' && !keepAvailable ? 'none' : requestedTokenChoice
+	);
+	const sendsToken = $derived(tokenChoice !== 'none');
 
 	const addressError = $derived(attempted && !origin ? m.nomad_error_address() : null);
 	const namespaceError = $derived(attempted ? namespaceProblem(namespace) : null);
 	const datacentersError = $derived(attempted ? datacentersProblem(datacenters) : null);
-	const plainHttpError = $derived(
-		attempted && remotePlain && sendsToken && !plainHttp ? m.nomad_error_plain_http() : null
-	);
 	const tokenError = $derived(
 		attempted && tokenChoice === 'replace' && !token.trim() ? m.nomad_error_token() : null
 	);
@@ -267,29 +263,39 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
+		const saveOnly = !event.submitter?.hasAttribute('data-check-connection');
 		attempted = true;
 		problem = null;
 		if (!origin || namespaceProblem(namespace) || datacentersProblem(datacenters)) return;
 		if (tokenChoice === 'replace' && !token.trim()) return;
-		if (remotePlain && sendsToken && !plainHttp) return;
+		if (!saveOnly && remotePlain && sendsToken && !plainHttp) {
+			problem = { kind: 'other', message: m.nomad_error_plain_http() };
+			return;
+		}
 		if (!basis || !site.data) return;
 		busy = true;
 		try {
-			const result = await configureNomad(
-				api,
-				nomadInput(revisionFor(basis, site.data, 'nomad'), {
+			const input = nomadInput(
+				revisionFor(basis, site.data, 'nomad'),
+				{
 					address,
-					distributionAddress: downloadOverride ? undefined : distributionAddress,
+					distributionAddress,
 					namespace,
 					datacenters,
 					tokenChoice,
 					token,
-					plainHttp: remotePlain && plainHttp
-				})
+					plainHttp,
+					switchCluster
+				},
+				basis.nomad
 			);
+			if (saveOnly) input.saveOnly = true;
+			const result = await configureNomad(api, input);
 			queryClient.setQueryData(siteKeys.settings(), result);
 			fill(result);
-			toast.success(m.nomad_saved({ namespace: result.nomad.namespace }));
+			toast.success(
+				saveOnly ? m.nomad_settings_saved() : m.nomad_saved({ namespace: result.nomad.namespace })
+			);
 			void queryClient.invalidateQueries({ queryKey: systemKeys.all });
 			void queryClient.invalidateQueries({ queryKey: deploymentKeys.all });
 		} catch (error) {
@@ -511,6 +517,11 @@
 							hint={origin ? m.nomad_address_resolved({ origin }) : m.nomad_address_hint()}
 							error={addressError}
 						/>
+						{#if addressChanges}
+							<Checkbox bind:checked={switchCluster} hint={m.nomad_same_cluster_hint()}>
+								{m.nomad_switch_cluster()}
+							</Checkbox>
+						{/if}
 						<div class="pair">
 							<TextField
 								label={m.nomad_namespace()}
@@ -528,7 +539,13 @@
 								error={datacentersError}
 							/>
 						</div>
-						<RadioGroup legend={m.nomad_token()} options={tokenOptions} bind:value={tokenChoice} />
+						<RadioGroup
+							legend={m.nomad_token()}
+							options={tokenOptions}
+							bind:value={
+								() => tokenChoice, (choice: NomadTokenChoice) => (requestedTokenChoice = choice)
+							}
+						/>
 						{#if tokenChoice === 'replace'}
 							<TextField
 								label={m.nomad_token_field()}
@@ -539,36 +556,29 @@
 								error={tokenError}
 							/>
 						{/if}
-						{#if remotePlain && sendsToken}
-							<Checkbox bind:checked={plainHttp} hint={m.nomad_plain_http_hint()}>
-								{m.nomad_plain_http()}
-							</Checkbox>
-							{#if plainHttpError}<Callout tone="fail" live>{plainHttpError}</Callout>{/if}
-						{/if}
-						{#if addressChanges && site.data.videoipath.url}
+						<Checkbox bind:checked={plainHttp} hint={m.nomad_plain_http_hint()}>
+							{m.nomad_plain_http()}
+						</Checkbox>
+						{#if addressChanges && switchCluster && site.data.videoipath.url}
 							<Callout tone="warn" title={m.nomad_target_change_title()}>
 								{m.nomad_target_change_body()}
 							</Callout>
 						{/if}
-						{#if downloadOverride}
-							<TextField
-								label={m.nomad_download_address()}
-								value={downloadOverride}
-								readonly
-								hint={m.nomad_download_override()}
-							/>
-						{:else}
-							<TextField
-								label={m.nomad_download_address()}
-								bind:value={distributionAddress}
-								placeholder={m.nomad_download_auto()}
-								autocomplete="off"
-								spellcheck={false}
-								hint={m.nomad_download_hint()}
-							/>
-						{/if}
+						<TextField
+							label={m.nomad_download_address()}
+							bind:value={distributionAddress}
+							placeholder={m.nomad_download_auto()}
+							autocomplete="off"
+							spellcheck={false}
+							hint={downloadOverride
+								? m.nomad_download_override({ address: downloadOverride })
+								: m.nomad_download_hint()}
+						/>
 						<div class="submit">
-							<Button variant="primary" type="submit" {busy}>{m.nomad_submit()}</Button>
+							<Button variant="primary" type="submit" {busy}>{m.common_save()}</Button>
+							<Button type="submit" data-check-connection disabled={busy}>
+								{m.nomad_submit()}
+							</Button>
 							<span class="note">{m.nomad_submit_note()}</span>
 						</div>
 					</div>

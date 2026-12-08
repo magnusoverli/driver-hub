@@ -2272,7 +2272,7 @@ export interface operations {
             content: {
                 "application/json": {
                     revision: number;
-                    address: string;
+                    address?: string;
                     /** @description Optional Hub download host[:port]. Null uses the hostname used for setup or the Docker host route. DRIVER_HUB_DISTRIBUTION_ADDRESS takes precedence. */
                     distributionAddress?: string | null;
                     token?: string | null;
@@ -2280,6 +2280,10 @@ export interface operations {
                     datacenters?: string[];
                     /** @description Allow sending the token over plain HTTP. Only for trusted networks. */
                     plainHttp?: boolean;
+                    /** @description Edit the address of the existing cluster, retaining its credentials and device bindings. */
+                    sameCluster?: boolean;
+                    /** @description Save without requiring a successful connection check. Transport and credential protections still apply. */
+                    saveOnly?: boolean;
                 };
             };
         };

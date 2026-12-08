@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer as httpsServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import tls from 'node:tls';
 import { ApiTokens } from '../src/api-tokens.js';
 import { Deployments } from '../src/deployments.js';
 import { readEnvironment } from '../src/environment.js';
@@ -198,6 +201,90 @@ test('namespace changes use the saved Nomad token, check access before saving an
   const other = 'https://nomad.example:8443';
   assert.equal((await put(other, {})).body.nomad.tokenConfigured, false);
   assert.ok(sent.filter(([origin]) => origin === other).every(([, , token]) => token === undefined));
+});
+
+test('an address-only move keeps the saved configuration; a failed check leaves the old address active', async t => {
+  const root = await temporary(t);
+  const from = 'http://192.0.2.1:4646', to = 'http://192.0.2.2:4646';
+  let connected = true;
+  const probes = [];
+  const site = await Site.open(root, {}, { clusterOrigins: `${from},${to}`, client: settings => ({
+    connection: async () => {
+      probes.push(settings);
+      return { state: connected ? 'connected' : 'no_leader' };
+    }
+  }) });
+  const call = await serve(t, { site });
+  const put = fields => call('PUT', '/site/nomad', { revision: site.state.revision, ...fields });
+  assert.equal((await put({ address: from, token: 'fixture-acl', namespace: 'studio', datacenters: ['dc*'],
+    distributionAddress: 'images.lan', plainHttp: true })).status, 200);
+  const original = structuredClone(site.state.nomad);
+  assert.equal((await put({ address: 'http://192.0.2.3:4646', sameCluster: true })).status, 422);
+  assert.equal(probes.length, 1);
+  connected = false;
+  assert.equal((await put({ address: to, sameCluster: true })).body.code, 'nomad_not_ready');
+  assert.deepEqual(site.state.nomad, original);
+  connected = true;
+  const moved = await put({ address: to, sameCluster: true });
+  assert.equal(moved.status, 200);
+  assert.ok(!JSON.stringify(moved.body).includes('fixture-acl'));
+  assert.deepEqual(probes.at(-1), { ...original, address: to });
+  assert.deepEqual((await Site.open(root)).state.nomad, { ...original, address: to });
+  assert.equal((await put({ token: 'replacement' })).status, 200);
+  assert.deepEqual(site.state.nomad, { ...original, address: to, token: 'replacement' });
+  assert.equal((await put({ token: null })).body.nomad.tokenConfigured, false);
+});
+
+test('Save accepts independent edits offline; a later read still verifies the saved destination', async t => {
+  const root = await temporary(t);
+  const original = { address: 'http://192.0.2.1:8464', token: 'saved', plainHttp: true };
+  let probes = 0;
+  const site = await Site.open(root, { nomad: original }, { client: () => { probes++; throw Error('unexpected network access'); } });
+  const call = await serve(t, { site });
+  const put = fields => call('PUT', '/site/nomad', { revision: site.state.revision, saveOnly: true, ...fields });
+  const moved = await put({ address: '192.0.2.2', sameCluster: true });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.nomad.address, 'http://192.0.2.2:8464');
+  assert.equal((await put({ datacenters: ['studio'] })).status, 200);
+  assert.equal((await put({ namespace: 'live' })).status, 200);
+  assert.equal((await put({ distributionAddress: 'images.test' })).status, 200);
+  assert.equal((await put({ plainHttp: false })).status, 200);
+  assert.equal(site.state.nomad.token, 'saved');
+  await assert.rejects(site.client(site.state.nomad).connection(), { code: 'nomad_plain_http' });
+  const reopened = await Site.open(root);
+  assert.equal(reopened.state.nomad.distributionAddress, 'images.test');
+  await put({ plainHttp: true });
+  await assert.rejects(site.client(site.state.nomad).connection(), /authorize both Nomad API origins/);
+  assert.equal(probes, 0);
+});
+
+test('a moved HTTPS cluster authenticates its original identity before receiving requests', async t => {
+  if (!tls.setDefaultCACertificates) return t.skip('Requires test-local TLS trust support');
+  const root = await temporary(t);
+  try {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+      '-subj', '/CN=old.test', '-addext', 'subjectAltName=DNS:old.test,IP:127.0.0.1',
+      '-keyout', 'key.pem', '-out', 'cert.pem'], { cwd: root, stdio: 'ignore' });
+  } catch (error) { if (error.code === 'ENOENT') return t.skip('Requires openssl'); throw error; }
+  const cert = await readFile(join(root, 'cert.pem'), 'utf8'), previous = tls.getCACertificates();
+  tls.setDefaultCACertificates([cert]);
+  t.after(() => tls.setDefaultCACertificates(previous));
+  const requests = [];
+  const server = httpsServer({ cert, key: await readFile(join(root, 'key.pem')) }, (req, res) => {
+    requests.push([req.headers.host, req.headers['x-nomad-token']]);
+    res.end(JSON.stringify(req.url.startsWith('/v1/status/leader') ? 'leader' : []));
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const port = server.address().port, old = `old.test:${port}`;
+  const site = await Site.open(root, { nomad: { address: `https://${old}`, token: 'fixture-acl' } });
+  await site.configure('nomad', { address: '127.0.0.1', sameCluster: true, revision: 0 });
+  const reopened = await Site.open(root);
+  assert.equal((await reopened.client(reopened.state.nomad).connection()).state, 'connected');
+  assert.deepEqual(requests, Array(4).fill([old, 'fixture-acl']));
+  // A certificate valid for the new address alone cannot authorize reuse of the token.
+  await assert.rejects(reopened.client(reopened.state.nomad, `https://unrelated.test:${port}`).connection(), /certificate/);
+  assert.equal(requests.length, 4);
 });
 
 test('the Hub download address is validated, saved across restarts and preserved when omitted', async t => {

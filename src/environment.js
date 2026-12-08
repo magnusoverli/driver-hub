@@ -15,6 +15,7 @@ export function readEnvironment(env = process.env) {
     ['DRIVER_HUB_DATA_DIR', dataDir],
     ['DRIVER_HUB_DISTRIBUTION_PORT', '5481'],
     ['DRIVER_HUB_DISTRIBUTION_ADDRESS', null],
+    ['DRIVER_HUB_NOMAD_CLUSTER_ORIGINS', null],
     ['DRIVER_HUB_WEB_DIR', fileURLToPath(new URL('../web/build', import.meta.url))],
     ['DRIVER_HUB_SITE_KEY_FILE', join(siteDir, 'site.key')],
     ['DRIVER_HUB_VIDEOIPATH_CA_ENDPOINT', null],
@@ -40,6 +41,7 @@ export function readEnvironment(env = process.env) {
     distributionPort: Number(effective.DRIVER_HUB_DISTRIBUTION_PORT),
     // Overrides the client-facing address set in Settings > Nomad cluster.
     distributionAddress: value('DRIVER_HUB_DISTRIBUTION_ADDRESS'),
+    clusterOrigins: value('DRIVER_HUB_NOMAD_CLUSTER_ORIGINS'),
     webDir: effective.DRIVER_HUB_WEB_DIR,
     siteKeyFile: value('DRIVER_HUB_SITE_KEY_FILE'),
     bootstrapUsername: effective.DRIVER_HUB_BOOTSTRAP_USERNAME,

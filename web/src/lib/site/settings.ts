@@ -88,13 +88,16 @@ function parseEndpoint(value: string, scheme = 'https'): URL | null {
 
 /**
  * The Nomad API origin the manager will use, as it normalizes it: a bare host or IP address
- * means HTTPS on port 4646. Null when the manager would refuse the address.
+ * keeps the current scheme and port (HTTPS on 4646 for a new cluster).
  */
-export function nomadOrigin(value: string): string | null {
-	const url = parseEndpoint(value);
+export function nomadOrigin(value: string, current?: string | null): string | null {
+	const previous = current ? new URL(current) : null;
+	const url = parseEndpoint(value, previous?.protocol.slice(0, -1));
 	if (!url || !['http:', 'https:'].includes(url.protocol) || url.pathname !== '/') return null;
-	const explicit = value.trim().includes('://');
-	if (!explicit && !url.port && !value.trim().endsWith(':443')) url.port = '4646';
+	const host = value.trim();
+	const bareIPv6 = !host.startsWith('[') && host.split(':').length > 2;
+	if (!host.includes('://') && (bareIPv6 || !/:\d+\/?$/.test(host)))
+		url.port = previous ? previous.port : '4646';
 	return url.origin;
 }
 
@@ -166,11 +169,6 @@ export function tokenProblem(token: string): string | null {
 /** How the saved Nomad ACL token is treated when the connection is saved. */
 export type NomadTokenChoice = 'keep' | 'replace' | 'none';
 
-/** Nomad checks the token's policies in the selected namespace on the same API origin. */
-export function canKeepNomadToken(site: Site, origin: string | null): boolean {
-	return site.nomad.tokenConfigured && origin !== null && origin === site.nomad.address;
-}
-
 /** A plain-HTTP address on another machine: the manager sends a token there only when allowed. */
 export function isRemotePlainHttp(origin: string | null): boolean {
 	if (!origin?.startsWith('http://')) return false;
@@ -187,18 +185,26 @@ export function nomadInput(
 		tokenChoice: NomadTokenChoice;
 		token: string;
 		plainHttp: boolean;
-	}
+		switchCluster?: boolean;
+	},
+	saved: Site['nomad']
 ): NomadInput {
-	const input: NomadInput = {
-		revision,
-		address: form.address.trim(),
-		namespace: form.namespace.trim(),
-		datacenters: parseDatacenters(form.datacenters),
-		plainHttp: form.plainHttp
-	};
+	const input: NomadInput = { revision };
+	if (nomadOrigin(form.address, form.switchCluster ? null : saved.address) !== saved.address) {
+		input.address = form.address.trim();
+		if (saved.address && !form.switchCluster) input.sameCluster = true;
+	}
+	if (form.namespace.trim() !== saved.namespace) input.namespace = form.namespace.trim();
+	const datacenters = parseDatacenters(form.datacenters);
+	if (JSON.stringify(datacenters) !== JSON.stringify(saved.datacenters))
+		input.datacenters = datacenters;
+	if (form.plainHttp !== saved.plainHttp) input.plainHttp = form.plainHttp;
 	if (form.tokenChoice === 'replace') input.token = form.token.trim();
-	if (form.distributionAddress !== undefined)
-		input.distributionAddress = form.distributionAddress.trim() || null;
-	if (form.tokenChoice === 'none') input.token = null;
+	if (form.distributionAddress !== undefined) {
+		const distributionAddress = form.distributionAddress.trim() || null;
+		if (distributionAddress !== saved.distributionAddress)
+			input.distributionAddress = distributionAddress;
+	}
+	if (form.tokenChoice === 'none' && saved.tokenConfigured) input.token = null;
 	return input;
 }
