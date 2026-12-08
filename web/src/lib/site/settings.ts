@@ -101,6 +101,12 @@ export function nomadOrigin(value: string, current?: string | null): string | nu
 	return url.origin;
 }
 
+/** Quote each origin as one argument, even when the address came from pasted input. */
+export function nomadMoveCommand(original: string, target: string): string {
+	const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+	return `docker compose exec -T manager node /app/tools/nomad-origin.mjs approve ${quote(original)} ${quote(target)}`;
+}
+
 /** The driver WebSocket endpoint the manager derives from a VideoIPath address. */
 export function videoIPathEndpoint(value: string, tls = true): string | null {
 	const url = parseEndpoint(value, tls ? 'wss' : 'ws');

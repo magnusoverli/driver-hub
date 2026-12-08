@@ -113,8 +113,11 @@ const schemas = {
       description: 'Set in the manager\'s environment, using the built-in default, or unset without a default.' },
     value: { type: ['string', 'null'], description: 'The value in effect. Always null for a secret.' } }),
   Site: object({ revision: integer,
-    nomad: object({ address: { type: ['string', 'null'] }, distributionAddress, namespace: str, datacenters: array(str), tokenConfigured: bool,
-      plainHttp: { type: 'boolean', description: 'Credentials may go to this Nomad over plain HTTP: a trusted network.' } }),
+    nomad: object({ address: { type: ['string', 'null'] },
+      originalAddress: { type: 'string', description: 'Original API origin for same-cluster moves and host approvals.' },
+      distributionAddress, namespace: str, datacenters: array(str), tokenConfigured: bool,
+      plainHttp: { type: 'boolean', description: 'Credentials may go to this Nomad over plain HTTP: a trusted network.' }
+    }, ['address', 'distributionAddress', 'namespace', 'datacenters', 'tokenConfigured', 'plainHttp']),
     deployment: object({
       nomadUiOrigin: { type: ['string', 'null'], description: 'Browser origin override for allocation log links. Null uses the Nomad cluster address.' },
       sharedWriters: { type: 'boolean',

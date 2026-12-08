@@ -254,8 +254,47 @@ test('Save accepts independent edits offline; a later read still verifies the sa
   const reopened = await Site.open(root);
   assert.equal(reopened.state.nomad.distributionAddress, 'images.test');
   await put({ plainHttp: true });
-  await assert.rejects(site.client(site.state.nomad).connection(), /authorize both Nomad API origins/);
+  await assert.rejects(site.client(site.state.nomad).connection(), { code: 'nomad_origin_approval_required' });
   assert.equal(probes, 0);
+});
+
+test('host approvals work before or after cutover without a restart and apply only to the exact move', async t => {
+  const data = await temporary(t), root = join(data, 'site');
+  const from = 'http://192.0.2.10:4646', to = 'http://192.0.2.20:4646', later = 'http://192.0.2.30:4646';
+  const cli = (...args) => execFileSync(process.execPath, ['tools/nomad-origin.mjs', ...args], {
+    env: { ...process.env, DRIVER_HUB_DATA_DIR: data }, stdio: 'pipe'
+  });
+  const seen = [];
+  const options = { client: n => ({ connection: async () => {
+    seen.push([n.address, n.token]);
+    return { state: 'connected' };
+  } }) };
+  const site = await Site.open(root, { nomad: { address: from, plainHttp: true, token: 'fixture-acl' } }, options);
+  const move = address => site.configure('nomad', { revision: site.state.revision, address, sameCluster: true });
+  cli('approve', from, `${to}/`);
+  cli('approve', from, to);
+  assert.equal((await move(to)).nomad.originalAddress, from);
+  assert.deepEqual(seen, [[to, 'fixture-acl']]);
+  // A second move must still be approved from the original identity.
+  cli('approve', to, later);
+  await assert.rejects(move(later), { code: 'nomad_origin_approval_required' });
+  assert.equal(seen.length, 1);
+  assert.throws(() => cli('approve', from, 'http://*.example:4646'));
+  assert.throws(() => cli('approve', from, `${later}/jobs`));
+  await site.configure('nomad', { revision: site.state.revision, address: later, sameCluster: true, saveOnly: true });
+  cli('approve', from, later);
+  const check = current => current.client(current.state.nomad).connection();
+  assert.equal((await check(site)).state, 'connected');
+  const reopened = await Site.open(root, {}, options);
+  assert.equal((await check(reopened)).state, 'connected');
+  assert.deepEqual(seen.slice(1), [[later, 'fixture-acl'], [later, 'fixture-acl']]);
+  cli('revoke', from, later);
+  await assert.rejects(check(reopened), { code: 'nomad_origin_approval_required' });
+  // Approval of one port doesn't cover another; it never overrides the HTTP token opt-in.
+  await assert.rejects(move('http://192.0.2.20:8080'), { code: 'nomad_origin_approval_required' });
+  await assert.rejects(site.configure('nomad', { revision: site.state.revision, address: to,
+    sameCluster: true, plainHttp: false }), { code: 'nomad_plain_http' });
+  assert.equal(seen.length, 3);
 });
 
 test('a moved HTTPS cluster authenticates its original identity before receiving requests', async t => {

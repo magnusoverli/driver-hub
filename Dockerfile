@@ -47,6 +47,7 @@ RUN node -e 'require("fs").writeFileSync("build-info.json",JSON.stringify({versi
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
+COPY tools/nomad-origin.mjs ./tools/
 COPY --from=web /app/web/build ./web/build
 COPY --from=image-service-package /image-service ./image-service
 # A writable default for DRIVER_HUB_DATA_DIR, so a named volume works without host preparation.

@@ -229,9 +229,20 @@ The site endpoints below are admin-only; integration status is also readable by 
 
 ### Moving a Nomad cluster
 
+For new installations, point a stable DNS name at the cluster VIP and configure Hub with that name. Prefer HTTPS and a certificate valid for the name. When the VIP changes, update the DNS record and allow for its TTL; new connections use the new IP with the same origin, token and device bindings. No address approval or Hub restart is needed.
+
 In **Environment → Nomad → Configuration**, edit **Address** and choose **Save**. A bare host or IP retains the current scheme and port. Leave **Switch to a different cluster** unchecked. Hub retains its ACL token, VideoIPath integration and device bindings, including devices in other namespaces. **Save** persists your edits even if the cluster cannot be reached. **Check and save** leaves the previous settings in place if the check fails.
 
-For HTTPS on the same port, Hub authenticates the original TLS server identity at the new address and uses the original HTTP Host header. The old IP need not be reachable. If the certificate no longer covers that identity, the API port changes, or the cluster uses plain HTTP, the Hub host must trust the original and new API origins before connecting. For example, for a trusted HTTP site set `DRIVER_HUB_NOMAD_CLUSTER_ORIGINS=http://192.0.2.10:4646,http://192.0.2.20:4646` in the Compose `.env` and run `docker compose up -d manager`. This can be done after saving the edit. The existing plain-HTTP token opt-in still applies.
+For HTTPS on the same port, Hub authenticates the original TLS server identity at the new address and uses the original HTTP Host header. The old IP need not be reachable. If the certificate no longer covers that identity, the API port changes, or the cluster uses plain HTTP, verify the new API origin against the cluster's network configuration. Then approve that exact move from the Hub host's Compose directory:
+
+```sh
+docker compose exec -T manager node /app/tools/nomad-origin.mjs approve \
+  'http://192.0.2.10:4646' 'http://192.0.2.20:4646'
+```
+
+The Configuration tab shows the command for the proposed move. Run it before cutover or after saving; the next connection check picks it up. Approvals survive manager replacement in the site data volume. For subsequent moves, the first argument remains the **original** cluster origin. Use `revoke` with the same arguments to remove the local approval. The plain-HTTP token opt-in still applies.
+
+For declarative provisioning (or managers on v0.2.16), `DRIVER_HUB_NOMAD_CLUSTER_ORIGINS` also accepts a comma-separated list of exact origins belonging to one cluster, including its original origin. Changes to that environment variable require recreating the manager. Removing a local approval does not override this host setting or normal TLS verification.
 
 ### Private VideoIPath CA
 

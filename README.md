@@ -53,9 +53,9 @@ docker compose up -d
 
 4. Once Hub is running, sign in with the [default admin login](#default-admin-login) to finish setup. The **Dashboard**'s **Environment** panel shows which connections still need configuring.
 
-Under **Environment → Nomad → Configuration**, enter the Nomad API address (your cluster VIP) and ACL token, then **Check and save**. Allocation log links use this same address. If your browser reaches Nomad through a different URL, set the web interface override under **Nomad jobs** on the same tab.
+Under **Environment → Nomad → Configuration**, enter the Nomad API address and ACL token, then **Check and save**. Use a stable DNS name for the cluster VIP, such as `https://nomad.site.example:4646`. If the VIP changes, update its DNS record; Hub keeps the same address and token. Allocation log links use this same address. If your browser reaches Nomad through a different URL, set the web interface override under **Nomad jobs** on the same tab.
 
-If the same cluster moves, edit **Address** and choose **Save**. A bare IP keeps the previous scheme and port. The saved token, device namespaces and VideoIPath settings are retained. **Check and save** verifies connectivity before saving instead. For plain HTTP or a changed TLS identity, see [moving a Nomad cluster](OPERATIONS.md#moving-a-nomad-cluster). Choose **Switch to a different cluster** only when replacing the cluster.
+If Hub uses a literal IP, edit **Address** for the same cluster. A bare IP keeps the previous scheme and port. For plain HTTP, you can [approve the new address before cutover](OPERATIONS.md#moving-a-nomad-cluster) without editing Compose or restarting Hub. **Save** retains the token, device namespaces and VideoIPath settings; **Check and save** also verifies connectivity first. Choose **Switch to a different cluster** only when replacing the cluster.
 
 On the same tab, leave **Hub download address** blank for automatic setup. Hub registers `driverhub-images`, a Nomad system job that caches and serves driver images on each eligible client. The Nomad page's **Overview** shows image distribution, the selected Hub address and healthy clients. Clients need TCP `5481` to the manager and TCP `5480` to each other.
 

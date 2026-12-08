@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { expect, RequestError } from './errors.js';
 import { Nomad, relocatedNomadRequest, requireSecureNomad } from './nomad.js';
+import { approvedNomadMove } from './nomad-origin-trust.js';
 import { DeploymentJournal } from './deployment-journal.js';
 import { parseAddress } from './image-distribution.js';
 
@@ -153,10 +154,11 @@ export class Site {
     const { address, token, namespace, plainHttp } = settings;
     try {
       if (token) requireSecureNomad(address, plainHttp);
-      if (authority && authority !== address && !(this.clusterOrigins.has(authority) && this.clusterOrigins.has(address))) {
+      if (authority && authority !== address && !(this.clusterOrigins.has(authority) && this.clusterOrigins.has(address)) &&
+        !approvedNomadMove(this.directory, authority, address)) {
         const previous = new URL(authority), target = new URL(address);
         expect(previous.protocol === 'https:' && target.protocol === 'https:' && previous.port === target.port,
-          'To connect at this address, authorize both Nomad API origins in DRIVER_HUB_NOMAD_CLUSTER_ORIGINS on the Hub host', 422);
+          'The Hub host must approve this Nomad address change before connecting.', 422, 'nomad_origin_approval_required');
         return this.makeClient(settings, relocatedNomadRequest(authority));
       }
       return this.makeClient(settings, fetch);
@@ -172,6 +174,7 @@ export class Site {
     const { revision, nomad, videoipath, used, deployment, manager } = this.state;
     const tokens = videoipath?.tokens;
     return { revision, nomad: { address: nomad.address ?? null, namespace: nomad.namespace,
+      ...(nomad.address && { originalAddress: this.state.nomadClusters?.[nomad.address] ?? nomad.address }),
       distributionAddress: nomad.distributionAddress ?? null,
       datacenters: nomad.datacenters, tokenConfigured: Boolean(nomad.token), plainHttp: Boolean(nomad.plainHttp) },
     deployment: { nomadUiOrigin: deployment.nomadUiOrigin, sharedWriters: deployment.sharedWriters },

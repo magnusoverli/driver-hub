@@ -993,6 +993,8 @@ export interface components {
             revision: number;
             nomad: {
                 address: string | null;
+                /** @description Original API origin for same-cluster moves and host approvals. */
+                originalAddress?: string;
                 /** @description Optional Hub download host[:port]. Null uses the hostname used for setup or the Docker host route. DRIVER_HUB_DISTRIBUTION_ADDRESS takes precedence. */
                 distributionAddress: string | null;
                 namespace: string;

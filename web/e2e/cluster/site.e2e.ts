@@ -76,13 +76,20 @@ test('Save changes just the Nomad IP without requesting a token or a reachable c
 		});
 		expect(response.ok()).toBe(true);
 	};
-	await update({ token: 'e2e-acl' });
+	const initial = await settings();
+	await update({ token: 'e2e-acl', plainHttp: true });
 	try {
 		const before = await settings();
 		await signIn(page, ADMIN, '/environment/nomad?tab=configuration');
 		const address = page.getByLabel('Address', { exact: true });
 		await address.fill('192.0.2.14');
 		await expect(page.getByLabel('Keep the saved token')).toBeChecked();
+		const moved = FAKE_NOMAD_URL.replace('127.0.0.1', '192.0.2.14');
+		const command = page.getByText(
+			`docker compose exec -T manager node /app/tools/nomad-origin.mjs approve '${FAKE_NOMAD_URL}' '${moved}'`,
+			{ exact: true }
+		);
+		await expect(command).toBeVisible();
 		const saved = page.waitForResponse(
 			(r) => r.request().method() === 'PUT' && r.url().endsWith('/site/nomad')
 		);
@@ -95,12 +102,18 @@ test('Save changes just the Nomad IP without requesting a token or a reachable c
 			sameCluster: true,
 			saveOnly: true
 		});
-		const moved = FAKE_NOMAD_URL.replace('127.0.0.1', '192.0.2.14');
 		await page.reload();
 		await expect(address).toHaveValue(moved);
+		await expect(page.getByTestId('nomad-state')).toHaveText('Address approval required');
+		await expect(command).toBeVisible();
 		expect((await settings()).nomad).toEqual({ ...before.nomad, address: moved });
 	} finally {
-		await update({ address: FAKE_NOMAD_URL, sameCluster: true, token: null });
+		await update({
+			address: FAKE_NOMAD_URL,
+			sameCluster: true,
+			token: null,
+			plainHttp: initial.nomad.plainHttp
+		});
 	}
 });
 

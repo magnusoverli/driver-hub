@@ -3,6 +3,7 @@
 	import { untrack } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { getApi } from '#lib/api/context.js';
+	import { isApiError } from '#lib/api/errors.js';
 	import { deploymentKeys } from '#lib/deployments/queries.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { imageDistributionSummary } from '#lib/system/image-distribution.js';
@@ -14,6 +15,7 @@
 		namespaceProblem,
 		nomadInput,
 		isRemotePlainHttp,
+		nomadMoveCommand,
 		nomadOrigin,
 		revisionFor,
 		siteKeys,
@@ -110,6 +112,8 @@
 	const addressChanges = $derived(
 		Boolean(basis?.nomad.address) && origin !== null && origin !== basis?.nomad.address
 	);
+	const original = $derived(basis?.nomad.originalAddress ?? basis?.nomad.address);
+	const approvalRequired = $derived(isApiError(connection.error, 'nomad_origin_approval_required'));
 	const keepAvailable = $derived(
 		Boolean(basis?.nomad.tokenConfigured) && !(addressChanges && switchCluster)
 	);
@@ -143,6 +147,7 @@
 	]);
 
 	const connectionState = $derived.by((): { tone: IndicatorTone; label: string } => {
+		if (approvalRequired) return { tone: 'warn', label: m.nomad_state_approval() };
 		if (connection.error) return { tone: 'fail', label: m.nomad_state_error() };
 		switch (connection.data?.state) {
 			case 'connected':
@@ -326,7 +331,9 @@
 </PageHeader>
 
 {#if connection.error}
-	<Callout tone="fail" title={m.nomad_state_error()} live>{connection.error.message}</Callout>
+	<Callout tone={approvalRequired ? 'warn' : 'fail'} title={connectionState.label} live>
+		{connection.error.message}
+	</Callout>
 {:else if images.data?.state === 'failing' || images.data?.state === 'unavailable'}
 	<Callout tone="warn" title={m.images_title()}>
 		{imageDistributionSummary(images.data)}
@@ -522,6 +529,18 @@
 								{m.nomad_switch_cluster()}
 							</Checkbox>
 						{/if}
+						{#if !switchCluster && origin && original && original !== origin && (addressChanges || approvalRequired)}
+							<details
+								class="move-help"
+								open={approvalRequired ||
+									original.startsWith('http:') ||
+									origin.startsWith('http:')}
+							>
+								<summary>{m.nomad_move_prepare()}</summary>
+								<p>{m.nomad_move_prepare_hint()}</p>
+								<code>{nomadMoveCommand(original, origin)}</code>
+							</details>
+						{/if}
 						<div class="pair">
 							<TextField
 								label={m.nomad_namespace()}
@@ -590,6 +609,10 @@
 {/snippet}
 
 <style>
+	.move-help code {
+		overflow-wrap: anywhere;
+	}
+
 	.overview {
 		display: flex;
 		flex-direction: column;

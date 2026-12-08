@@ -37,7 +37,7 @@ export function relocatedNomadRequest(authority) {
     });
     req.on('error', error => reject(error.code === 'ERR_TLS_CERT_ALTNAME_INVALID'
       ? new RequestError(422, 'The certificate at the new address does not identify the original Nomad cluster. ' +
-        'If its identity has changed, authorize the two origins in DRIVER_HUB_NOMAD_CLUSTER_ORIGINS on the Hub host.')
+        'If its identity has changed, approve the move on the Hub host.', 'nomad_origin_approval_required')
       : error));
     req.end(body);
   });
